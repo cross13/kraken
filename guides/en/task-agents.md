@@ -21,7 +21,7 @@ Routing goes in this order: per-task `@agent`, then an `@agent` you picked in th
 
 ## Check what ran
 
-While a task runs, its card names the agent on the right. Click a task to open its inspector. The **Agent** section shows **Name**, **Scope** (`root` for the workspace's `.claude/`, `global`, or `not installed`) and **Routing** (why it was picked). **Declared** under **Task** shows the `@agent` you wrote. A warning at the top tells you when the agent isn't installed, or when routing fell back to generic Claude.
+While a task runs, its block names the agent next to the task id. Double-click a task (or **Open the task** in the panel on the right) to open its inspector. The **Agent** section shows **Name**, **Scope** (`root` for the workspace's `.claude/`, `global`, or `not installed`) and **Routing** (why it was picked). **Declared** under **Task** shows the `@agent` you wrote. A warning at the top tells you when the agent isn't installed, or when routing fell back to generic Claude.
 
 ## Tip
 

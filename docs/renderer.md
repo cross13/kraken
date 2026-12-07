@@ -736,18 +736,40 @@ and Revise / Improve / Quick Plan (`noStops`) never stop at all. The plan's own 
 literal contracts + `## Critical Decisions`) is documented in
 [`data-model.md`](./data-model.md#planmd-anatomy-cursor-style).
 
-**Build** renders `TaskRunner` — waves **inline in the document** as mono task blocks along an
-indent guide, each with a Kiro-style inline action line (**Start task** / *Task in progress* ·
-Stop / **Failed · Retry** / ✓ Completed · Refine / Blocked-by) above the literal `[ ] T1: …` line.
+**Build** renders `TaskRunner` — the plan as a **connected flow** (`components/build/TaskFlow.tsx`)
+beside the task it is pointed at. The flow is one column per wave, one block per task and one
+wire per dependency (`ParsedTask.dependencies`; a wire only runs forward, and a dependency inside
+the same wave bows through the gutter), on the activity bar's tokens (`--actbar*`) like Home's
+stage. The layout is arithmetic over fixed block sizes — nothing is measured — and the board
+scrolls inside its own container when the plan is wider or taller than the window.
+
+- **A block shows what its instance is doing**: id, agent, the task, the **last three lines of its
+  run** (tool calls in mono, Claude's own lines in text), and one action — **Start task** / **Stop**
+  / **Retry**. Its state is one of `done · running · failed · ready · queued · locked`; `queued` is
+  a ready task with every parallel slot taken.
+- **The motion is Home's stage vocabulary, driven by real state** (GSAP, same eases as
+  `JobScenes`): the orange dot lands on a task when a run takes it and bursts when it lets go, the
+  tick pops when the task completes and the wires leaving it draw themselves green, a failed block
+  shakes. React owns the resting values and the tweens only travel between them, so a remount lands
+  on the same picture; under `prefers-reduced-motion` nothing tweens. A run reports no percentage,
+  so a running block's strip sweeps instead of filling.
+- **The side panel (`TaskFocus`) reads one task in full**: the whole description, agent,
+  dependencies, the run's lines so far, the error, and the actions a block has no room for —
+  **Refine** (the feedback form lives here) and **Open the task** (`TaskInspector`). It follows the
+  work (running → failed → next ready); clicking a block pins it, *Follow the running task* lets go.
+  Double-clicking a block opens the inspector directly.
+- **The lines are read off the stream**, not stored: `TaskRunner` keeps the last 40 `tool` / `text`
+  deltas per task (prose is rebuilt line by line from token fragments, flushed every 120 ms), so
+  they are empty after a remount until the next line arrives. The transcript of record is the
+  inspector's.
 
 - **Header**: a `Tasks | Edit tasks.md` switch (passed in by `SpecFlow` as `headerExtra` — the raw
   file is a view of Build, not a sub-tab row), the progress line (`7/12 tasks · wave 2/4` + bar),
   and **Run all** (autopilot) as the only filled button. **More ▾** holds *Run next task*,
   *Improve tasks with Claude* and the *Parallel agents* stepper; *Run wave* is a quiet text button
-  on each wave's own heading. Stop / Unblock appear while they apply.
-- **A running card says what it is doing**: elapsed time and the current tool, read from the run's
-  `tool` deltas (`ActiveRun` does not carry it, so the headline is empty after a remount until the
-  next tool call).
+  on each wave's column heading. Stop / Unblock appear while they apply.
+- **A running block says how long it has been going** next to its state; `ActiveRun` carries
+  `startedAt` but not the output, which is why the lines above come from the stream.
 - **A failed task is a state, not an absence**: the card is derived from the orchestrator log
   (`FinishedRun.error`, latest run per task), so it survives a remount, shows the error's first
   line, and clears itself on a later success. Autopilot stopping on a failure leaves a line under

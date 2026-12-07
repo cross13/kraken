@@ -280,11 +280,15 @@ results arrive through `claude.onEvent(handler)`.
   *Apply N decisions and draft the plan* writes `## Resolved Decisions` and drafts. A Plan run
   that hits an unsettled decision writes its questions into `## Open Questions` and stops instead
   of guessing (once only; Revise/Improve/Quick Plan pass `noStops`), which moves the spec to
-  Clarify under a strip saying why. **Build** renders tasks as **inline task blocks** with
-  Kiro-style Start-task actions (`TaskRunner` engine; **Run all** = autopilot is the one filled
+  Clarify under a strip saying why. **Build** renders tasks as a **connected flow**
+  (`components/build/TaskFlow.tsx` over the `TaskRunner` engine): one column per wave, one block
+  per task, one wire per dependency, on the `--actbar*` tokens, moving with Home's stage
+  vocabulary but only on real state changes (a dot lands on the task a run takes, the tick pops,
+  the wires leaving a finished task draw themselves). **Run all** = autopilot is the one filled
   button, *More ▾* holds Run next / Improve tasks / parallel agents, and a `Tasks | Edit tasks.md`
-  switch reaches the raw file). A running block shows elapsed time and its current tool with its
-  own **Stop**; a failed one stays red with the error and **Retry**. **Ship** (`ShipView`) is the
+  switch reaches the raw file. A block shows the **last lines of what its run is doing** and one
+  action (Start task / **Stop** / **Retry**); the side panel (`TaskFocus`) follows the running
+  task and reads it in full, with Refine and the inspector. **Ship** (`ShipView`) is the
   last step and the automatic payoff: the spec auto-advances to `done` when the last task
   completes, `CompletionSummary` auto-generates into `summary.md` (an aside), and a **numbered
   stepper in the order you act** — Branch → Commit → Code review (optional) → Pull request →

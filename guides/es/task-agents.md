@@ -21,7 +21,7 @@ El routing va en este orden: `@agent` por tarea, después un `@agent` que elegis
 
 ## Verificá qué corrió
 
-Mientras una tarea corre, su tarjeta nombra al agent a la derecha. Hacé clic en una tarea para abrir su inspector. La sección **Agent** muestra **Nombre**, **Alcance** (`root` para el `.claude/` del workspace, `global`, o `not installed`) y **Routing** (por qué se eligió). **Declarado**, dentro de **Tarea**, muestra el `@agent` que escribiste. Una advertencia arriba te avisa cuando el agent no está instalado, o cuando el routing cayó en Claude genérico.
+Mientras una tarea corre, su bloque nombra al agent al lado del id de la tarea. Hacé doble clic en una tarea (o **Abrir la tarea** en el panel de la derecha) para abrir su inspector. La sección **Agent** muestra **Nombre**, **Alcance** (`root` para el `.claude/` del workspace, `global`, o `not installed`) y **Routing** (por qué se eligió). **Declarado**, dentro de **Tarea**, muestra el `@agent` que escribiste. Una advertencia arriba te avisa cuando el agent no está instalado, o cuando el routing cayó en Claude genérico.
 
 ## Tip
 
