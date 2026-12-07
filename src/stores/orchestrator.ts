@@ -27,7 +27,7 @@ interface OrchestratorStore {
   /** remove from `runs` without logging (rarely needed) */
   removeRun: (requestId: string) => void;
   /** move a run out of `runs` and into the activity log */
-  finishRun: (requestId: string, status: 'done' | 'error' | 'cancelled') => void;
+  finishRun: (requestId: string, status: 'done' | 'error' | 'cancelled', error?: string) => void;
   reset: () => void;
   clearLog: () => void;
 
@@ -62,7 +62,7 @@ export const useOrchestrator = create<OrchestratorStore>((set, get) => ({
       return { runs: rest };
     }),
 
-  finishRun: (requestId, status) =>
+  finishRun: (requestId, status, error) =>
     set((s) => {
       const run = s.runs[requestId];
       if (!run) return s;
@@ -78,6 +78,7 @@ export const useOrchestrator = create<OrchestratorStore>((set, get) => ({
         taskId: run.taskId,
         wave: run.wave,
         status,
+        ...(status === 'error' && error ? { error } : {}),
         startedAt: run.startedAt,
         endedAt: Date.now(),
         model: run.model,

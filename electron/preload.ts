@@ -107,12 +107,17 @@ const api = {
     read: (p: string) => ipcRenderer.invoke('skills:read', p) as Promise<string>,
     seedDefaults: (root: string) =>
       ipcRenderer.invoke('skills:create-default', root) as Promise<SeedReport>,
+    /** `p` is the skill's SKILL.md; its whole directory is removed. */
+    delete: (root: string, p: string) =>
+      ipcRenderer.invoke('skills:delete', root, p) as Promise<void>,
   },
   agents: {
     list: (root: string) => ipcRenderer.invoke('agents:list', root) as Promise<AgentMeta[]>,
     read: (p: string) => ipcRenderer.invoke('agents:read', p) as Promise<string>,
     seedDefaults: (root: string) =>
       ipcRenderer.invoke('agents:create-default', root) as Promise<SeedReport>,
+    delete: (root: string, p: string) =>
+      ipcRenderer.invoke('agents:delete', root, p) as Promise<void>,
   },
   steering: {
     list: (root: string) =>
@@ -279,6 +284,24 @@ const api = {
         error?: string;
         meta?: SpecMeta | null;
       }>,
+    /** The one call that would file this ticket — shown before `create` sends it. */
+    planCreate: (args: {
+      root: string;
+      providerId: string;
+      draft: { title: string; description: string; kind: SpecKind };
+    }) =>
+      ipcRenderer.invoke('tickets:plan-create', args) as Promise<{
+        action?: TicketAction;
+        error?: string;
+      }>,
+    create: (args: { root: string; providerId: string; action: TicketAction }) =>
+      ipcRenderer.invoke('tickets:create', args) as Promise<{
+        ok: boolean;
+        key?: string | null;
+        url?: string | null;
+        error?: string;
+        authRequired?: boolean;
+      }>,
     call: (args: { root: string; providerId: string; tool: string; args: Record<string, unknown> }) =>
       ipcRenderer.invoke('tickets:call', args) as Promise<McpCallResult>,
   },
@@ -301,11 +324,14 @@ const api = {
         allowedTools: string[];
         permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions';
         allowBash: boolean;
+        runMcp: boolean;
       }>,
     setPermissions: (perms: {
       allowedTools?: string[];
       permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions';
       allowBash?: boolean;
+      /** load the user's MCP servers into every run (off by default) */
+      runMcp?: boolean;
     }) => ipcRenderer.invoke('settings:set-permissions', perms) as Promise<void>,
   },
   cli: {
@@ -423,7 +449,13 @@ const api = {
         output: string;
         branch?: string;
       }>,
-    createBranch: (args: { workspacePath: string; specId?: string; branch: string }) =>
+    createBranch: (args: {
+      workspacePath: string;
+      specId?: string;
+      branch: string;
+      /** start at main / master instead of HEAD — a hotfix */
+      fromMain?: boolean;
+    }) =>
       ipcRenderer.invoke('git:create-branch', args) as Promise<{
         ok: boolean;
         error?: string;
@@ -552,6 +584,8 @@ const api = {
       wave?: string | null;
       dependsOn?: string[];
       /** read-only run (code review): Read/Glob/Grep only */
+      /** a chat thread's id — turns that share it continue one CLI session */
+      conversation?: string;
       readOnly?: boolean;
     }) => ipcRenderer.send('claude:stream', payload),
     cancel: (requestId: string) =>

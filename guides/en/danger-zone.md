@@ -9,14 +9,14 @@ minutes: 2
 goto: library:settings
 ---
 
-You wipe what the SDD loop has produced so far and keep your setup. Nothing here can be undone. To delete a single spec, use the `⋯` menu on its card on Home instead.
+You wipe what the spec workflow has produced so far and keep your setup. Nothing here can be undone. To delete a single spec, use the `⋯` menu on its card on Home instead.
 
-1. Open **Library › Settings** with the project open and scroll to **Danger zone** at the bottom. It only appears when a project is open.
+1. Open **Library › Settings** with the project open and scroll to **Danger zone**, the last block on the page, after Connection, Models, Repository and Advanced. It only appears when a project is open.
 2. Choose what goes. Both toggles start on, and each shows the real counts for this project:
    - **Spec files** — every spec folder under `.octo/specs/`, deleted from disk. Folders left in an old `.kraken/specs/` are included and counted separately.
-   - **History database** — runs, phase events, hook runs, file touches and errors. Choose **This project** or **Every project**; the second clears the history of every workspace, not just this one.
-3. Stop anything that is running first. While a run is active the panel says so and points you to **Activity › Runs**, and the app refuses the reset anyway.
-4. Type `RESET` in the box and press **Delete permanently**. A line confirms how many spec folders and history rows were removed.
+   - **Run history** — runs, phase changes, hook runs, records of files written, and errors. Choose **This project** or **Every project**; the second clears the history of every project, not just this one.
+3. Stop anything that is running first. While a run is going the block says so and points you to the **Runs** tab of the panel, and the app refuses the reset anyway.
+4. Type `RESET` in the box and press **Delete permanently**. A line confirms how many spec folders and history records were removed.
 
 ## What it never touches
 

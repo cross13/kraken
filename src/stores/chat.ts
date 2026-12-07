@@ -22,18 +22,27 @@ interface ChatStore {
   appendDelta: (id: string, text: string, channel?: StreamChannel) => void;
   finish: (id: string) => void;
   fail: (id: string, error: string) => void;
+  /** Identifies this thread to the backend, so its turns continue one session. New on `clear`. */
+  threadId: string;
   clear: () => void;
   setBusy: (b: boolean, requestId?: string | null) => void;
 }
 
+/**
+ * The id of the welcome line. The store is built once at module load, so its
+ * `content` is only the English fallback: `ChatPanel` recognises the id and
+ * renders the line in the interface language instead.
+ */
+export const WELCOME_ID = 'sys-1';
+
 export const useChat = create<ChatStore>((set) => ({
   messages: [
     {
-      id: 'sys-1',
+      id: WELCOME_ID,
       role: 'system',
       createdAt: Date.now(),
       content:
-        "Welcome to Octo. Open a workspace and start a spec, or chat below. Type `/` to invoke a skill, `@` to invoke an agent.",
+        "Welcome to Octo. Open a folder and start a spec, or chat below. Type `/` to invoke a skill, `@` to invoke an agent.",
     },
   ],
   busy: false,
@@ -87,7 +96,8 @@ export const useChat = create<ChatStore>((set) => ({
       currentRequestId: null,
     })),
 
-  clear: () => set({ messages: [] }),
+  threadId: crypto.randomUUID(),
+  clear: () => set({ messages: [], threadId: crypto.randomUUID() }),
 
   setBusy: (b, requestId) =>
     set({ busy: b, currentRequestId: requestId ?? null }),

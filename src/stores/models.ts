@@ -23,7 +23,9 @@ export type StepKey =
   | 'polish'
   | 'audit'
   | 'review'
-  | 'chat';
+  | 'chat'
+  /** short one-shot writing: a summary, a ticket, a PR description, a list of questions */
+  | 'light';
 
 export type ModelOption = ModelInfo;
 
@@ -31,6 +33,24 @@ export type ModelOption = ModelInfo;
 const PLANNING_STEPS: ReadonlySet<StepKey> = new Set(['requirements', 'plan', 'tasks', 'audit']);
 
 const KEY = 'octo.planningModel';
+const LIGHT_KEY = 'octo.lightModel';
+/**
+ * What short one-shot runs use until the user says otherwise. `haiku` is the
+ * CLI's own alias, so it resolves to whatever the newest Haiku is on that
+ * account; the API backend, which needs a full id, ignores a bare alias and
+ * falls back to the default model (see `streamViaApi`).
+ */
+export const LIGHT_DEFAULT = 'haiku';
+/** Stored when the user picks "same as the default model" for light runs. */
+export const LIGHT_INHERIT = 'inherit';
+
+function loadLight(): string {
+  try {
+    return localStorage.getItem(LIGHT_KEY) ?? LIGHT_DEFAULT;
+  } catch {
+    return LIGHT_DEFAULT;
+  }
+}
 
 function load(): string {
   try {
@@ -65,6 +85,9 @@ interface ModelsStore {
   /** model id for planning steps; '' inherits the global default */
   planningModel: string;
   setPlanningModel: (model: string) => void;
+  /** model for short one-shot runs; `LIGHT_INHERIT` uses the global default */
+  lightModel: string;
+  setLightModel: (model: string) => void;
   /** resolved model id for a step, or undefined to inherit the global default */
   modelFor: (step: StepKey) => string | undefined;
 
@@ -82,8 +105,22 @@ export const useModels = create<ModelsStore>((set, get) => ({
     save(model);
     set({ planningModel: model });
   },
-  modelFor: (step) =>
-    PLANNING_STEPS.has(step) && get().planningModel ? get().planningModel : undefined,
+  lightModel: loadLight(),
+  setLightModel: (model) => {
+    try {
+      localStorage.setItem(LIGHT_KEY, model || LIGHT_DEFAULT);
+    } catch {
+      // ignore
+    }
+    set({ lightModel: model || LIGHT_DEFAULT });
+  },
+  modelFor: (step) => {
+    if (step === 'light') {
+      const m = get().lightModel;
+      return m && m !== LIGHT_INHERIT ? m : undefined;
+    }
+    return PLANNING_STEPS.has(step) && get().planningModel ? get().planningModel : undefined;
+  },
 
   available: [],
   discovery: null,

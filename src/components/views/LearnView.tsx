@@ -26,6 +26,8 @@ import { OctoMascot } from '../wide/OctoMascot';
 import { LangToggle } from './GuideView';
 import { goTo } from '../../lib/guides';
 import { useSetupSteps } from '../../lib/useSetupSteps';
+import { openQuickStart } from '../../stores/quickStartDock';
+import { LearnReference } from './LearnReference';
 import {
   INTENTS,
   intentSteps,
@@ -59,6 +61,8 @@ const T: Record<GuideLang, Record<string, string>> = {
     noMatch: 'Nothing here matches that yet — ask Claude, it reads the guides for you.',
     setup: 'Setup',
     setupOf: 'of',
+    setupDone: 'complete',
+    setupContinue: 'continue in Quick Start',
     quickStart: 'Open Quick Start',
     path: 'Your path',
     examples: 'Examples',
@@ -82,6 +86,8 @@ const T: Record<GuideLang, Record<string, string>> = {
     noMatch: 'Todavía no hay nada que coincida — preguntale a Claude, lee las guías por vos.',
     setup: 'Configuración',
     setupOf: 'de',
+    setupDone: 'completa',
+    setupContinue: 'seguir en Quick Start',
     quickStart: 'Abrir Quick Start',
     path: 'Tu camino',
     examples: 'Ejemplos',
@@ -107,13 +113,15 @@ const INTENT_KEY = 'octo.learnIntent';
  * asking Claude is the explicit second step and carries the relevant guides as
  * system context. Each intent becomes a path of guides whose steps carry the
  * action that performs them and the same verified checks as Quick Start, plus
- * examples shaped the way Octo's parsers and router want them.
+ * examples shaped the way Octo's parsers and router want them. Below the path
+ * sits the reference (`LearnReference`): the loop, every guide, tips and the
+ * skill workshop. Its strings live in the `T` table keyed by the same
+ * `guideLang` that `useT` reads.
  */
 export function LearnView() {
   const lang = useUi((s) => s.guideLang);
   const setLang = useUi((s) => s.setGuideLang);
   const openOverlay = useUi((s) => s.openOverlay);
-  const setQuickStart = useUi((s) => s.setQuickStart);
   const root = useWorkspace((s) => s.root);
   const { steps: setup } = useSetupSteps();
   const t = T[lang];
@@ -234,43 +242,24 @@ export function LearnView() {
           </div>
         </header>
 
-        {/* where you are */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[13px] bg-card/60 border border-ink-800 px-4 py-3">
+        {/* Setup is Quick Start's job: one line here says how far along it is
+            and links there, instead of a second copy of the checklist. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12px]">
           <span className="text-[11px] uppercase tracking-[0.07em] text-ink-500 font-semibold">
             {t.setup}
           </span>
-          <div className="h-1.5 w-[140px] rounded-full bg-elev overflow-hidden">
-            <div
-              className="h-full bg-accent transition-[width] duration-bar"
-              style={{ width: `${(setupDone / Math.max(1, required.length)) * 100}%` }}
-            />
-          </div>
-          <span className="text-[11.5px] text-faint tabular-nums">
-            {setupDone} {t.setupOf} {required.length}
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {required.map((s) => (
-              <span
-                key={s.id}
-                title={s.done ? s.detail : s.why}
-                className={cn(
-                  'flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md',
-                  s.done ? 'bg-good/10 text-ok' : 'bg-elev text-dim'
-                )}
-              >
-                {s.done && <Check size={10} />}
-                {s.title}
+          <span className={cn('tabular-nums', setupDone === required.length ? 'text-ok' : 'text-dim')}>
+            {setupDone === required.length ? (
+              <span className="inline-flex items-center gap-1">
+                <Check size={11} /> {t.setupDone}
               </span>
-            ))}
-          </div>
-          {setupDone < required.length && (
-            <button
-              onClick={() => setQuickStart(true)}
-              className="ml-auto text-[12px] text-accent hover:underline"
-            >
-              {t.quickStart}
-            </button>
-          )}
+            ) : (
+              `${setupDone} ${t.setupOf} ${required.length}`
+            )}
+          </span>
+          <button onClick={openQuickStart} className="text-accent hover:underline">
+            {setupDone === required.length ? t.quickStart : `${t.setupContinue} →`}
+          </button>
         </div>
 
         {/* the choices */}
@@ -317,6 +306,8 @@ export function LearnView() {
             onClaude={(prompt) => askClaude(prompt)}
           />
         )}
+
+        <LearnReference setup={setup} />
       </div>
     </div>
   );

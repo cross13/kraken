@@ -12,6 +12,7 @@
 // Questions land in the requirement doc's `## Open Questions` section (see
 // `openQuestions.ts` for the on-disk shape), deduped against what is there.
 
+import { useModels } from '../stores/models';
 import { useOrchestrator } from '../stores/orchestrator';
 import { addQuestion, cleanOptionText, parseOpenQuestions } from './openQuestions';
 import type { SpecMeta } from '../../electron/shared/types';
@@ -106,7 +107,7 @@ export function surfaceQuestions(
 
     const off = window.octo.claude.onEvent((ev) => {
       if (ev.requestId !== requestId) return;
-      if (ev.type === 'delta' && ev.text) acc += ev.text;
+      if (ev.type === 'delta' && ev.text && (ev.channel ?? 'text') === 'text') acc += ev.text;
       if (ev.type !== 'done' && ev.type !== 'error') return;
 
       off();
@@ -134,6 +135,8 @@ export function surfaceQuestions(
 
     window.octo.claude.stream({
       requestId,
+      // a short one-shot write: the light model is enough for it
+      model: useModels.getState().modelFor('light'),
       system: SYSTEM,
       messages: [{ role: 'user', content: userText }],
       cwd: root,

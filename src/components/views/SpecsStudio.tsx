@@ -1,3 +1,4 @@
+import { ConfirmButton } from '../ConfirmButton';
 import { useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
@@ -20,6 +21,8 @@ import {
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { ContextChart, fmtCost, fmtTokens } from './ContextChart';
+import { useT, type Translate } from '../../lib/i18n';
 import type {
   SpecMeta,
   SpecPhase,
@@ -29,42 +32,52 @@ import type {
 } from '../../../electron/shared/types';
 import { ModuleHeader, ModuleTabs, ModuleSection, Explainer, Callout } from '../ModuleShell';
 
-const EXPLAINER = [
+const explainer = (t: Translate) => [
   {
-    heading: 'What this manages',
-    body: 'Every spec is a folder under .octo/specs/ (spec.json + phase markdown). This module aggregates the run history mirrored in the app database against those specs so you can see where effort went.',
+    heading: t('What this shows', 'Qué muestra'),
+    body: t(
+      'Every spec is a folder under .octo/specs/ (spec.json + phase markdown). Analytics sets the run history kept in the app database against those specs so you can see where the effort went.',
+      'Cada spec es una carpeta en .octo/specs/ (spec.json + el markdown de cada fase). Analíticas cruza el historial de runs guardado en la base de la app con esos specs para que veas a dónde se fue el esfuerzo.'
+    ),
   },
   {
-    heading: 'The analytics',
-    body: 'Counts by phase and kind, plus run totals, error rate, and time spent — sourced from the runs table (every Claude invocation) grouped per spec.',
+    heading: t('The numbers', 'Los números'),
+    body: t(
+      'Counts by phase and kind, plus run totals, error rate, and time spent — from the runs table (every Claude invocation) grouped per spec.',
+      'Cantidades por fase y tipo, más el total de runs, la tasa de error y el tiempo invertido — de la tabla de runs (cada invocación de Claude) agrupada por spec.'
+    ),
   },
   {
-    heading: 'Reviewing a spec',
-    body: 'Open a spec to see its recent runs, the phase-advance timeline, and links into the full run detail. Nothing here mutates a spec — it is read + delete only.',
+    heading: t('Reviewing a spec', 'Revisar un spec'),
+    body: t(
+      'Pick a spec to see its recent runs, the timeline of phase advances, and links into each run. Nothing here changes a spec — it is read and delete only.',
+      'Elegí un spec para ver sus runs recientes, la línea de tiempo de avances de fase y los links a cada run. Nada de acá modifica un spec — es solo lectura y borrado.'
+    ),
   },
   {
-    heading: 'Deleting',
-    body: "Delete removes the on-disk spec folder AND its mirrored history (runs, events, file changes). This is permanent. Home's board is the usual place to delete — Gestionar, or a card's ⋯ — and confirms in place; this one is here for when you are already reading a spec's history.",
+    heading: t('Deleting', 'Borrar'),
+    body: t(
+      "Delete removes the spec's folder on disk AND its run history (runs, events, file changes). This is permanent. Home's board is the usual place to delete; this one is here for when you are already reading a spec's history.",
+      'Borrar elimina la carpeta del spec en disco Y su historial de runs (runs, eventos, cambios de archivos). Es permanente. El board de Home es el lugar habitual para borrar; este está para cuando ya estás leyendo el historial de un spec.'
+    ),
   },
 ];
 
 const PHASE_ORDER: SpecPhase[] = ['requirements', 'plan', 'build', 'done'];
-const PHASE_LABEL: Record<SpecPhase, string> = {
-  requirements: 'Requirements',
-  plan: 'Plan',
-  build: 'Build',
-  done: 'Done',
-};
+// The phase names are the documents' own names; only "done" is a plain word.
+const phaseLabel = (p: SpecPhase, t: Translate) =>
+  p === 'requirements' ? 'Requirements' : p === 'plan' ? 'Plan' : p === 'build' ? 'Build' : t('Done', 'Entregado');
 
-function ago(iso?: string | null) {
+function ago(t: Translate, iso?: string | null) {
   if (!iso) return '—';
-  const t = new Date(iso).getTime();
-  if (!t) return '—';
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+  const at = new Date(iso).getTime();
+  if (!at) return '—';
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  const back = (n: string) => t(`${n} ago`, `hace ${n}`);
+  if (s < 60) return t('just now', 'recién');
+  if (s < 3600) return back(`${Math.floor(s / 60)}m`);
+  if (s < 86400) return back(`${Math.floor(s / 3600)}h`);
+  return back(`${Math.floor(s / 86400)}d`);
 }
 
 function fmtDuration(ms?: number | null) {
@@ -77,8 +90,15 @@ function fmtDuration(ms?: number | null) {
   return `${h}h ${m % 60}m`;
 }
 
+/**
+ * Activity › **Analytics** — where the runs went, per spec. One name for it
+ * everywhere: the tab, this header, ⌘K and Home's link.
+ */
 export function SpecsStudio() {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
+  const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
+  const focusComposer = useUi((s) => s.focusComposer);
   const specs = useWorkspace((s) => s.specs);
   const [tab, setTab] = useState<'overview' | 'specs'>('overview');
   const [statsBySpec, setStatsBySpec] = useState<Record<string, SpecRunStat>>({});
@@ -111,29 +131,51 @@ export function SpecsStudio() {
     <div className="h-full flex flex-col bg-ink-950">
       <ModuleHeader
         icon={<LayoutDashboard size={18} />}
-        title="Spec Manager"
-        subtitle={`${specs.length} specs · analytics, review & cleanup`}
+        title={t('Analytics', 'Analíticas')}
+        subtitle={t(
+          `${specs.length} specs · runs, time and errors per spec`,
+          `${specs.length} specs · runs, tiempo y errores por spec`
+        )}
       />
 
       {!root ? (
-        <div className="flex-1 grid place-items-center text-[13px] text-faint">
-          Open a folder to manage specs.
+        <div className="flex-1 grid place-items-center text-center">
+          <div>
+            <p className="text-[13px] text-dim mb-3">
+              {t('Open a folder to see its analytics.', 'Abrí una carpeta para ver sus analíticas.')}
+            </p>
+            <button
+              onClick={pickWorkspace}
+              className="text-[12.5px] px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90"
+            >
+              {t('Open folder', 'Abrir carpeta')}
+            </button>
+          </div>
         </div>
       ) : specs.length === 0 ? (
         <div className="flex-1 grid place-items-center text-center">
           <div>
             <Inbox size={30} className="text-faint mx-auto mb-3" />
-            <p className="text-[13px] text-dim">No specs yet.</p>
-            <p className="text-[12px] text-faint mt-1">
-              Create one from Home's board to start tracking runs here.
+            <p className="text-[13px] text-dim">{t('No specs yet.', 'Todavía no hay specs.')}</p>
+            <p className="text-[12px] text-faint mt-1 mb-3">
+              {t(
+                'Create one on Home and its runs are counted here.',
+                'Creá uno en Home y sus runs se cuentan acá.'
+              )}
             </p>
+            <button
+              onClick={() => focusComposer()}
+              className="text-[12.5px] px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90"
+            >
+              {t('New spec', 'Nuevo spec')}
+            </button>
           </div>
         </div>
       ) : (
         <>
           <ModuleTabs
             tabs={[
-              { key: 'overview', label: 'Overview', icon: <BarChart3 size={13} /> },
+              { key: 'overview', label: t('Overview', 'Resumen'), icon: <BarChart3 size={13} /> },
               { key: 'specs', label: 'Specs', icon: <FileCode2 size={13} /> },
             ]}
             value={tab}
@@ -155,7 +197,8 @@ export function SpecsStudio() {
                     <input
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search specs…"
+                      placeholder={t('Search specs…', 'Buscar specs…')}
+                      aria-label={t('Search specs', 'Buscar specs')}
                       className="flex-1 bg-transparent text-[12.5px] text-ink-50 outline-none placeholder:text-faint"
                     />
                   </div>
@@ -176,7 +219,7 @@ export function SpecsStudio() {
               {/* detail */}
               <div className="flex-1 min-w-0 overflow-y-auto">
                 <div className="k-wide py-6">
-                  <Explainer points={EXPLAINER} />
+                  <Explainer title={t('How this works', 'Cómo funciona')} points={explainer(t)} />
                   {selected ? (
                     <SpecDetail
                       key={selected.id}
@@ -188,7 +231,9 @@ export function SpecsStudio() {
                       }}
                     />
                   ) : (
-                    <div className="text-[13px] text-faint">Select a spec to review it.</div>
+                    <div className="text-[13px] text-faint">
+                      {t('Select a spec to review it.', 'Elegí un spec para revisarlo.')}
+                    </div>
                   )}
                 </div>
               </div>
@@ -209,6 +254,7 @@ function OverviewTab({
   statsBySpec: Record<string, SpecRunStat>;
   onOpenSpec: (id: string) => void;
 }) {
+  const t = useT();
   const agg = useMemo(() => {
     const byPhase: Record<SpecPhase, number> = { requirements: 0, plan: 0, build: 0, done: 0 };
     let features = 0;
@@ -244,41 +290,44 @@ function OverviewTab({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="k-wide py-6">
-        <Explainer points={EXPLAINER} />
+        <Explainer title={t('How this works', 'Cómo funciona')} points={explainer(t)} />
 
         {/* stat cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-7">
           <StatCard icon={<Layers size={15} />} label="Specs" value={specs.length} />
           <StatCard
             icon={<CheckCircle2 size={15} />}
-            label="Done"
+            label={t('Done', 'Entregados')}
             value={agg.byPhase.done}
             tone="good"
           />
           <StatCard
             icon={<Clock size={15} />}
-            label="In progress"
+            label={t('In progress', 'En curso')}
             value={specs.length - agg.byPhase.done}
           />
           <StatCard icon={<Activity size={15} />} label="Runs" value={agg.runs} />
           <StatCard
             icon={<AlertTriangle size={15} />}
-            label="Error rate"
+            label={t('Error rate', 'Tasa de error')}
             value={`${errorRate}%`}
             tone={errorRate > 20 ? 'bad' : undefined}
           />
-          <StatCard icon={<Timer size={15} />} label="Time spent" value={fmtDuration(agg.totalMs)} />
+          <StatCard icon={<Timer size={15} />} label={t('Time spent', 'Tiempo invertido')} value={fmtDuration(agg.totalMs)} />
         </div>
 
         {/* phase distribution */}
-        <ModuleSection title="Pipeline" desc="Where your specs sit in the SDD flow.">
+        <ModuleSection
+          title={t('Pipeline', 'Pipeline')}
+          desc={t('Which phase each spec is in.', 'En qué fase está cada spec.')}
+        >
           <div className="space-y-2">
             {PHASE_ORDER.map((p) => {
               const n = agg.byPhase[p];
               const pct = specs.length ? Math.round((n / specs.length) * 100) : 0;
               return (
                 <div key={p} className="flex items-center gap-3">
-                  <div className="w-24 text-[12px] text-dim shrink-0">{PHASE_LABEL[p]}</div>
+                  <div className="w-24 text-[12px] text-dim shrink-0">{phaseLabel(p, t)}</div>
                   <div className="flex-1 h-2.5 rounded-full bg-elev/70 overflow-hidden">
                     <div
                       className={cn('h-full rounded-full', p === 'done' ? 'bg-good' : 'bg-accent')}
@@ -306,11 +355,19 @@ function OverviewTab({
 
         {/* most active */}
         <ModuleSection
-          title="Most active"
-          desc="Specs that consumed the most agent runs. Click to review."
+          title={t('Most active', 'Los más activos')}
+          desc={t(
+            'Specs that took the most runs. Click one to review it.',
+            'Los specs que más runs consumieron. Hacé clic en uno para revisarlo.'
+          )}
         >
           {topSpecs.length === 0 ? (
-            <Callout>No runs recorded yet. Run a spec to populate analytics.</Callout>
+            <Callout>
+              {t(
+                'No runs recorded yet. Draft or build a spec and the numbers appear here.',
+                'Todavía no hay runs registrados. Redactá o construí un spec y los números aparecen acá.'
+              )}
+            </Callout>
           ) : (
             <div className="space-y-1.5">
               {topSpecs.map(({ spec, stat }) => (
@@ -379,6 +436,7 @@ function SpecRow({
   active: boolean;
   onSelect: () => void;
 }) {
+  const t = useT();
   return (
     <button
       onClick={onSelect}
@@ -397,7 +455,7 @@ function SpecRow({
         <div className="flex items-center gap-1.5 mt-0.5">
           <PhaseBadge phase={spec.phase} />
           <span className="text-[10.5px] text-faint">
-            {stat?.runs ?? 0} runs · {ago(spec.updatedAt)}
+            {stat?.runs ?? 0} runs · {ago(t, spec.updatedAt)}
           </span>
         </div>
       </div>
@@ -406,6 +464,7 @@ function SpecRow({
 }
 
 function PhaseBadge({ phase }: { phase: SpecPhase }) {
+  const t = useT();
   return (
     <span
       className={cn(
@@ -413,7 +472,7 @@ function PhaseBadge({ phase }: { phase: SpecPhase }) {
         phase === 'done' ? 'bg-good/15 text-good' : 'bg-accent/12 text-accent'
       )}
     >
-      {PHASE_LABEL[phase]}
+      {phaseLabel(phase, t)}
     </span>
   );
 }
@@ -427,6 +486,7 @@ function SpecDetail({
   stat?: SpecRunStat;
   onDeleted: () => void;
 }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root)!;
   const deleteSpec = useWorkspace((s) => s.deleteSpec);
   const openOverlay = useUi((s) => s.openOverlay);
@@ -438,17 +498,11 @@ function SpecDetail({
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    window.octo.history.listRuns({ workspacePath: root, specId: spec.id, limit: 20 }).then(setRuns);
+    window.octo.history.listRuns({ workspacePath: root, specId: spec.id, limit: 400 }).then(setRuns);
     window.octo.history.listSpecEvents(root, spec.id).then(setEvents);
   }, [root, spec.id]);
 
   const remove = async () => {
-    if (
-      !window.confirm(
-        `Delete spec "${spec.name}"?\n\nThis permanently removes its folder (.octo/specs/${spec.id}) and all mirrored run history. This cannot be undone.`
-      )
-    )
-      return;
     setDeleting(true);
     setErr(null);
     try {
@@ -478,13 +532,22 @@ function SpecDetail({
             .octo/specs/{spec.id}
           </p>
         </div>
-        <button
-          onClick={remove}
+        <ConfirmButton
+          onConfirm={remove}
           disabled={deleting}
+          stack
+          detail={
+            <>
+              {t('Delete this spec? Its folder', '¿Borrar este spec? Su carpeta')}{' '}
+              <code className="font-mono">.octo/specs/{spec.id}</code>{' '}
+              {t('and its run history are removed for good.', 'y su historial de runs se eliminan para siempre.')}
+            </>
+          }
+          confirmLabel={t('Yes, delete', 'Sí, borrar')}
           className="flex items-center gap-1.5 text-[12px] font-medium px-3 h-8 rounded-lg bg-bad/10 text-bad hover:bg-bad/20 disabled:opacity-40 shrink-0"
         >
-          <Trash2 size={13} /> {deleting ? 'Deleting…' : 'Delete'}
-        </button>
+          <Trash2 size={13} /> {deleting ? t('Deleting…', 'Borrando…') : t('Delete', 'Borrar')}
+        </ConfirmButton>
       </div>
 
       {err && <p className="text-[12px] text-bad mb-3">{err}</p>}
@@ -494,18 +557,18 @@ function SpecDetail({
         <MiniStat icon={<Activity size={13} />} label="Runs" value={stat?.runs ?? 0} />
         <MiniStat
           icon={<AlertTriangle size={13} />}
-          label="Errors"
+          label={t('Errors', 'Errores')}
           value={stat?.errors ?? 0}
           tone={stat && stat.errors > 0 ? 'bad' : undefined}
         />
-        <MiniStat icon={<Timer size={13} />} label="Time" value={fmtDuration(stat?.total_duration_ms)} />
-        <MiniStat icon={<Clock size={13} />} label="Last run" value={ago(stat?.last_run_at)} />
+        <MiniStat icon={<Timer size={13} />} label={t('Time', 'Tiempo')} value={fmtDuration(stat?.total_duration_ms)} />
+        <MiniStat icon={<Clock size={13} />} label={t('Last run', 'Último run')} value={ago(t, stat?.last_run_at)} />
       </div>
 
       {/* meta */}
       <div className="flex flex-wrap items-center gap-2 mb-6 text-[11.5px]">
         <span className="flex items-center gap-1.5 text-dim px-2.5 py-1 rounded-lg bg-elev">
-          <Hash size={12} className="text-accent" /> created {ago(spec.createdAt)}
+          <Hash size={12} className="text-accent" /> {t('created', 'creado')} {ago(t, spec.createdAt)}
         </span>
         {spec.branch && (
           <span className="flex items-center gap-1.5 text-dim px-2.5 py-1 rounded-lg bg-elev">
@@ -522,13 +585,27 @@ function SpecDetail({
         )}
       </div>
 
+      {/* context per task */}
+      <ModuleSection
+        title={t('Context used per task', 'Contexto usado por tarea')}
+        desc={t(
+          'How full each task’s run got the model’s window, and what this spec has cost so far.',
+          'Cuánto llenó la ventana del modelo el run de cada tarea, y cuánto lleva gastado este spec.'
+        )}
+      >
+        <ContextChart runs={runs} onOpen={(runId) => openOverlay({ kind: 'run', runId })} />
+      </ModuleSection>
+
       {/* recent runs */}
-      <ModuleSection title="Recent runs" desc="The latest agent invocations recorded for this spec.">
+      <ModuleSection
+        title={t('Recent runs', 'Runs recientes')}
+        desc={t('The latest runs recorded for this spec. Click one to open it.', 'Los últimos runs registrados de este spec. Hacé clic en uno para abrirlo.')}
+      >
         {runs.length === 0 ? (
-          <Callout>No runs recorded for this spec yet.</Callout>
+          <Callout>{t('No runs recorded for this spec yet.', 'Todavía no hay runs registrados de este spec.')}</Callout>
         ) : (
           <div className="space-y-1">
-            {runs.map((r) => (
+            {runs.slice(0, 20).map((r) => (
               <button
                 key={r.id}
                 onClick={() => openOverlay({ kind: 'run', runId: r.id })}
@@ -545,9 +622,17 @@ function SpecDetail({
                     {r.agent}
                   </span>
                 )}
+                {r.context_tokens != null && r.context_tokens > 0 && (
+                  <span
+                    className="text-[10.5px] text-faint shrink-0 tabular-nums"
+                    title={t('Context used · cost', 'Contexto usado · costo')}
+                  >
+                    {fmtTokens(r.context_tokens)} · {fmtCost(r.cost_usd)}
+                  </span>
+                )}
                 <span className="text-[10.5px] text-faint shrink-0">{fmtDuration(r.duration_ms)}</span>
                 <span className="text-[10.5px] text-faint shrink-0 w-16 text-right">
-                  {ago(r.started_at)}
+                  {ago(t, r.started_at)}
                 </span>
               </button>
             ))}
@@ -556,9 +641,12 @@ function SpecDetail({
       </ModuleSection>
 
       {/* timeline */}
-      <ModuleSection title="Timeline" desc="Phase advances and edits recorded for this spec.">
+      <ModuleSection
+        title={t('Timeline', 'Línea de tiempo')}
+        desc={t('Phase advances and edits recorded for this spec.', 'Avances de fase y ediciones registrados de este spec.')}
+      >
         {events.length === 0 ? (
-          <Callout>No events recorded.</Callout>
+          <Callout>{t('No events recorded.', 'No hay eventos registrados.')}</Callout>
         ) : (
           <div className="space-y-1.5">
             {events.slice(0, 25).map((e) => (
@@ -571,7 +659,7 @@ function SpecDetail({
                   </span>
                 )}
                 {e.file && <span className="text-faint font-mono">{e.file}</span>}
-                <span className="text-faint ml-auto">{ago(e.created_at)}</span>
+                <span className="text-faint ml-auto">{ago(t, e.created_at)}</span>
               </div>
             ))}
           </div>

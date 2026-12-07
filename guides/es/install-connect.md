@@ -19,7 +19,8 @@ Al final tenés Octo andando y hablando con Claude. Todavía no hay instaladores
 4. Abrí **Library › Settings**. En **Backend**, elegí una de las dos tarjetas:
    - **Local Claude** (la default, marcada **Best**) corre tu `claude` instalado con la carpeta abierta como directorio de trabajo. El panel de abajo tiene que decir **Claude CLI detected**. Si dice **Claude CLI not found**, instalalo y tocá **Re-detect**.
    - **Anthropic API** se paga por uso. Pegá tu key `sk-ant-…` en **Anthropic API key** y tocá **Save**. Se cifra con el llavero del sistema y solo se manda a `api.anthropic.com`.
-5. Con **Local Claude**, revisá **Permissions**: **Edit & write files** tiene que estar prendido para que Claude pueda escribir los documentos del spec. **Run shell commands** suma Bash y viene apagado.
+5. Si llegaste desde el **Abrir Settings** de Quick Start, tocá **Volver a Quick Start** abajo en la ventana cuando termines; la fila *Conectá Claude* se vuelve a verificar contra lo que está configurado de verdad.
+6. Con **Local Claude**, revisá **Permissions**: **Edit & write files** tiene que estar prendido para que Claude pueda escribir los documentos del spec. **Run shell commands** suma Bash y viene apagado.
 
 ## Por qué importa
 

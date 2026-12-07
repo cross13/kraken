@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ChevronDown, Info, Lightbulb } from 'lucide-react';
+import { ChevronDown, Info, Lightbulb, Search } from 'lucide-react';
 import { cn } from '../lib/cn';
+import { useT } from '../lib/i18n';
 
 /**
- * Shared building blocks for the full-page "studio" modules (Agents, Skills,
- * Orchestration). Every studio uses the same header / section / explainer chrome
- * so the modules feel like one system.
+ * Shared building blocks for the Library studios (Agents, Skills, Hooks,
+ * Steering, Routing…). Every studio uses the same header / list search /
+ * section / explainer chrome so they read as one system.
  */
 
 export function ModuleHeader({
@@ -93,7 +94,7 @@ export function ModuleSection({
 
 /** Collapsible "how this works" panel — the teaching surface of each module. */
 export function Explainer({
-  title = 'How this works',
+  title,
   points,
   defaultOpen = false,
 }: {
@@ -101,15 +102,19 @@ export function Explainer({
   points: { heading: string; body: React.ReactNode }[];
   defaultOpen?: boolean;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="rounded-xl bg-elev/50 ring-1 ring-ink-800/40 mb-6 overflow-hidden">
       <button
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className="w-full flex items-center gap-2.5 px-4 py-3 text-left hover:bg-elev/40 transition"
       >
         <Lightbulb size={15} className="text-accent shrink-0" />
-        <span className="text-[13px] font-semibold text-ink-100 flex-1">{title}</span>
+        <span className="text-[13px] font-semibold text-ink-100 flex-1">
+          {title ?? t('How this works', 'Cómo funciona')}
+        </span>
         <ChevronDown
           size={15}
           className={cn('text-faint transition-transform', open && 'rotate-180')}
@@ -151,8 +156,14 @@ export function Callout({
 
 /** Scope chip — workspace (project-local) vs global (~/.claude). */
 export function ScopeChip({ scope }: { scope: 'workspace' | 'global' }) {
+  const t = useT();
   return (
     <span
+      title={
+        scope === 'workspace'
+          ? t('Lives in this project (.claude/ or .octo/)', 'Vive en este proyecto (.claude/ o .octo/)')
+          : t('Lives in your home folder — shared by every project', 'Vive en tu carpeta personal — lo comparten todos los proyectos')
+      }
       className={cn(
         'text-[9.5px] font-mono px-1.5 py-0.5 rounded uppercase tracking-wide',
         scope === 'workspace'
@@ -160,7 +171,53 @@ export function ScopeChip({ scope }: { scope: 'workspace' | 'global' }) {
           : 'bg-ink-700/60 text-ink-300'
       )}
     >
-      {scope === 'workspace' ? 'project' : 'global'}
+      {scope === 'workspace' ? t('project', 'proyecto') : 'global'}
     </span>
   );
 }
+
+/** The search field at the top of a studio's list pane. */
+export function ListSearch({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <div className="p-3">
+      <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-elev">
+        <Search size={13} className="text-faint" />
+        <input
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          className="flex-1 bg-transparent text-[12.5px] text-ink-50 outline-none placeholder:text-faint"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Caption over a group of rows in a studio's list pane ("Project · 3"). */
+export function ListGroupLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="font-mono text-[9.5px] tracking-[0.16em] text-ink-600 px-2 mb-1.5 uppercase">
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The verb classes every studio's detail header shares, so New · Edit · Delete
+ * look the same in Agents, Skills, Hooks and Steering.
+ */
+export const VERB_BTN =
+  'flex items-center gap-1.5 text-[11.5px] px-2.5 h-8 rounded-lg bg-elev text-dim hover:text-ink-50 disabled:opacity-40';
+export const VERB_BTN_DANGER =
+  'flex items-center gap-1.5 text-[11.5px] px-2.5 h-8 rounded-lg bg-elev text-dim hover:text-bad disabled:opacity-40';
+export const PRIMARY_BTN =
+  'flex items-center gap-1.5 text-[12px] font-medium px-3 h-8 rounded-lg bg-accent text-accent-fg hover:opacity-90 disabled:opacity-40';

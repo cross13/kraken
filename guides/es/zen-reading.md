@@ -1,7 +1,7 @@
 ---
 id: zen-reading
-title: Leé un spec como corresponde en Zen
-summary: Zen le da toda la ventana a un documento — una columna, un índice lateral, el dim de Focus, los ids al margen y Approve al final.
+title: Leé un spec a pantalla completa
+summary: Leer le da toda la ventana a un documento — una columna, un índice lateral, el atenuado de Foco, los ids al margen y Aprobar al final.
 track: howto
 order: 4
 area: specs
@@ -9,15 +9,15 @@ minutes: 2
 goto: spec:define
 ---
 
-Zen es el modo lectura del documento que tenés en pantalla. Se van las pestañas de archivo, la tira de fases, el selector de vista y la barra del gate; queda el documento en una sola columna, a un ancho de lectura.
+**Leer** es el modo de lectura del documento en pantalla (también se lo llama Zen). El encabezado, la barra de herramientas y la barra de aprobación desaparecen; queda el documento en una columna con ancho de lectura.
 
-1. Abrí un documento del spec y apretá `⌘⇧Z`, el ícono de expandir en la barra, o **Read in Zen** desde `⌘K`. El atajo no hace nada mientras estás en **Edit**, donde `⌘⇧Z` es rehacer.
-2. Usá el índice **CONTENTS** de la izquierda para saltar entre secciones. Sigue tu scroll, así que siempre muestra dónde estás y cuánto falta. Con la ventana más angosta se pliega en un desplegable arriba.
-3. Alterná **Focus on** / **Focus off** en la barra de arriba. Con Focus prendido, todas las secciones menos la que estás leyendo quedan atenuadas. **MEASURE** cambia entre columna **Comfortable** y **Wide**. Las dos preferencias se recuerdan.
-4. Leé los ids en el margen izquierdo. `AC-3`, `T1`, la historia que contesta un criterio y el número de sección van al costado en vez de como chips en medio de la oración, así la prosa se lee como prosa.
-5. Al final aparece algo como `End of plan.md` con la cantidad de secciones, criterios y tareas, y dos botones: **Back to editor** y el Approve del gate (**Approve requirements**, **Approve plan**). Aprobar ahí avanza la fase igual que la barra del gate y cierra Zen.
-6. Apretá `Esc` para salir. El flujo de abajo vuelve tal cual lo dejaste.
+1. Abrí un documento del spec y tocá **Leer** en la barra de herramientas, `⌘⇧Z`, o **Leer en Zen** desde `⌘K`. El atajo no hace nada mientras estás en **Editar**, donde `⌘⇧Z` es rehacer, y el botón está deshabilitado mientras el documento está vacío.
+2. Usá el índice **CONTENIDO** de la izquierda para saltar entre secciones. Sigue tu scroll, así que siempre muestra dónde estás y cuánto falta. En una ventana más angosta se pliega en un desplegable en la barra superior.
+3. Alterná **Foco activado** / **Foco desactivado** en la barra superior. Con el foco activado, todas las secciones menos la que estás leyendo se atenúan. **ANCHO** cambia entre columna **Cómodo** y **Amplio**. Las dos elecciones se recuerdan.
+4. Leé los ids en el margen izquierdo. `AC-3`, `T1`, la story que responde un criterio y el número de sección van al margen en vez de como chips dentro de la oración, así la prosa se lee como prosa. Pasá el mouse por uno para ver qué representa.
+5. Al final aparece una línea como `Fin de plan.md` con la cuenta de secciones, criterios y tareas, y dos botones: **Volver al editor**, y el Aprobar del propio gate (**Aprobar requirements**, **Aprobar plan**). Aprobar ahí avanza el spec igual que la barra de aprobación y cierra el lector.
+6. Apretá `Esc` para salir. El flujo de abajo vuelve como lo dejaste.
 
 ## Tip
 
-El botón de Approve solo aparece cuando el documento es el del gate actual. Si leés en Zen un documento anterior, ya aprobado, solo tenés **Back to editor**.
+El botón Aprobar solo aparece cuando el documento es el que está en el gate actual. Leer un documento anterior, ya aprobado, te da solo **Volver al editor**.

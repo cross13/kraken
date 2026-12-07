@@ -9,11 +9,11 @@ minutes: 3
 goto: spec:plan
 ---
 
-El plan se escribe antes que el código, y el código siempre aprende algo que el plan no sabía. En vez de dejar que se separen sin avisar, cada run de tarea tiene una instrucción: si te desviaste de `plan.md`, o tomaste una decisión que el plan no cubre, dejala escrita ahí.
+El plan se escribe antes que el código, y el código siempre aprende algo que el plan no sabía. En vez de dejar que los dos se separen en silencio, cada corrida de tarea tiene la indicación: si te desviaste de `plan.md`, o tomaste una decisión que el plan no cubre, anotala ahí.
 
 ## Qué escribe una tarea
 
-Al final de `plan.md`, bajo `## Critical Decisions`, agrega una entrada así:
+Al final de `plan.md`, bajo `## Critical Decisions`, agrega una entrada como:
 
 ```
 ### Critical Decision — T3: Store the ledger per workspace
@@ -22,15 +22,15 @@ Al final de `plan.md`, bajo `## Critical Decisions`, agrega una entrada así:
 - **Affects**: the Affected files row for electron/main.ts.
 ```
 
-Qué decidió, por qué, y qué archivos o tareas posteriores toca. Una tarea que siguió el plan no agrega nada, y ninguna tarea reescribe la sección `## Tasks` del plan. Refinar una tarea terminada con feedback sigue la misma regla.
+Qué decidió, por qué, y qué archivos o tareas posteriores toca. Una tarea que coincidió con el plan no agrega nada, y ninguna tarea reescribe la sección `## Tasks` del plan. Refinar una tarea terminada con feedback sigue la misma regla.
 
 ## Cómo leerlas
 
-1. Abrí la pestaña `plan.md` del spec y bajá hasta el final, o usá el índice **CONTENTS** de Zen (`⌘⇧Z`) para saltar a **Critical Decisions**.
-2. Para cada entrada, leé la sección del plan que contradice. Si el plan ahora está mal, arreglá esa sección — a mano (`⌘E`) o con **Revise with feedback…** — así el próximo que lo lea no tiene que reconciliar las dos cosas.
-3. Mirá **Affects**. La decisión que cambia una tarea posterior es la que hay que agarrar antes de que esa tarea corra.
-4. Corré **Audit for drift** desde el menú **More actions** (`⋯`): `spec-doctor` marca las entradas que contradicen el plan de arriba, y las desviaciones que ve en el código y nadie anotó.
+1. Abrí el paso **Plan** del spec, pasá a **Editar** (`⌘E`) y bajá hasta el final — o tocá **Leer** y usá el índice **CONTENIDO** para saltar a **Critical Decisions**.
+2. Para cada entrada, leé la sección del plan que contradice. Si el plan quedó mal, corregí esa sección — a mano en **Editar**, o con **Mejorar con Claude ▾ › Con mi feedback…** — para que el próximo lector no tenga que reconciliar las dos.
+3. Mirá **Affects**. Una decisión que cambia una tarea posterior es la que conviene detectar antes de que esa tarea corra.
+4. Corré **Revisar el spec contra el código** desde el menú **Más acciones** (`⋯`): marca las entradas que contradicen el plan de arriba, y los desvíos que ve en el código y nunca se anotaron.
 
 ## Tip
 
-Dejá el título `## Critical Decisions` al final del plan aunque esté vacío. El format check marca un plan que no lo tiene, y agregarlo es una de las cosas que hace **Fix with Claude**.
+Dejá el encabezado `## Critical Decisions` al final del plan aunque esté vacío. El chequeo de formato marca un plan que no lo tiene, y arreglar eso es una de las cosas que hace **Mejorar con Claude ▾ › Arreglar formato**.

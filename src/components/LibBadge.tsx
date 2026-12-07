@@ -3,6 +3,7 @@ import { cn } from '../lib/cn';
 import { useWorkspace } from '../stores/workspace';
 import { useUi } from '../stores/ui';
 import { resolveAgent, resolveSkill, scopeLabel } from '../lib/verifyLibrary';
+import { useT } from '../lib/i18n';
 
 /**
  * A verified agent/skill chip: resolves the name against the installed library
@@ -20,6 +21,7 @@ export function LibBadge({
   const agents = useWorkspace((s) => s.agents);
   const skills = useWorkspace((s) => s.skills);
   const openOverlay = useUi((s) => s.openOverlay);
+  const t = useT();
 
   const Icon = kind === 'agent' ? Bot : Sparkles;
 
@@ -29,12 +31,18 @@ export function LibBadge({
       <span
         title={
           kind === 'skill'
-            ? 'No skill matched this run — nothing was injected.'
-            : 'No specialized agent — Claude runs with the generic prompt.'
+            ? t(
+                'No skill matched this run — none was added to the prompt.',
+                'Ningún skill coincidió con este run — no se agregó ninguno al prompt.'
+              )
+            : t(
+                'No specialised agent — Claude runs with its plain prompt.',
+                'Sin agent especializado — Claude corre con su prompt de siempre.'
+              )
         }
         className="text-[9px] px-1.5 py-0.5 rounded bg-ink-700 text-ink-400 flex items-center gap-1"
       >
-        <Icon size={9} /> {kind === 'skill' ? 'no skill' : 'generic'}
+        <Icon size={9} /> {kind === 'skill' ? t('no skill', 'sin skill') : t('plain Claude', 'Claude sin agent')}
       </span>
     );
   }
@@ -44,12 +52,15 @@ export function LibBadge({
   if (!res.installed) {
     return (
       <span
-        title={`"${name}" is not installed in .claude/${kind}s (workspace root) or ~/.claude — the run falls back to the generic prompt.`}
+        title={t(
+          `"${name}" is not installed in this project's .claude/${kind}s or in ~/.claude — the run falls back to plain Claude.`,
+          `"${name}" no está instalado en .claude/${kind}s de este proyecto ni en ~/.claude — el run vuelve a Claude sin agent.`
+        )}
         className="text-[9px] px-1.5 py-0.5 rounded bg-warn/15 text-warn flex items-center gap-1"
       >
         <AlertTriangle size={9} />
         {name}
-        <span className="opacity-70">· missing</span>
+        <span className="opacity-70">· {t('missing', 'falta')}</span>
       </span>
     );
   }
@@ -61,7 +72,10 @@ export function LibBadge({
   return (
     <button
       onClick={open}
-      title={`${name} — installed in ${scopeLabel(res.scope)} (${res.path}). Click to open.`}
+      title={t(
+        `${name} — installed in ${scopeLabel(res.scope)} (${res.path}). Click to open.`,
+        `${name} — instalado en ${scopeLabel(res.scope)} (${res.path}). Clic para abrir.`
+      )}
       className={cn(
         'text-[9px] px-1.5 py-0.5 rounded flex items-center gap-1 hover:brightness-125 transition',
         kind === 'agent'

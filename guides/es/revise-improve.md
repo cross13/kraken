@@ -1,7 +1,7 @@
 ---
 id: revise-improve
 title: Revisá, mejorá o editá a mano un documento del spec
-summary: Tres formas de cambiar un borrador — pedirle un cambio a Claude, pedirle que se autocritique o escribirlo vos — y cuándo usar cada una.
+summary: Un solo menú reúne las formas en que Claude cambia un borrador — autocrítica, tu feedback, arreglar el formato — y Editar es para lo que escribís vos.
 track: howto
 order: 5
 area: specs
@@ -9,26 +9,34 @@ minutes: 3
 goto: spec:define
 ---
 
-Cuando un documento ya tiene borrador, la barra del gate de abajo ofrece dos acciones con Claude al lado de Approve, y el selector de vista de arriba tiene una tercera: tu teclado.
+Cuando un documento ya tiene un borrador, todas las acciones de Claude sobre él están en un solo menú — **Mejorar con Claude ▾**, en la barra de herramientas de arriba del documento — y el selector de modo de al lado tiene la otra entrada: tu propio teclado.
 
-## Revise with feedback
+## Con mi feedback…
 
-1. Apretá **Revise with feedback…**. La barra del gate se convierte en un input.
-2. Decí qué tiene que cambiar, concreto: "separá el flujo de export en su propia historia", "sacá el modo offline".
-3. Apretá `Enter` o **Revise**. Claude aplica cambios puntuales y tiene la instrucción de dejar todo lo demás intacto.
+1. Abrí **Mejorar con Claude ▾** y elegí **Con mi feedback…**. La barra de aprobación de abajo se convierte en un campo de texto.
+2. Decí qué tiene que cambiar, puntualmente: "separá el flujo de exportación en su propia story", "sacá el modo offline".
+3. Apretá `Enter` o **Revisar**. Claude aplica cambios puntuales y tiene la indicación de dejar intacto todo lo demás.
 
-Sirve cuando sabés qué está mal.
+Usalo cuando sabés qué está mal.
 
-## Improve with Claude
+## Auto-revisión
 
-Apretá **Improve with Claude**. Es una pasada de autorrevisión: Claude lee el documento como un revisor crítico — criterios que no se pueden testear, historias sin criterios, contradicciones, casos borde que faltan; en el plan, ids `AC-n` sin citar, orden de las waves y rutas de archivo inventadas — y edita en el lugar. Lo que solo vos podés decidir va a `## Open Questions` en vez de adivinarlo. En el chat lista lo que cambió, o dice que el documento ya está sólido.
+Elegí **Auto-revisión**. Claude lee el documento como un revisor crítico — criterios no verificables, stories sin criterios, contradicciones, casos borde que faltan; en el plan, ids `AC-n` sin citar, orden de las waves y rutas de archivo inventadas — y edita en el lugar. Lo que solo vos podés decidir va a `## Open Questions` en vez de adivinarse. Su respuesta en el Assistant lista lo que cambió, o dice que el documento ya está sólido.
 
-Sirve cuando sospechás que algo no cierra pero no sabés qué. En la etapa Build, la misma idea es **Improve plan**, que revisa `tasks.md`.
+Usalo cuando sospechás que algo no cierra pero no sabés nombrarlo. En Build la misma idea es **Más ▾ › Mejorar tareas con Claude**, que revisa `tasks.md`.
 
-Ninguno de los dos runs se frena a hacer preguntas; los dos vuelven siempre con el documento cambiado o confirmado.
+## Arreglar formato (n)
+
+Aparece solo cuando el chequeo de formato encontró algo mecánico. Le pasa a Claude exactamente esos hallazgos como una revisión puntual.
+
+Ninguna de estas corridas se detiene a hacer preguntas; cada una vuelve con el documento cambiado o confirmado.
+
+## Los skills que lleva una corrida
+
+El pie del menú lista los skills que inyecta toda corrida lanzada desde ahí. En el plan también lista los skills **detectados** por el tema del spec; hacé clic en uno para dejarlo afuera de la próxima corrida, y de nuevo para volver a incluirlo.
 
 ## Editar a mano
 
-Elegí **Edit** en el selector de vista, apretá `⌘E` o hacé doble click sobre el texto en la vista **Source**. `⌘E` de nuevo te devuelve a **Source**. Los cambios se guardan solos mientras escribís.
+Elegí **Editar** en el selector de modo, apretá `⌘E`, o hacé doble clic sobre el texto en **Vista previa**. `⌘E` otra vez te devuelve a **Review**. Los cambios se guardan solos mientras escribís.
 
-Sirve para todo lo que arreglás más rápido de lo que tardás en explicarlo: un número, un nombre, una oración. No gasta ningún run.
+Usalo para todo lo que arreglás más rápido de lo que tardás en describirlo: un número, un nombre, una oración. No cuesta ninguna corrida.

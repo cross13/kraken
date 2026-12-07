@@ -346,7 +346,29 @@ export interface CreateBranchResult extends GitOpResult {
   existed?: boolean;
 }
 
-export function gitCreateBranch(cwd: string, name: string): CreateBranchResult {
+/**
+ * The branch releases are cut from: `main`, else `master`, else whatever
+ * `origin/HEAD` points at. `null` when the repository has none of them.
+ */
+export function gitMainBranch(cwd: string): string | null {
+  for (const name of ['main', 'master']) {
+    if (git(cwd, ['rev-parse', '--verify', `refs/heads/${name}`]).status === 0) return name;
+  }
+  const head = git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+  return head.status === 0 && head.stdout.trim() ? head.stdout.trim() : null;
+}
+
+/**
+ * Create (or switch to) `name`. With `fromMain` the new branch starts at the
+ * main branch instead of HEAD — a hotfix must not carry whatever feature work
+ * the current branch holds. Uncommitted changes ride along when they apply
+ * cleanly; when they do not, git refuses and nothing moves.
+ */
+export function gitCreateBranch(
+  cwd: string,
+  name: string,
+  fromMain = false
+): CreateBranchResult {
   let output = '';
   // Initialise the repo if missing.
   if (git(cwd, ['rev-parse', '--is-inside-work-tree']).status !== 0) {
@@ -368,8 +390,16 @@ export function gitCreateBranch(cwd: string, name: string): CreateBranchResult {
   // probably has commits already, but if HEAD doesn't resolve we create the
   // branch with --orphan as a fallback.
   const head = git(cwd, ['rev-parse', 'HEAD']);
+  let base: string | null = null;
+  if (fromMain && head.status === 0) {
+    base = gitMainBranch(cwd);
+    if (!base)
+      return { ok: false, error: 'This repository has no main or master branch to start from.', output };
+  }
   const args =
-    head.status === 0 ? ['checkout', '-b', name] : ['checkout', '--orphan', name];
+    head.status === 0
+      ? ['checkout', '-b', name, ...(base ? [base] : [])]
+      : ['checkout', '--orphan', name];
   const create = git(cwd, args);
   output += `$ git ${args.join(' ')}\n${create.stdout}${create.stderr}\n`;
   if (create.status !== 0) return { ok: false, error: create.stderr.trim(), output };

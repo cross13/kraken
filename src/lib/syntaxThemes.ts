@@ -1,3 +1,5 @@
+import { tr } from './i18n';
+
 // Syntax color themes for the file viewer. Each theme is a flat map of 10 token
 // "slots" — the same shape whether it's a built-in or a user-installed custom
 // theme, so both apply identically by setting `--syn-*` CSS variables.
@@ -24,23 +26,33 @@ export interface SyntaxTheme {
 }
 
 /** The editable slots, in display order — drives the custom-theme editor. */
+// `label` is a getter so it follows the interface language at render time.
+const slot = (key: keyof SyntaxTheme, en: string, es: string) => ({
+  key,
+  get label() {
+    return tr(en, es);
+  },
+});
+
 export const THEME_SLOTS: { key: keyof SyntaxTheme; label: string }[] = [
-  { key: 'base', label: 'Text' },
-  { key: 'bg', label: 'Background' },
-  { key: 'comment', label: 'Comment' },
-  { key: 'keyword', label: 'Keyword' },
-  { key: 'string', label: 'String' },
-  { key: 'function', label: 'Function' },
-  { key: 'number', label: 'Number' },
-  { key: 'operator', label: 'Operator' },
-  { key: 'variable', label: 'Variable' },
-  { key: 'punctuation', label: 'Punctuation' },
+  slot('base', 'Text', 'Texto'),
+  slot('bg', 'Background', 'Fondo'),
+  slot('comment', 'Comment', 'Comentario'),
+  slot('keyword', 'Keyword', 'Palabra clave'),
+  slot('string', 'String', 'Cadena'),
+  slot('function', 'Function', 'Función'),
+  slot('number', 'Number', 'Número'),
+  slot('operator', 'Operator', 'Operador'),
+  slot('variable', 'Variable', 'Variable'),
+  slot('punctuation', 'Punctuation', 'Puntuación'),
 ];
 
 export const BUILTIN_THEMES: { id: string; label: string; theme: SyntaxTheme }[] = [
   {
     id: 'abyss',
-    label: 'Abyss (default)',
+    get label() {
+      return tr('Abyss (default)', 'Abyss (por defecto)');
+    },
     theme: {
       base: '#e7ebf3',
       bg: 'transparent',

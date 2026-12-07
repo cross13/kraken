@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Markdown } from '../Markdown';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import type { RunRow, RunFileRow } from '../../../electron/shared/types';
 
 /** Skill names actually injected into a run's system prompt (ground truth). */
@@ -27,6 +28,7 @@ function injectedSkills(system: string | null): string[] {
 }
 
 export function RunViewer({ runId }: { runId: string }) {
+  const t = useT();
   const [run, setRun] = useState<RunRow | null>(null);
   const [files, setFiles] = useState<RunFileRow[]>([]);
   const [notFound, setNotFound] = useState(false);
@@ -44,15 +46,15 @@ export function RunViewer({ runId }: { runId: string }) {
       setFiles(f);
     };
     load();
-    const t = setInterval(load, 2000);
+    const timer = setInterval(load, 2000);
     return () => {
       active = false;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [runId]);
 
-  if (notFound) return <div className="p-6 text-sm text-ink-400">Run not found.</div>;
-  if (!run) return <div className="p-6 text-sm text-ink-400">Loading run…</div>;
+  if (notFound) return <div className="p-6 text-sm text-ink-400">{t('Run not found.', 'No se encontró el run.')}</div>;
+  if (!run) return <div className="p-6 text-sm text-ink-400">{t('Loading run…', 'Cargando el run…')}</div>;
 
   return (
     <div className="h-full overflow-y-auto bg-ink-950">
@@ -75,12 +77,12 @@ export function RunViewer({ runId }: { runId: string }) {
           <div className="font-mono text-[11px] text-ink-500 break-all">{run.id}</div>
           <CheckpointControl runId={run.id} live={run.status === 'running'} />
           <div className="flex items-center gap-3 text-[11px] text-ink-400">
-            <span>started {new Date(run.started_at).toLocaleString()}</span>
+            <span>{t('started', 'empezó')} {new Date(run.started_at).toLocaleString()}</span>
             {run.duration_ms != null && (
               <>
                 <span>·</span>
                 <span>
-                  duration {(run.duration_ms / 1000).toFixed(2)}s
+                  {t('duration', 'duración')} {(run.duration_ms / 1000).toFixed(2)}s
                 </span>
               </>
             )}
@@ -96,7 +98,10 @@ export function RunViewer({ runId }: { runId: string }) {
         <ActiveContext run={run} />
 
         {files.length > 0 && (
-          <Section title={`Output files — ${files.length} touched`}>
+          <Section title={t(
+              `Output files — ${files.length} touched`,
+              `Archivos escritos — ${files.length} ${files.length === 1 ? 'tocado' : 'tocados'}`
+            )}>
             <div className="space-y-0.5">
               {files.map((f) => (
                 <div
@@ -120,7 +125,7 @@ export function RunViewer({ runId }: { runId: string }) {
         )}
 
         {run.system && (
-          <Section title="System prompt (exact text sent)">
+          <Section title={t('System prompt (exact text sent)', 'System prompt (el texto exacto que se envió)')}>
             <pre className="text-[11px] font-mono text-ink-300 whitespace-pre-wrap leading-relaxed">
               {run.system}
             </pre>
@@ -136,7 +141,7 @@ export function RunViewer({ runId }: { runId: string }) {
         )}
 
         {run.response && (
-          <Section title="Response">
+          <Section title={t('Response', 'Respuesta')}>
             <Markdown source={run.response} />
           </Section>
         )}
@@ -158,11 +163,12 @@ export function RunViewer({ runId }: { runId: string }) {
  * detected from the system prompt that was sent, not from routing guesses.
  */
 function ActiveContext({ run }: { run: RunRow }) {
+  const t = useT();
   const skills = injectedSkills(run.system);
   return (
     <section className="rounded-lg border border-ink-800 bg-ink-900/40 p-4">
       <h3 className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold mb-2">
-        Active context — verified from the system prompt
+        {t('Active context — verified from the system prompt', 'Contexto activo — verificado contra el system prompt')}
       </h3>
       <div className="space-y-2">
         <div className="flex items-center gap-2">
@@ -173,7 +179,7 @@ function ActiveContext({ run }: { run: RunRow }) {
               {run.agent}
             </span>
           ) : (
-            <span className="text-[11px] text-ink-500">generic (no specialized agent)</span>
+            <span className="text-[11px] text-ink-500">{t('generic (no specialized agent)', 'genérico (sin agent especializado)')}</span>
           )}
         </div>
         <div className="flex items-start gap-2">
@@ -191,13 +197,15 @@ function ActiveContext({ run }: { run: RunRow }) {
               ))}
             </span>
           ) : (
-            <span className="text-[11px] text-ink-500">none injected</span>
+            <span className="text-[11px] text-ink-500">{t('none injected', 'ninguno inyectado')}</span>
           )}
         </div>
       </div>
       <p className="text-[10px] text-ink-500 mt-2 leading-snug">
-        These are parsed from the exact system prompt below — proof of what the run actually
-        received, not what the router intended.
+        {t(
+          'These are parsed from the exact system prompt below — proof of what the run actually received, not what the router intended.',
+          'Salen del system prompt exacto de abajo — la prueba de lo que el run recibió de verdad, no de lo que el router quiso.'
+        )}
       </p>
     </section>
   );
@@ -228,6 +236,13 @@ function Section({
 }
 
 function StatusBadge({ status }: { status: RunRow['status'] }) {
+  const t = useT();
+  const label = {
+    done: t('done', 'listo'),
+    error: t('error', 'error'),
+    running: t('running', 'corriendo'),
+    cancelled: t('cancelled', 'cancelado'),
+  }[status];
   const tones = {
     done: 'bg-ok/15 text-ok',
     error: 'bg-bad/15 text-bad',
@@ -248,17 +263,18 @@ function StatusBadge({ status }: { status: RunRow['status'] }) {
       )}
     >
       <Icon size={11} className={status === 'running' ? 'animate-spin' : ''} />
-      {status}
+      {label ?? status}
     </span>
   );
 }
 
 function BackendBadge({ backend }: { backend: RunRow['backend'] }) {
+  const t = useT();
   const Icon = backend === 'cli' ? Terminal : Cloud;
   return (
     <span className="flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-ink-800 text-ink-300">
       <Icon size={11} />
-      {backend === 'cli' ? 'local CLI' : 'API'}
+      {backend === 'cli' ? t('local CLI', 'CLI local') : 'API'}
     </span>
   );
 }

@@ -16,8 +16,22 @@ import type { GuideLang } from '../../guides/guides';
 // path through the guides from the answer (`views/LearnView.tsx`).
 export type Surface = 'home' | 'spec' | 'activity' | 'library' | 'learn';
 
-/** Tabs inside the Activity surface (the single "what's running" center). */
+/**
+ * What `openActivity` accepts. Only `specs` (shown as **Analytics**), `reviews`
+ * and `graph` are tabs of the Activity surface; `runs`, `history` and
+ * `terminals` live in the panel under the editor and are kept here so every
+ * older call site (`openActivity('runs')`, the guides' `activity:runs`) still
+ * lands on the right thing — the store redirects them to the panel.
+ */
 export type ActivityTab = 'runs' | 'history' | 'specs' | 'reviews' | 'terminals' | 'graph';
+
+/** The tabs the Activity surface really has, in order. */
+export const ACTIVITY_VIEWS = ['specs', 'reviews', 'graph'] as const;
+export type ActivityView = (typeof ACTIVITY_VIEWS)[number];
+
+function isPanelTab(tab: ActivityTab): tab is PanelTab {
+  return tab === 'runs' || tab === 'history' || tab === 'terminals';
+}
 
 /** Sections inside the consolidated Library surface. */
 export type LibrarySection =
@@ -53,8 +67,9 @@ export type Overlay =
   // A how-to from `guides/` — the same content the public site renders.
   | { kind: 'guide'; id: string };
 
-/** Tabs of the panel under the editor area. */
-export type PanelTab = 'runs' | 'terminals' | 'history';
+/** Tabs of the panel under the editor area, in order. */
+export const PANEL_TABS = ['runs', 'terminals', 'history'] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
 
 /** What the side bar is showing. */
 export type SideView = 'explorer' | 'search' | 'changes' | 'specs';
@@ -72,6 +87,62 @@ export interface EditorTab {
   line?: number;
   nonce?: number;
 }
+
+// One name per place, as an `[english, spanish]` pair for `t(...pair)`. The
+// activity bar, the tab strips, the status bar and ⌘K all read these, so a
+// screen cannot be called two things. Names that are also what the guides and
+// the files on disk call the thing (Home, Specs, Runs…) are the same in both.
+export type Label = readonly [en: string, es: string];
+
+export const SURFACE_LABEL: Record<Surface, Label> = {
+  home: ['Home', 'Home'],
+  spec: ['Spec', 'Spec'],
+  activity: ['Activity', 'Activity'],
+  library: ['Library', 'Library'],
+  learn: ['Learn', 'Learn'],
+};
+
+export const SIDE_LABEL: Record<SideView, Label> = {
+  explorer: ['Explorer', 'Explorador'],
+  search: ['Search', 'Buscar'],
+  changes: ['Changes', 'Changes'],
+  specs: ['Specs', 'Specs'],
+};
+
+export const PANEL_LABEL: Record<PanelTab, Label> = {
+  runs: ['Runs', 'Runs'],
+  terminals: ['Terminal', 'Terminal'],
+  history: ['History', 'Historial'],
+};
+
+export const ACTIVITY_LABEL: Record<ActivityView, Label> = {
+  specs: ['Analytics', 'Analíticas'],
+  reviews: ['Reviews', 'Reviews'],
+  graph: ['Graph', 'Grafo'],
+};
+
+/** Library's sections, in the order the surface shows them. */
+export const LIBRARY_SECTIONS: readonly LibrarySection[] = [
+  'agents',
+  'skills',
+  'hooks',
+  'steering',
+  'routing',
+  'tickets',
+  'appearance',
+  'settings',
+];
+
+export const LIBRARY_LABEL: Record<LibrarySection, Label> = {
+  agents: ['Agents', 'Agents'],
+  skills: ['Skills', 'Skills'],
+  hooks: ['Hooks', 'Hooks'],
+  steering: ['Steering', 'Steering'],
+  routing: ['Routing', 'Routing'],
+  tickets: ['Tickets', 'Tickets'],
+  appearance: ['Appearance', 'Apariencia'],
+  settings: ['Settings', 'Settings'],
+};
 
 export const tabId = (kind: EditorTab['kind'], path: string) => `${kind}:${path}`;
 
@@ -178,8 +249,13 @@ interface UiStore {
   closeSpec: () => void;
   setSpecStage: (stage: SpecStage) => void;
 
-  // ---- Activity surface ----
+  // ---- Activity surface (Analytics · Reviews · Graph) ----
+  /** Only ever one of `ACTIVITY_VIEWS`; typed wide for the older readers. */
   activityTab: ActivityTab;
+  /**
+   * Open an Activity tab. `runs` / `history` / `terminals` open that tab of the
+   * panel under the editor instead, without leaving the screen you are on.
+   */
   openActivity: (tab?: ActivityTab) => void;
 
   // ---- Library surface ----
@@ -199,6 +275,8 @@ interface UiStore {
   sideWidth: number;
   /** Show a side view; asking for the one already on screen closes the bar. */
   showSide: (view: SideView) => void;
+  /** Show a side view and leave it open — for commands, which must not toggle. */
+  openSide: (view: SideView) => void;
   setSideOpen: (b: boolean) => void;
   setSideWidth: (n: number) => void;
   /** ⌘⇧E — kept under its old name; it now toggles the Explorer side view. */
@@ -214,12 +292,14 @@ interface UiStore {
   closeAllTabs: () => void;
   setActiveTab: (id: string | null) => void;
 
-  // ---- Bottom panel (runs · terminals · history, under the editor area) ----
+  // ---- Bottom panel (runs · terminal · history, under the editor area) — the
+  // one home for all three ----
   panelOpen: boolean;
   panelTab: PanelTab;
   /** persisted; clamped so the panel can neither vanish nor swallow the editor */
   panelHeight: number;
   setPanelHeight: (n: number) => void;
+  /** ⌘⇧J. Opening lands on Runs — the question the shortcut is asked for. */
   togglePanel: () => void;
   /** Open the panel on a tab (it stays open if it already was). */
   openPanel: (tab: PanelTab) => void;
@@ -261,7 +341,7 @@ interface UiStore {
   guideLang: GuideLang;
   setGuideLang: (l: GuideLang) => void;
 
-  // ---- Terminals (rendered in Activity, hosted app-wide) ----
+  // ---- Terminals (rendered in the panel, hosted app-wide) ----
   terminals: TerminalSession[];
   activeTerminalId: string | null;
   addTerminal: (profile: 'shell' | 'claude') => void;
@@ -269,6 +349,13 @@ interface UiStore {
   setActiveTerminal: (id: string) => void;
 
   /** Bumped when something (⌘K "New spec") wants Home's composer focused. */
+  /**
+   * A spec Home's *Run a plan* asked Build to start on arrival. Taken once by
+   * `TaskRunner` when it mounts for that spec, so a later visit starts nothing.
+   */
+  autopilotFor: string | null;
+  requestAutopilot: (specId: string) => void;
+  takeAutopilot: (specId: string) => boolean;
   composerNonce: number;
   /** Text to place in Home's composer on the next focus (Learn's examples). */
   composerDraft: string | null;
@@ -301,15 +388,17 @@ export const useUi = create<UiStore>((set, get) => ({
     }),
   setSpecStage: (stage) => set({ specStage: stage, zenOpen: false }),
 
-  activityTab: 'runs',
+  activityTab: 'specs',
   openActivity: (tab) => {
-    // Terminals moved under the editor area. Every older caller (⌘K, guides,
-    // "Open a terminal") still asks Activity for them; send it to the panel.
-    if (tab === 'terminals') return get().openPanel('terminals');
+    // Runs, History and Terminal have one home: the panel under the editor.
+    // Every older caller (Home's links, guides, "Open a terminal") still asks
+    // Activity for them; send it to the panel.
+    if (tab && isPanelTab(tab)) return get().openPanel(tab);
     set((s) => ({
       surface: 'activity',
       activeTabId: null,
-      activityTab: tab ?? (s.activityTab === 'terminals' ? 'runs' : s.activityTab),
+      activityTab: tab ?? s.activityTab,
+      zenOpen: false,
     }));
   },
 
@@ -345,6 +434,10 @@ export const useUi = create<UiStore>((set, get) => ({
       }
       return { sideView: view, sideOpen };
     }),
+  openSide: (view) => {
+    const s = get();
+    if (!(s.sideOpen && s.sideView === view)) s.showSide(view);
+  },
   setSideOpen: (b) => {
     saveBool('octo.sideOpen', b);
     set({ sideOpen: b });
@@ -396,7 +489,8 @@ export const useUi = create<UiStore>((set, get) => ({
     saveNum('octo.panelHeight', h);
     set({ panelHeight: h });
   },
-  togglePanel: () => set((s) => ({ panelOpen: !s.panelOpen })),
+  togglePanel: () =>
+    set((s) => (s.panelOpen ? { panelOpen: false } : { panelOpen: true, panelTab: 'runs' as const })),
   openPanel: (tab) => set({ panelOpen: true, panelTab: tab }),
   specDocNonce: 0,
   showSpecDoc: (stage) =>
@@ -474,6 +568,13 @@ export const useUi = create<UiStore>((set, get) => ({
     }),
   setActiveTerminal: (id) => set({ activeTerminalId: id }),
 
+  autopilotFor: null,
+  requestAutopilot: (specId) => set({ autopilotFor: specId }),
+  takeAutopilot: (specId) => {
+    if (get().autopilotFor !== specId) return false;
+    set({ autopilotFor: null });
+    return true;
+  },
   composerNonce: 0,
   composerDraft: null,
   focusComposer: (draft) =>

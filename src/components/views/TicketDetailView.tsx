@@ -15,7 +15,8 @@ import { useUi, stageForPhase } from '../../stores/ui';
 import { Markdown } from '../Markdown';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { cn } from '../../lib/cn';
-import { bridgeReady, STALE_BRIDGE } from '../../lib/bridge';
+import { useT, type Translate } from '../../lib/i18n';
+import { bridgeReady, staleBridge } from '../../lib/bridge';
 import { planSpecFromTicket, quickPlanSpecFromTicket } from '../../lib/specActions';
 import type {
   TicketDetail,
@@ -26,17 +27,16 @@ import type {
 /**
  * **Reading a ticket without starting anything.**
  *
- * Until this existed, the only thing you could do with a ticket in Entrada was
- * arm it and drop it on the board — which meant the only way to find out
- * whether a ticket was the work you thought it was, or big enough to split, or
- * already carrying a plan, was to create a spec and look at what came out. That
- * leaves litter on disk for a question that should cost nothing.
+ * Without this, the only way to find out whether a ticket was the work you
+ * thought it was, or big enough to split, or already carrying a plan, was to
+ * create a spec and look at what came out. That leaves litter on disk for a
+ * question that should cost nothing.
  *
  * So this panel is read-first. It shows what the tracker actually holds — the
  * description, the plan it already carries and whether that plan is signed off,
  * the criteria you will be validated against, the comments and the history —
- * and only *then* offers the two entry points, which are the same two the board
- * offers. Nothing here writes to the tracker.
+ * and only *then* offers the two entry points, the same two every inbox row
+ * carries. Nothing here writes to the tracker.
  */
 export function TicketDetailView({
   ticket,
@@ -45,6 +45,7 @@ export function TicketDetailView({
   ticket: TicketSummary;
   provider?: TicketProviderConfig;
 }) {
+  const tt = useT();
   const root = useWorkspace((s) => s.root);
   const specs = useWorkspace((s) => s.specs);
   const openSpec = useUi((s) => s.openSpec);
@@ -55,6 +56,7 @@ export function TicketDetailView({
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState<null | 'plan' | 'quick'>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   // A spec may already cover this ticket, in which case the entry points are
   // the wrong offer entirely — you want the spec, not a second one.
@@ -66,7 +68,7 @@ export function TicketDetailView({
   useEffect(() => {
     if (!root) return;
     if (!bridgeReady('tickets', 'detail')) {
-      setError(STALE_BRIDGE);
+      setError(staleBridge());
       setLoading(false);
       return;
     }
@@ -77,7 +79,7 @@ export function TicketDetailView({
       .then((res) => {
         if (!live) return;
         setDetail(res.detail);
-        setError(res.ok ? null : (res.error ?? 'The tracker could not be read.'));
+        setError(res.ok ? null : (res.error ?? tt('The tracker could not be read.', 'No se pudo leer el tracker.')));
       })
       .catch((err) => live && setError(err instanceof Error ? err.message : String(err)))
       .finally(() => live && setLoading(false));
@@ -86,18 +88,36 @@ export function TicketDetailView({
     };
   }, [root, ticket]);
 
+  // Quick plan keeps drafting for minutes after the spec exists. The panel has
+  // done its job the moment the spec covers the ticket, so it gets out of the way.
+  useEffect(() => {
+    if (creating === 'quick' && covering) closeOverlay();
+  }, [creating, covering, closeOverlay]);
+
   // Until the read lands, the row already has enough to draw the header — the
   // panel opens filled in rather than as a spinner over nothing.
   const t = detail?.ticket ?? ticket;
   const start = async (how: 'plan' | 'quick') => {
     setCreating(how);
+    setStartError(null);
     try {
-      const spec =
-        how === 'plan' ? await planSpecFromTicket(ticket) : await quickPlanSpecFromTicket(ticket);
-      if (spec) {
-        closeOverlay();
-        openSpec(spec.id, stageForPhase(spec.phase));
+      if (how === 'plan') {
+        const spec = await planSpecFromTicket(ticket);
+        if (spec) {
+          closeOverlay();
+          openSpec(spec.id, stageForPhase(spec.phase));
+        }
+      } else {
+        // Resolves only when both drafts are done, and navigates by itself as
+        // it goes; the panel closes as soon as the spec exists (effect below).
+        await quickPlanSpecFromTicket(ticket);
       }
+    } catch (e) {
+      setStartError(
+        `${tt('The spec could not be created', 'No se pudo crear el spec')}: ${
+          e instanceof Error ? e.message : String(e)
+        }`
+      );
     } finally {
       setCreating(null);
     }
@@ -114,10 +134,10 @@ export function TicketDetailView({
             {t.url && (
               <button
                 onClick={() => void window.octo.shell.openUrl(t.url!)}
-                title="Abrir en el tracker"
+                title={tt('Open in the tracker', 'Abrir en el tracker')}
                 className="flex items-center gap-1 text-[11px] text-faint hover:text-ink-100 transition"
               >
-                <ExternalLink size={11} /> abrir
+                <ExternalLink size={11} /> {tt('open', 'abrir')}
               </button>
             )}
             <div className="flex-1" />
@@ -128,7 +148,7 @@ export function TicketDetailView({
             {t.title || t.key}
           </h1>
 
-          <FieldGrid detail={detail} ticket={t} />
+          <FieldGrid detail={detail} ticket={t} tt={tt} />
 
           {t.labels && t.labels.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-3">
@@ -144,7 +164,11 @@ export function TicketDetailView({
             <p className="flex gap-2 text-[11.5px] text-warn leading-snug mt-4">
               <AlertTriangle size={12} className="shrink-0 mt-0.5" />
               <span>
-                No se pudo leer el ticket completo — esto es lo que había en la lista. {error}
+                {tt(
+                  'The full ticket could not be read — this is what the list had.',
+                  'No se pudo leer el ticket completo — esto es lo que había en la lista.'
+                )}{' '}
+                {error}
               </span>
             </p>
           )}
@@ -159,7 +183,7 @@ export function TicketDetailView({
             >
               <Link2 size={12} className="text-accent shrink-0" />
               <span className="text-[12px] text-ink-100 truncate">
-                Ya tiene spec: <b className="font-medium">{covering.name}</b> · {covering.phase}
+                {tt('Already has a spec', 'Ya tiene spec')}: <b className="font-medium">{covering.name}</b> · {covering.phase}
               </span>
               <div className="flex-1" />
               <ChevronRight size={12} className="text-accent-text shrink-0" />
@@ -167,20 +191,20 @@ export function TicketDetailView({
           )}
 
           {/* ---- the ticket's own words ---- */}
-          <Section title="Descripción">
+          <Section title={tt('Description', 'Descripción')}>
             {detail?.body ? (
               <Markdown source={detail.body} className="md" />
             ) : loading ? (
               <Skeleton />
             ) : (
-              <Empty>El ticket no trae descripción.</Empty>
+              <Empty>{tt('The ticket has no description.', 'El ticket no trae descripción.')}</Empty>
             )}
           </Section>
 
           {/* ---- a plan it already carries ---- */}
           {detail?.plan && (
             <Section
-              title="Plan en el ticket"
+              title={tt('Plan on the ticket', 'Plan en el ticket')}
               aside={
                 detail.planApproved === undefined ? null : (
                   <span
@@ -191,8 +215,11 @@ export function TicketDetailView({
                   >
                     {detail.planApproved ? <Check size={11} /> : <Circle size={9} />}
                     {detail.planApproved
-                      ? `aprobado${detail.planApprovedBy ? ` por ${detail.planApprovedBy}` : ''}`
-                      : 'sin aprobar'}
+                      ? tt(
+                          `approved${detail.planApprovedBy ? ` by ${detail.planApprovedBy}` : ''}`,
+                          `aprobado${detail.planApprovedBy ? ` por ${detail.planApprovedBy}` : ''}`
+                        )
+                      : tt('not approved', 'sin aprobar')}
                   </span>
                 )
               }
@@ -203,7 +230,7 @@ export function TicketDetailView({
 
           {/* ---- what it will be validated against ---- */}
           {detail && detail.criteria.length > 0 && (
-            <Section title={`Criterios de validación · ${detail.criteria.length}`}>
+            <Section title={`${tt('Validation criteria', 'Criterios de validación')} · ${detail.criteria.length}`}>
               <ol className="m-0 p-0 list-none flex flex-col gap-1.5">
                 {detail.criteria.map((c, i) => {
                   const done = /verif|done|pass|ok|cumpl/i.test(c.state ?? '');
@@ -231,7 +258,7 @@ export function TicketDetailView({
 
           {/* ---- conversation ---- */}
           {detail && detail.comments.length > 0 && (
-            <Section title={`Comentarios · ${detail.comments.length}`}>
+            <Section title={`${tt('Comments', 'Comentarios')} · ${detail.comments.length}`}>
               <div className="flex flex-col gap-3">
                 {detail.comments.map((c, i) => (
                   <div key={i} className="border-l-2 border-ink-800 pl-3">
@@ -249,13 +276,13 @@ export function TicketDetailView({
           {/* ---- what has happened ---- */}
           {detail && detail.history.length > 0 && (
             <Section
-              title={`Historial · ${detail.history.length}`}
+              title={`${tt('History', 'Historial')} · ${detail.history.length}`}
               aside={
                 <button
                   onClick={() => setShowHistory((v) => !v)}
                   className="text-[10.5px] text-faint hover:text-ink-100 transition"
                 >
-                  {showHistory ? 'ocultar' : 'ver'}
+                  {showHistory ? tt('hide', 'ocultar') : tt('show', 'ver')}
                 </button>
               }
             >
@@ -277,10 +304,12 @@ export function TicketDetailView({
 
           {/* ---- last resort: the server's own words ---- */}
           {!loading && detail && !detail.body && !detail.plan && detail.raw && (
-            <Section title="Respuesta del tracker">
+            <Section title={tt('Tracker response', 'Respuesta del tracker')}>
               <p className="text-[11px] text-ink-600 leading-snug mb-2">
-                Octo no reconoció la forma de esta respuesta. Esto es lo que el tracker contestó,
-                tal cual.
+                {tt(
+                  'Octo did not recognise the shape of this response. This is what the tracker answered, as is.',
+                  'Octo no reconoció la forma de esta respuesta. Esto es lo que el tracker contestó, tal cual.'
+                )}
               </p>
               <pre className="m-0 p-3 bg-raised overflow-x-auto text-[11.5px] leading-[1.5] text-dim whitespace-pre-wrap">
                 {detail.raw}
@@ -293,14 +322,22 @@ export function TicketDetailView({
       {/* ---- and only now, what you can do about it ---- */}
       {!covering && (
         <div className="shrink-0 flex items-center gap-2 px-7 py-3 border-t border-ink-800 bg-ink-50/[0.02]">
-          <span className="text-[11.5px] text-ink-600 truncate">
-            Leer no crea nada. Cuando quieras empezar:
+          <span
+            role={startError ? 'alert' : undefined}
+            className={cn('text-[11.5px] truncate', startError ? 'text-bad' : 'text-ink-600')}
+            title={startError ?? undefined}
+          >
+            {startError ??
+              tt(
+                'Reading creates nothing. When you want to start:',
+                'Leer no crea nada. Cuando quieras empezar:'
+              )}
           </span>
           <div className="flex-1" />
           <button
             onClick={() => void start('plan')}
             disabled={creating !== null}
-            title="Crea el spec y para en cada aprobación"
+            title={tt('Creates the spec and stops at each approval', 'Crea el spec y para en cada aprobación')}
             className="flex items-center gap-1.5 h-8 px-3 border border-ink-800 text-[12px] font-semibold text-dim hover:border-accent/50 hover:text-accent-text transition disabled:opacity-50"
           >
             {creating === 'plan' ? <Loader2 size={12} className="animate-spin" /> : null}
@@ -309,7 +346,7 @@ export function TicketDetailView({
           <button
             onClick={() => void start('quick')}
             disabled={creating !== null}
-            title="Redacta requirements y plan sin paradas"
+            title={tt('Drafts requirements and plan with no stops', 'Redacta requirements y plan sin paradas')}
             className="flex items-center gap-1.5 h-8 px-3 bg-accent text-[12px] font-semibold text-accent-fg hover:opacity-90 transition disabled:opacity-50"
           >
             {creating === 'quick' ? (
@@ -317,7 +354,7 @@ export function TicketDetailView({
             ) : (
               <Zap size={12} />
             )}
-            Plan rápido
+            {tt('Quick plan', 'Plan rápido')}
           </button>
         </div>
       )}
@@ -331,18 +368,26 @@ export function TicketDetailView({
  * A fixed grid with `—` in the gaps would make every tracker look like it was
  * withholding something; the trackers genuinely differ in what they model.
  */
-function FieldGrid({ detail, ticket }: { detail: TicketDetail | null; ticket: TicketSummary }) {
+function FieldGrid({
+  detail,
+  ticket,
+  tt,
+}: {
+  detail: TicketDetail | null;
+  ticket: TicketSummary;
+  tt: Translate;
+}) {
   const rows: [string, string | undefined][] = [
-    ['Estado', ticket.statusLabel ?? ticket.status],
-    ['Tipo', ticket.type],
-    ['Prioridad', ticket.priority],
-    ['Asignado', ticket.assignee],
-    ['Reporta', detail?.reporter],
-    ['En', ticket.group],
-    ['Creado', when(detail?.created)],
-    ['Actualizado', when(ticket.updated)],
-    ['Estimado', minutes(detail?.estimateMinutes)],
-    ['Registrado', minutes(detail?.loggedMinutes)],
+    [tt('Status', 'Estado'), ticket.statusLabel ?? ticket.status],
+    [tt('Type', 'Tipo'), ticket.type],
+    [tt('Priority', 'Prioridad'), ticket.priority],
+    [tt('Assignee', 'Asignado'), ticket.assignee],
+    [tt('Reporter', 'Reporta'), detail?.reporter],
+    [tt('In', 'En'), ticket.group],
+    [tt('Created', 'Creado'), when(detail?.created)],
+    [tt('Updated', 'Actualizado'), when(ticket.updated)],
+    [tt('Estimate', 'Estimado'), minutes(detail?.estimateMinutes)],
+    [tt('Logged', 'Registrado'), minutes(detail?.loggedMinutes)],
   ];
   const shown = rows.filter(([, v]) => Boolean(v));
   if (!shown.length) return null;

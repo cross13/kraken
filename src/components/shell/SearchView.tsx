@@ -4,17 +4,20 @@ import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { SidebarHeader, SidebarEmpty } from '../SidebarShell';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import type { WorkspaceSearch } from '../../../electron/shared/types';
 
 /**
- * Search across the workspace (⌘⇧F). `git grep` underneath, so it sees tracked
+ * Search across the open folder (⌘⇧F). `git grep` underneath, so it sees tracked
  * and untracked files, honours `.gitignore` and skips binaries — which is why it
  * never returns `node_modules`. Results are grouped by file; a hit opens the
  * file as a tab at that line.
  */
 export function SearchView() {
   const root = useWorkspace((s) => s.root);
+  const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
   const openFile = useUi((s) => s.openFile);
+  const t = useT();
   const input = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState('');
@@ -71,42 +74,56 @@ export function SearchView() {
 
   return (
     <>
-      <SidebarHeader title="Search" />
+      <SidebarHeader title={t('Search', 'Buscar')} />
       {!root ? (
-        <SidebarEmpty title="No workspace" description="Open a folder to begin." />
+        <SidebarEmpty
+          title={t('No folder open', 'No hay carpeta abierta')}
+          description={t('Open a folder to search its files.', 'Abrí una carpeta para buscar en sus archivos.')}
+          action={
+            <button
+                onClick={pickWorkspace}
+                className="text-xs px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90"
+              >
+                {t('Open folder', 'Abrir carpeta')}
+              </button>
+          }
+        />
       ) : (
         <>
           <div className="p-2.5 border-b border-ink-50/[0.06]">
             <div className="flex items-center gap-1 rounded-lg ring-1 ring-ink-700 bg-ink-950 pl-2.5 pr-1 h-8">
               <label htmlFor="ws-search" className="sr-only">
-                Search the workspace
+                {t('Search this folder', 'Buscar en esta carpeta')}
               </label>
               <input
                 id="ws-search"
                 ref={input}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search files"
+                placeholder={t('Search in files', 'Buscar en archivos')}
                 spellCheck={false}
                 className="flex-1 min-w-0 bg-transparent text-[12.5px] text-ink-50 placeholder:text-ink-600 outline-none"
               />
-              <Toggle active={caseSensitive} onClick={() => setCase((v) => !v)} title="Match case">
+              <Toggle active={caseSensitive} onClick={() => setCase((v) => !v)} title={t('Match case', 'Coincidir mayúsculas')}>
                 <CaseSensitive size={14} />
               </Toggle>
-              <Toggle active={regex} onClick={() => setRegex((v) => !v)} title="Regular expression">
+              <Toggle active={regex} onClick={() => setRegex((v) => !v)} title={t('Regular expression', 'Expresión regular')}>
                 <Regex size={13} />
               </Toggle>
             </div>
             <p className="mt-1.5 px-0.5 text-[11.5px] text-faint min-h-[16px]">
               {busy
-                ? 'Searching…'
+                ? t('Searching…', 'Buscando…')
                 : result?.error
                   ? result.error
                   : result
                     ? total === 0
-                      ? 'No matches.'
-                      : `${total}${result.truncated ? '+' : ''} ${total === 1 ? 'match' : 'matches'} in ${groups.length} ${groups.length === 1 ? 'file' : 'files'}${result.truncated ? ' — showing the first 500' : ''}`
-                    : 'Type at least two characters.'}
+                      ? t('No matches.', 'Sin resultados.')
+                      : t(
+                          `${total}${result.truncated ? '+' : ''} ${total === 1 ? 'match' : 'matches'} in ${groups.length} ${groups.length === 1 ? 'file' : 'files'}${result.truncated ? ' — showing the first 500' : ''}`,
+                          `${total}${result.truncated ? '+' : ''} ${total === 1 ? 'resultado' : 'resultados'} en ${groups.length} ${groups.length === 1 ? 'archivo' : 'archivos'}${result.truncated ? ' — se muestran los primeros 500' : ''}`
+                        )
+                    : t('Type at least two characters.', 'Escribí al menos dos caracteres.')}
             </p>
           </div>
 

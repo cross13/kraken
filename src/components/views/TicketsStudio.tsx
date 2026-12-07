@@ -1,3 +1,4 @@
+import { ConfirmButton } from '../ConfirmButton';
 import { useCallback, useEffect, useState } from 'react';
 import {
   Ticket,
@@ -13,9 +14,12 @@ import {
   Copy,
   ChevronRight,
   Circle,
+  TerminalSquare,
 } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
+import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { useT, tr, type Translate } from '../../lib/i18n';
 import { TrackerMark, trackerBrand } from '../../lib/trackerBrand';
 import { JIRA_TOOLS } from '../../../electron/shared/jira';
 import { ModuleHeader } from '../ModuleShell';
@@ -55,10 +59,33 @@ function presetFor(server: McpServerMeta): TicketProviderConfig['preset'] {
   return 'generic';
 }
 
-const PRESETS: { value: TicketProviderConfig['preset']; label: string; hint: string }[] = [
-  { value: 'jira', label: 'Jira', hint: 'Atlassian Rovo MCP — pinned tool names, JQL, cloudId' },
-  { value: 'tracker', label: 'Tracker', hint: 'tasks with a plan and validation criteria' },
-  { value: 'generic', label: 'Generic', hint: 'discovered tools, best-effort argument names' },
+const presets = (
+  t: Translate
+): { value: TicketProviderConfig['preset']; label: string; hint: string }[] => [
+  {
+    value: 'jira',
+    label: 'Jira',
+    hint: t(
+      "Atlassian's own server. Octo already knows its tools and how it searches.",
+      'El servidor propio de Atlassian. Octo ya conoce sus herramientas y cómo busca.'
+    ),
+  },
+  {
+    value: 'tracker',
+    label: 'Tracker',
+    hint: t(
+      'Tasks that carry a plan and a checklist to validate against.',
+      'Tareas que llevan un plan y una lista de criterios para validar.'
+    ),
+  },
+  {
+    value: 'generic',
+    label: t('Other', 'Otro'),
+    hint: t(
+      'Any other tracker: Octo reads what the server offers and matches it as well as it can.',
+      'Cualquier otro tracker: Octo lee lo que ofrece el servidor y lo empareja lo mejor que puede.'
+    ),
+  },
 ];
 
 /** Which scope field a preset calls its own, and what a human calls it. */
@@ -68,26 +95,41 @@ function scopeField(preset: TicketProviderConfig['preset']): {
   placeholder: string;
 } {
   return preset === 'jira'
-    ? { key: 'cloudId', label: 'Atlassian site', placeholder: 'https://acme.atlassian.net' }
-    : { key: 'client', label: 'Client / project', placeholder: 'e.g. aps' };
+    ? {
+        key: 'cloudId',
+        label: tr('Atlassian site', 'Sitio de Atlassian'),
+        placeholder: 'https://acme.atlassian.net',
+      }
+    : {
+        key: 'client',
+        label: tr('Client / project', 'Cliente / proyecto'),
+        placeholder: tr('e.g. aps', 'ej. aps'),
+      };
 }
 
 /** The capabilities Octo drives, in the order a spec reaches them. */
-const CAPABILITIES: { cap: TicketCapability; label: string; when: string }[] = [
-  { cap: 'create', label: 'Create ticket', when: 'a spec is created' },
-  { cap: 'set-plan', label: 'Write plan', when: 'the plan is approved' },
-  { cap: 'approve-plan', label: 'Approve plan', when: 'the plan is approved' },
-  { cap: 'comment', label: 'Comment', when: 'a phase is approved' },
-  { cap: 'link-branch', label: 'Link branch', when: 'a branch is created' },
-  { cap: 'link-pr', label: 'Link pull request', when: 'a PR is opened' },
-  { cap: 'transition', label: 'Change status', when: 'every task is done' },
-  { cap: 'check-criteria', label: 'Tick criteria', when: 'manually, from the spec' },
-  { cap: 'get', label: 'Read ticket', when: 'seeding a spec from a ticket' },
-  { cap: 'search', label: 'Search', when: 'listing open work on Home' },
-  { cap: 'scopes', label: 'List sites / clients', when: 'choosing what to scope to' },
+const capabilities = (t: Translate): { cap: TicketCapability; label: string; when: string }[] => [
+  { cap: 'create', label: t('Create ticket', 'Crear ticket'), when: t('when a spec is created', 'cuando se crea un spec') },
+  { cap: 'set-plan', label: t('Write plan', 'Escribir el plan'), when: t('when the plan is approved', 'cuando se aprueba el plan') },
+  { cap: 'approve-plan', label: t('Approve plan', 'Aprobar el plan'), when: t('when the plan is approved', 'cuando se aprueba el plan') },
+  { cap: 'comment', label: t('Comment', 'Comentar'), when: t('when a phase is approved', 'cuando se aprueba una fase') },
+  { cap: 'link-branch', label: t('Link branch', 'Vincular branch'), when: t('when a branch is created', 'cuando se crea una branch') },
+  { cap: 'link-pr', label: t('Link PR', 'Vincular PR'), when: t('when a PR is opened', 'cuando se abre un PR') },
+  { cap: 'transition', label: t('Change status', 'Cambiar estado'), when: t('when every task is done', 'cuando terminan todas las tareas') },
+  { cap: 'check-criteria', label: t('Tick criteria', 'Tildar criterios'), when: t('by hand, from the spec', 'a mano, desde el spec') },
+  { cap: 'get', label: t('Read ticket', 'Leer ticket'), when: t('when a spec starts from a ticket', 'cuando un spec arranca de un ticket') },
+  { cap: 'search', label: t('Search', 'Buscar'), when: t('when Home lists open work', 'cuando Home lista el trabajo abierto') },
+  { cap: 'scopes', label: t('List sites / clients', 'Listar sitios / clientes'), when: t('when choosing a site or client', 'cuando elegís un sitio o cliente') },
 ];
 
+/** The commands the empty state offers — what `claude mcp add` wants, literally. */
+const ADD_COMMANDS = {
+  jira: 'claude mcp add --transport http atlassian https://mcp.atlassian.com/v1/mcp/authv2',
+  other: 'claude mcp add --transport http <name> <url>',
+};
+
 export function TicketsStudio() {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const [servers, setServers] = useState<McpServerMeta[]>([]);
   const [providers, setProviders] = useState<TicketProviderConfig[]>([]);
@@ -131,21 +173,18 @@ export function TicketsStudio() {
       <ModuleHeader
         icon={<Ticket size={16} />}
         title="Tickets"
-        subtitle="Keep each spec linked to its tracker, over the MCP servers you already have."
+        subtitle={t(
+          'Start specs from your tracker and keep each ticket in step with its spec',
+          'Arrancá specs desde tu tracker y mantené cada ticket al día con su spec'
+        )}
       />
 
       {!root ? (
-        <p className="k-wide py-6 text-[12.5px] text-dim">Open a workspace first.</p>
+        <p className="k-wide py-6 text-[12.5px] text-dim">
+          {t('Open a folder first.', 'Primero abrí una carpeta.')}
+        </p>
       ) : providers.length === 0 && unconfigured.length === 0 ? (
-        <div className="k-wide py-6">
-          <p className="text-[12.5px] text-dim max-w-[62ch] leading-relaxed">
-            No MCP servers are configured for this workspace. Octo reads them from{' '}
-            <code className="font-mono text-[11.5px]">.mcp.json</code> and from{' '}
-            <code className="font-mono text-[11.5px]">~/.claude.json</code> — including the
-            per-project entries, which is where <code className="font-mono text-[11.5px]">claude
-            mcp add</code> puts them when you run it inside a repo.
-          </p>
-        </div>
+        <AddTrackerHelp onRecheck={refresh} />
       ) : (
         <>
           {/* One tab per tracker: its own mark says *which* service, the dot
@@ -161,6 +200,7 @@ export function TicketsStudio() {
                 <button
                   key={p.id}
                   onClick={() => setSelected(p.id)}
+                  aria-pressed={active}
                   className={cn(
                     'relative flex items-center gap-2 px-3.5 pb-2.5 pt-2 text-[12.5px] whitespace-nowrap transition',
                     active ? 'text-ink-50' : 'text-faint hover:text-ink-200'
@@ -186,7 +226,7 @@ export function TicketsStudio() {
               <button
                 key={s.name}
                 onClick={() => void addProvider(s)}
-                title={`Add ${s.name} as a tracker`}
+                title={t(`Add ${s.name} as a tracker`, `Sumar ${s.name} como tracker`)}
                 className="flex items-center gap-1.5 px-3 pb-2.5 pt-2 text-[12.5px] text-faint hover:text-accent transition whitespace-nowrap"
               >
                 <Plus size={12} />
@@ -225,7 +265,16 @@ function StatusDot({ provider }: { provider: TicketProviderConfig }) {
   const field = scopeField(provider.preset);
   const configured = Boolean(provider.defaults?.[field.key]);
   const tone = !configured ? 'text-warn' : provider.enabled ? 'text-ok' : 'text-ink-600';
-  return <Circle size={7} className={cn('shrink-0 fill-current', tone)} />;
+  const label = !configured
+    ? tr('Setup not finished', 'Falta terminar la configuración')
+    : provider.enabled
+      ? tr('Working', 'Funcionando')
+      : tr('Set up, sync off', 'Configurado, sincronización apagada');
+  return (
+    <span title={label} className="shrink-0 grid place-items-center">
+      <Circle size={7} aria-label={label} className={cn('fill-current', tone)} />
+    </span>
+  );
 }
 
 function ProviderTab({
@@ -256,6 +305,9 @@ function ProviderTab({
   const [scopeRaw, setScopeRaw] = useState<string | null>(null);
   const [loadingScopes, setLoadingScopes] = useState(false);
   const [showTools, setShowTools] = useState(false);
+  const t = useT();
+  const PRESETS = presets(t);
+  const CAPABILITIES = capabilities(t);
 
   const field = scopeField(draft.preset);
   const endpoint = draft.url ?? server?.url ?? '';
@@ -299,7 +351,7 @@ function ProviderTab({
         `error:    ${res.error ?? '(none)'}`,
         ...Object.entries(res.detail ?? {}).map(([k, v]) => `${(k + ':').padEnd(10)}${String(v)}`),
       ].join('\n');
-      setProbe({ busy: false, error: res.error ?? 'Could not reach the server', report });
+      setProbe({ busy: false, error: res.error ?? t('Could not reach the server', 'No se pudo llegar al servidor'), report });
       return;
     }
     setTools(res.tools);
@@ -319,7 +371,7 @@ function ProviderTab({
     setProbe({ busy: false });
     try {
       const res = await window.octo.tickets.signIn({ root, server: draft.server });
-      if (!res.ok) setProbe({ busy: false, error: res.error ?? 'Sign-in failed' });
+      if (!res.ok) setProbe({ busy: false, error: res.error ?? t('Sign-in failed', 'Falló el inicio de sesión') });
       else {
         readAuth();
         void connect();
@@ -336,16 +388,19 @@ function ProviderTab({
       const res = await window.octo.tickets.listScopes({ root, providerId: draft.id });
       setScopes(res.scopes);
       setScopeRaw(null);
-      if (!res.ok) setScopeError(res.error ?? 'Could not read the list');
+      if (!res.ok) setScopeError(res.error ?? t('Could not read the list', 'No se pudo leer la lista'));
       else if (!res.scopes.length) {
         setScopeError(
-          `${res.raw?.tool ?? 'The tool'} answered, but Octo could not read a list out of it — either the account has no sites, or the response has a shape Octo does not know. It is below; paste the value you need into the field.`
+          t(
+            `${res.raw?.tool ?? 'The server'} answered, but Octo could not read a list out of it — either the account has none, or the answer has a shape Octo does not know. It is below; paste the value you need into the field.`,
+            `${res.raw?.tool ?? 'El servidor'} respondió, pero Octo no pudo leer una lista — o la cuenta no tiene ninguno, o la respuesta tiene una forma que Octo no conoce. Está acá abajo; pegá en el campo el valor que necesites.`
+          )
         );
         setScopeRaw(
           res.raw
             ? (res.raw.structured
                 ? JSON.stringify(res.raw.structured, null, 2)
-                : res.raw.text) || '(the server returned an empty response)'
+                : res.raw.text) || t('(the server returned an empty response)', '(el servidor devolvió una respuesta vacía)')
             : null
         );
       }
@@ -376,34 +431,72 @@ function ProviderTab({
   const mapped = CAPABILITIES.filter((c) => draft.tools?.[c.cap]).length;
   const scopeSet = Boolean(draft.defaults?.[field.key]);
 
-  /** The one line that answers "does this work", and the button that fixes it. */
+  const signedOut = auth?.mode === 'none' && !hasToken;
+  const signInCta = (
+    <Btn primary onClick={() => void signIn()} busy={signingIn} icon={<LogIn size={12} />}>
+      {t('Sign in', 'Iniciar sesión')}
+    </Btn>
+  );
+
+  /**
+   * The one line that answers "does this work", and the button for the next
+   * step. It is the only place *Sign in* and *Connect & read tools* live — the
+   * steps below describe state, they do not repeat the action.
+   */
   const status: { tone: 'ok' | 'warn' | 'idle'; line: string; cta?: React.ReactNode } = probe.error
-    ? { tone: 'warn', line: 'The last connection attempt failed — details below.' }
-    : auth?.mode === 'none' && !hasToken
+    ? {
+        tone: 'warn',
+        line: t(
+          'The last connection attempt failed — details below.',
+          'El último intento de conexión falló — los detalles están abajo.'
+        ),
+        cta: signedOut ? signInCta : undefined,
+      }
+    : signedOut
       ? {
           tone: 'idle',
-          line: 'Not connected yet. Sign in, or paste a token if your admin issued one.',
-          cta: (
-            <Btn primary onClick={() => void signIn()} busy={signingIn} icon={<LogIn size={12} />}>
-              Sign in
-            </Btn>
+          line: t(
+            'Not connected yet. Sign in — or paste a token below if your admin gave you one.',
+            'Todavía no está conectado. Iniciá sesión — o pegá un token abajo si tu admin te dio uno.'
           ),
+          cta: signInCta,
         }
       : !tools
         ? {
             tone: 'idle',
-            line: 'Connected. Read the server’s tool list to finish setting this up.',
+            line: t(
+              'Signed in. Next: ask the tracker what it can do, so Octo knows how to talk to it.',
+              'Sesión iniciada. Ahora: preguntarle al tracker qué sabe hacer, para que Octo sepa cómo hablarle.'
+            ),
             cta: (
               <Btn primary onClick={connect} busy={probe.busy} icon={<Plug size={12} />}>
-                Connect &amp; read tools
+                {t('Connect & read tools', 'Conectar y leer herramientas')}
               </Btn>
             ),
           }
         : !scopeSet
-          ? { tone: 'warn', line: `Choose a ${field.label.toLowerCase()} below — nothing can be listed without one.` }
+          ? {
+              tone: 'warn',
+              line: t(
+                `Choose a ${field.label.toLowerCase()} in step 2 — nothing can be listed without one.`,
+                `Elegí un ${field.label.toLowerCase()} en el paso 2 — sin eso no se puede listar nada.`
+              ),
+            }
           : !draft.enabled
-            ? { tone: 'idle', line: 'Set up, but sync is off. Octo will not write to this tracker.' }
-            : { tone: 'ok', line: `Ready — ${mapped} of ${CAPABILITIES.length} steps mapped.` };
+            ? {
+                tone: 'idle',
+                line: t(
+                  'Set up, but sync is off: Octo reads tickets and writes nothing back. Turn it on in step 3.',
+                  'Configurado, pero la sincronización está apagada: Octo lee tickets y no escribe nada. Encendela en el paso 3.'
+                ),
+              }
+            : {
+                tone: 'ok',
+                line: t(
+                  `Ready — Octo can do ${mapped} of ${CAPABILITIES.length} things with this tracker.`,
+                  `Listo — Octo puede hacer ${mapped} de ${CAPABILITIES.length} cosas con este tracker.`
+                ),
+              };
 
   return (
     <div className="k-wide py-6 space-y-7">
@@ -425,7 +518,9 @@ function ProviderTab({
         ) : (
           <Circle size={13} className="text-faint shrink-0" />
         )}
-        <span className="flex-1 text-[12.5px] text-ink-100">{status.line}</span>
+        <span role="status" className="flex-1 text-[12.5px] text-ink-100">
+          {status.line}
+        </span>
         {status.cta}
       </div>
 
@@ -446,10 +541,10 @@ function ProviderTab({
                   }}
                   icon={copied ? <Check size={11} /> : <Copy size={11} />}
                 >
-                  {copied ? 'Copied' : 'Copy report'}
+                  {copied ? t('Copied', 'Copiado') : t('Copy report', 'Copiar reporte')}
                 </Btn>
                 <Btn onClick={connect} busy={probe.busy} icon={<RotateCcw size={11} />}>
-                  Try again
+                  {t('Try again', 'Reintentar')}
                 </Btn>
               </div>
             </>
@@ -457,9 +552,20 @@ function ProviderTab({
         </div>
       )}
 
-      <Step n={1} title="Connect" hint="Where this tracker lives, and who Octo is when it calls.">
-        <Field label="What kind of tracker" hint={PRESETS.find((p) => p.value === draft.preset)?.hint}>
+      <Step
+        n={1}
+        title={t('Connect', 'Conectar')}
+        hint={t(
+          'Where this tracker lives, and who Octo is when it calls.',
+          'Dónde vive este tracker, y quién es Octo cuando lo llama.'
+        )}
+      >
+        <Field
+          label={t('What kind of tracker', 'Qué tipo de tracker')}
+          hint={PRESETS.find((p) => p.value === draft.preset)?.hint}
+        >
           <select
+            aria-label={t('What kind of tracker', 'Qué tipo de tracker')}
             value={draft.preset}
             onChange={(e) =>
               void save({
@@ -482,15 +588,22 @@ function ProviderTab({
         </Field>
 
         <Field
-          label="Endpoint"
+          label={t('Server address', 'Dirección del servidor')}
           hint={
             draft.url
-              ? 'Overridden in Octo — your MCP config is untouched.'
-              : 'Read from your MCP config.'
+              ? t(
+                  'Changed here, for Octo only — your Claude Code configuration is untouched.',
+                  'Cambiada acá, solo para Octo — tu configuración de Claude Code queda igual.'
+                )
+              : t(
+                  'Read from your Claude Code configuration (where `claude mcp add` wrote it).',
+                  'Leída de tu configuración de Claude Code (donde la escribió `claude mcp add`).'
+                )
           }
         >
           <div className="flex gap-1.5">
             <input
+              aria-label={t('Server address', 'Dirección del servidor')}
               value={endpoint}
               onChange={(e) => setDraft({ ...draft, url: e.target.value })}
               onBlur={() => void save(draft)}
@@ -499,20 +612,24 @@ function ProviderTab({
               className="lib-input flex-1 font-mono text-[11.5px]"
             />
             {draft.url && (
-              <Btn onClick={() => void save({ ...draft, url: undefined })}>Reset</Btn>
+              <Btn onClick={() => void save({ ...draft, url: undefined })}>
+                {t('Use the configured one', 'Usar la configurada')}
+              </Btn>
             )}
           </div>
           {suggested && endpoint !== suggested && (
             <p className="flex gap-1.5 mt-1.5 text-[11px] text-warn leading-snug">
               <AlertTriangle size={11} className="shrink-0 mt-0.5" />
               <span>
-                This is the vendor&rsquo;s older endpoint and speaks a transport Octo does not —
-                which surfaces as a complaint about a missing session.{' '}
+                {t(
+                  'This is the older address of this server, which works in a way Octo does not support — it fails with a message about a missing session.',
+                  'Esta es la dirección vieja de este servidor, que funciona de una manera que Octo no soporta — falla con un mensaje sobre una sesión que falta.'
+                )}{' '}
                 <button
                   onClick={() => void save({ ...draft, url: suggested })}
                   className="text-accent underline hover:text-accent-2"
                 >
-                  Use {suggested}
+                  {t(`Use ${suggested}`, `Usar ${suggested}`)}
                 </button>
               </span>
             </p>
@@ -520,69 +637,107 @@ function ProviderTab({
         </Field>
 
         <Field
-          label="Sign-in"
+          label={t('Account', 'Cuenta')}
           hint={
             auth?.mode === 'oauth'
-              ? `Signed in${auth.account ? ` as ${auth.account}` : ''}${auth.expiresAt ? ' · renews automatically' : ''}`
+              ? undefined
               : auth?.mode === 'manual'
-                ? 'Using the token below.'
-                : 'Opens your browser, then comes back on its own.'
+                ? t('Using the token below.', 'Usando el token de abajo.')
+                : t(
+                    'Not signed in. Sign in (the button at the top) opens your browser and comes back on its own.',
+                    'Sin sesión. Iniciar sesión (el botón de arriba) abre tu navegador y vuelve solo.'
+                  )
           }
         >
-          <div className="flex items-center gap-2">
-            <Btn primary onClick={() => void signIn()} busy={signingIn} icon={<LogIn size={12} />}>
-              {auth?.mode === 'oauth' ? 'Sign in again' : 'Sign in'}
-            </Btn>
-            {auth?.mode === 'oauth' && (
-              <Btn
-                onClick={async () => {
-                  await window.octo.tickets.signOut(draft.server);
-                  readAuth();
-                }}
-              >
-                Sign out
+          {auth?.mode === 'oauth' && (
+            <p className="text-[12.5px] text-ink-100 mb-2">
+              {auth.account
+                ? t(`Signed in as ${auth.account}`, `Sesión iniciada como ${auth.account}`)
+                : t('Signed in', 'Sesión iniciada')}
+              {auth.expiresAt && (
+                <span className="text-faint">
+                  {' '}
+                  · {t('renews on its own', 'se renueva sola')}
+                </span>
+              )}
+            </p>
+          )}
+          {/* Only once the top line no longer offers Sign in — never the same
+              action in two places at once. */}
+          {!signedOut && (
+            <div className="flex items-center gap-2">
+              <Btn onClick={() => void signIn()} busy={signingIn} icon={<LogIn size={12} />}>
+                {auth?.mode === 'oauth'
+                  ? t('Sign in again', 'Volver a iniciar sesión')
+                  : t('Sign in with the browser instead', 'Iniciar sesión con el navegador')}
               </Btn>
-            )}
-            <Btn onClick={connect} busy={probe.busy} icon={<Plug size={12} />}>
-              Connect &amp; read tools
-            </Btn>
-          </div>
+              {auth?.mode === 'oauth' && (
+                <Btn
+                  onClick={async () => {
+                    await window.octo.tickets.signOut(draft.server);
+                    readAuth();
+                  }}
+                >
+                  {t('Sign out', 'Cerrar sesión')}
+                </Btn>
+              )}
+            </div>
+          )}
         </Field>
 
         <Field
           label={
             <>
               <KeyRound size={9} className="inline -mt-px mr-1" />
-              Token, if you have one instead
+              {t('Token, if you have one instead', 'Token, si tenés uno en su lugar')}
             </>
           }
-          hint="Encrypted with the OS keychain, like the API key. Accepts `Bearer …`, `Basic …`, or a bare token."
+          hint={t(
+            "Stored encrypted in your system's keychain. Accepts `Bearer …`, `Basic …`, or the token on its own.",
+            'Se guarda cifrado en el llavero de tu sistema. Acepta `Bearer …`, `Basic …`, o el token solo.'
+          )}
         >
           <div className="flex gap-1.5">
             <input
               type="password"
+              aria-label={t('Token', 'Token')}
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder={hasToken ? '•••••••• (replace)' : 'only for remote servers'}
+              placeholder={hasToken ? t('•••••••• (replace)', '•••••••• (reemplazar)') : t('only for servers reached over the network', 'solo para servidores a los que se llega por red')}
               className="lib-input flex-1"
             />
-            <Btn onClick={saveToken}>Save</Btn>
+            <Btn onClick={saveToken}>{t('Save token', 'Guardar token')}</Btn>
           </div>
         </Field>
       </Step>
 
-      <Step n={2} title="Scope" hint="Which site and project this workspace's specs belong to.">
-        <Field label={field.label} hint={!scopeSet ? 'Required — nothing can be listed without it.' : undefined}>
+      <Step
+        n={2}
+        title={t('Choose where', 'Elegir dónde')}
+        hint={t(
+          "Which part of the tracker this project's specs belong to.",
+          'A qué parte del tracker pertenecen los specs de este proyecto.'
+        )}
+      >
+        <Field
+          label={field.label}
+          hint={
+            !scopeSet
+              ? t('Required — nothing can be listed without it.', 'Obligatorio — sin esto no se puede listar nada.')
+              : undefined
+          }
+        >
           <div className="flex gap-1.5">
             {scopes?.length ? (
               <select
+                aria-label={field.label}
                 value={draft.defaults?.[field.key] ?? ''}
                 onChange={(e) =>
                   void save({ ...draft, defaults: { ...draft.defaults, [field.key]: e.target.value } })
                 }
                 className="lib-input flex-1"
               >
-                <option value="">— pick one —</option>
+                <option value="">{t('— pick one —', '— elegí uno —')}</option>
                 {scopes.map((sc) => (
                   <option key={sc.key} value={sc.key}>
                     {sc.label === sc.key ? sc.key : `${sc.label} (${sc.key})`}
@@ -591,6 +746,7 @@ function ProviderTab({
               </select>
             ) : (
               <input
+                aria-label={field.label}
                 value={draft.defaults?.[field.key] ?? ''}
                 onChange={(e) =>
                   setDraft({ ...draft, defaults: { ...draft.defaults, [field.key]: e.target.value } })
@@ -601,7 +757,7 @@ function ProviderTab({
               />
             )}
             <Btn onClick={() => void loadScopes()} busy={loadingScopes} icon={<RotateCcw size={11} />}>
-              Read list
+              {t('Read the list', 'Leer la lista')}
             </Btn>
           </div>
           {scopeError && (
@@ -623,7 +779,7 @@ function ProviderTab({
                     }}
                     icon={copied ? <Check size={11} /> : <Copy size={11} />}
                   >
-                    {copied ? 'Copied' : 'Copy response'}
+                    {copied ? t('Copied', 'Copiado') : t('Copy response', 'Copiar respuesta')}
                   </Btn>
                 </>
               )}
@@ -632,8 +788,15 @@ function ProviderTab({
         </Field>
 
         {draft.preset === 'jira' && (
-          <Field label="Project key" hint="Only needed to create issues.">
+          <Field
+            label={t('Project key', 'Clave del proyecto')}
+            hint={t(
+              'The short code before the number in a ticket (PROJ-12). Only needed to create tickets.',
+              'El código corto antes del número de un ticket (PROJ-12). Solo hace falta para crear tickets.'
+            )}
+          >
             <input
+              aria-label={t('Project key', 'Clave del proyecto')}
               value={draft.defaults?.projectKey ?? ''}
               onChange={(e) =>
                 setDraft({ ...draft, defaults: { ...draft.defaults, projectKey: e.target.value } })
@@ -646,7 +809,14 @@ function ProviderTab({
         )}
       </Step>
 
-      <Step n={3} title="Sync" hint="What Octo is allowed to write back, and when.">
+      <Step
+        n={3}
+        title={t('Write back', 'Escribir de vuelta')}
+        hint={t(
+          'What Octo is allowed to write to the tracker, and when.',
+          'Qué puede escribir Octo en el tracker, y cuándo.'
+        )}
+      >
         <label className="flex items-start gap-2.5 cursor-pointer">
           <input
             type="checkbox"
@@ -655,11 +825,14 @@ function ProviderTab({
             className="mt-0.5"
           />
           <span>
-            <span className="block text-[12.5px] text-ink-100">Keep tickets in step with specs</span>
+            <span className="block text-[12.5px] text-ink-100">
+              {t('Keep tickets in step with specs', 'Mantener los tickets al día con los specs')}
+            </span>
             <span className="block text-[11.5px] text-faint leading-snug max-w-[64ch]">
-              Creating a spec, approving a phase, opening a PR and finishing the tasks each propose
-              a write. Every one is shown as the literal call it would make, and nothing is sent
-              until you confirm it.
+              {t(
+                'Creating a spec, approving a phase, opening a PR and finishing the tasks each propose a change to the ticket. Every one is shown exactly as it would be sent, and nothing is sent until you confirm it.',
+                'Crear un spec, aprobar una fase, abrir un PR y terminar las tareas proponen cada uno un cambio en el ticket. Cada uno se muestra tal cual se enviaría, y no se envía nada hasta que lo confirmás.'
+              )}
             </span>
           </span>
         </label>
@@ -669,29 +842,47 @@ function ProviderTab({
       <div>
         <button
           onClick={() => setShowTools((v) => !v)}
+          aria-expanded={showTools}
+          title={t(
+            'Which of the tracker\'s own tools Octo calls for each thing it does. Filled in automatically — change it only if something goes to the wrong place.',
+            'Qué herramienta del tracker llama Octo para cada cosa que hace. Se completa sola — cambiala solo si algo va al lugar equivocado.'
+          )}
           className="flex items-center gap-1.5 text-[11px] uppercase tracking-[0.07em] text-ink-500 font-semibold hover:text-ink-300 transition"
         >
           <ChevronRight size={12} className={cn('transition', showTools && 'rotate-90')} />
-          Tool mapping
+          {t('Advanced: which tool does what', 'Avanzado: qué herramienta hace qué')}
           <span className="normal-case tracking-normal text-faint font-normal">
-            {tools ? `· ${mapped} of ${CAPABILITIES.length} mapped` : '· connect first'}
+            {tools
+              ? t(`· ${mapped} of ${CAPABILITIES.length} matched`, `· ${mapped} de ${CAPABILITIES.length} emparejadas`)
+              : t('· connect first', '· primero conectá')}
           </span>
         </button>
         {showTools && (
           <div className="mt-3 space-y-1">
             {!tools && (
               <p className="text-[12px] text-dim">
-                The list of tools comes from the server itself — connect above.
+                {t(
+                  'The list of tools comes from the tracker itself — connect first, with the button at the top.',
+                  'La lista de herramientas viene del tracker mismo — primero conectá, con el botón de arriba.'
+                )}
               </p>
+            )}
+            {tools && (
+              <div className="pb-1">
+                <Btn onClick={connect} busy={probe.busy} icon={<RotateCcw size={11} />}>
+                  {t('Read the tools again', 'Volver a leer las herramientas')}
+                </Btn>
+              </div>
             )}
             {tools &&
               CAPABILITIES.map((c) => (
                 <div key={c.cap} className="flex items-center gap-3 py-1">
                   <span className="w-[160px] shrink-0">
                     <span className="block text-[12px] text-ink-100">{c.label}</span>
-                    <span className="block text-[10.5px] text-faint">when {c.when}</span>
+                    <span className="block text-[10.5px] text-faint">{c.when}</span>
                   </span>
                   <select
+                    aria-label={c.label}
                     value={draft.tools?.[c.cap] ?? ''}
                     onChange={(e) =>
                       void save({
@@ -701,15 +892,15 @@ function ProviderTab({
                     }
                     className="lib-input flex-1 max-w-[340px] font-mono text-[11.5px]"
                   >
-                    <option value="">— not mapped —</option>
-                    {tools.map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name}
+                    <option value="">{t('— none —', '— ninguna —')}</option>
+                    {tools.map((tool) => (
+                      <option key={tool.name} value={tool.name}>
+                        {tool.name}
                       </option>
                     ))}
                   </select>
                   <span className="text-[10.5px] text-faint truncate flex-1 min-w-0">
-                    {tools.find((t) => t.name === draft.tools?.[c.cap])?.description?.split('\n')[0] ??
+                    {tools.find((tool) => tool.name === draft.tools?.[c.cap])?.description?.split('\n')[0] ??
                       ''}
                   </span>
                 </div>
@@ -719,15 +910,20 @@ function ProviderTab({
       </div>
 
       <div className="pt-2 border-t border-ink-800/60">
-        <button
-          onClick={async () => {
+        <ConfirmButton
+          onConfirm={async () => {
             onChange(await window.octo.tickets.deleteProvider({ root, id: draft.id }));
             onRemoved();
           }}
+          detail={t(
+            `Remove ${draft.label} from this project? Its sign-in and its settings here are deleted; specs keep their ticket links, and the server stays in your Claude Code configuration.`,
+            `¿Sacar ${draft.label} de este proyecto? Se borran su sesión y sus ajustes acá; los specs conservan sus links a tickets, y el servidor sigue en tu configuración de Claude Code.`
+          )}
+          confirmLabel={t('Yes, remove', 'Sí, sacar')}
           className="flex items-center gap-1.5 text-[11.5px] text-dim hover:text-danger-text transition"
         >
-          <Trash2 size={12} /> Remove this tracker from the workspace
-        </button>
+          <Trash2 size={12} /> {t('Remove this tracker from the project', 'Sacar este tracker del proyecto')}
+        </ConfirmButton>
       </div>
     </div>
   );
@@ -758,6 +954,12 @@ function Step({
   );
 }
 
+/**
+ * A captioned field. Deliberately not a <label>: several fields hold buttons,
+ * and a label forwards a click on its caption or hint to the first control
+ * inside it — reading the hint would press the button. Inputs carry their own
+ * `aria-label` instead.
+ */
 function Field({
   label,
   hint,
@@ -768,13 +970,104 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className="block max-w-[560px]">
+    <div className="max-w-[560px]">
       <span className="block text-[10px] uppercase tracking-[0.07em] text-ink-500 font-semibold mb-1">
         {label}
       </span>
       {children}
       {hint && <span className="block text-[11px] text-faint mt-1 leading-snug">{hint}</span>}
-    </label>
+    </div>
+  );
+}
+
+/**
+ * The empty state: no MCP server to offer. A tracker is added with Claude
+ * Code's own command, so this hands over the command and a terminal to run it
+ * in, then re-reads the configuration.
+ */
+function AddTrackerHelp({ onRecheck }: { onRecheck: () => Promise<void> }) {
+  const t = useT();
+  const addTerminal = useUi((s) => s.addTerminal);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState(false);
+
+  const copy = async (cmd: string) => {
+    await window.octo.shell.copy(cmd);
+    setCopied(cmd);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const rows = [
+    { label: 'Jira', cmd: ADD_COMMANDS.jira },
+    {
+      label: t('Any other tracker — put in its name and address', 'Cualquier otro tracker — poné su nombre y dirección'),
+      cmd: ADD_COMMANDS.other,
+    },
+  ];
+
+  return (
+    <div className="k-wide py-6 space-y-5">
+      <div>
+        <h3 className="text-[14px] font-medium text-ink-50 mb-1">
+          {t('No tracker connected yet', 'Todavía no hay un tracker conectado')}
+        </h3>
+        <p className="text-[12.5px] text-dim leading-relaxed">
+          {t(
+            'Octo talks to your tracker through a server you add to Claude Code. Run one of these in a terminal, in this project, then check again.',
+            'Octo le habla a tu tracker a través de un servidor que sumás a Claude Code. Corré uno de estos comandos en una terminal, en este proyecto, y después volvé a revisar.'
+          )}
+        </p>
+      </div>
+
+      <div className="space-y-3">
+        {rows.map((r) => (
+          <div key={r.cmd}>
+            <div className="text-[11px] text-faint mb-1">{r.label}</div>
+            <div className="flex items-center gap-1.5">
+              <code className="flex-1 min-w-0 select-text overflow-x-auto whitespace-nowrap rounded-lg bg-elev px-3 py-2 font-mono text-[11.5px] text-ink-100">
+                {r.cmd}
+              </code>
+              <Btn
+                onClick={() => void copy(r.cmd)}
+                icon={copied === r.cmd ? <Check size={11} /> : <Copy size={11} />}
+              >
+                {copied === r.cmd ? t('Copied', 'Copiado') : t('Copy', 'Copiar')}
+              </Btn>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-2 flex-wrap">
+        <Btn primary onClick={() => addTerminal('shell')} icon={<TerminalSquare size={12} />}>
+          {t('Open a terminal', 'Abrir una terminal')}
+        </Btn>
+        <Btn
+          busy={checking}
+          onClick={async () => {
+            setChecking(true);
+            try {
+              await onRecheck();
+              setChecked(true);
+            } finally {
+              setChecking(false);
+            }
+          }}
+          icon={<RotateCcw size={11} />}
+        >
+          {t('Check again', 'Volver a revisar')}
+        </Btn>
+        {checked && !checking && (
+          <span role="status" className="text-[11.5px] text-faint">
+            {t(
+              'Still none. Octo looks in .mcp.json and ~/.claude.json.',
+              'Sigue sin haber ninguno. Octo mira en .mcp.json y ~/.claude.json.'
+            )}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 

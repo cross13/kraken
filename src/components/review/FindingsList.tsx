@@ -4,6 +4,7 @@ import { useChat } from '../../stores/chat';
 import { useWorkspace } from '../../stores/workspace';
 import { SEVERITIES, SEVERITY_META, fixFindingPrompt } from '../../lib/codeReview';
 import { cn } from '../../lib/cn';
+import { tr, useT } from '../../lib/i18n';
 import type { ReviewFinding } from '../../../electron/shared/types';
 
 /**
@@ -25,6 +26,7 @@ export function FindingsList({
   /** jump to the finding in a diff instead of opening the bare file */
   onLocate?: (f: ReviewFinding) => void;
 }) {
+  const t = useT();
   const workspaceRoot = useWorkspace((s) => s.root);
   const root = fileRoot ?? workspaceRoot;
   const openOverlay = useUi((s) => s.openOverlay);
@@ -32,7 +34,12 @@ export function FindingsList({
   const setPendingPrompt = useChat((s) => s.setPendingPrompt);
 
   if (!findings.length) {
-    return <p className="text-[12px] text-dim">No findings — nothing in this change needs attention.</p>;
+    return <p className="text-[12px] text-dim">
+        {t(
+          'No findings — nothing in this change needs attention.',
+          'Sin hallazgos — nada en este cambio necesita atención.'
+        )}
+      </p>;
   }
 
   const fix = (f: ReviewFinding) => {
@@ -64,7 +71,7 @@ export function FindingsList({
               {f.detail && <p className="mt-1.5 whitespace-pre-wrap text-[12px] text-ink-200">{f.detail}</p>}
               {f.suggestion && (
                 <p className="mt-1 whitespace-pre-wrap text-[12px] text-dim">
-                  <span className="text-ink-400">Suggestion: </span>
+                  <span className="text-ink-400">{t('Suggestion: ', 'Sugerencia: ')}</span>
                   {f.suggestion}
                 </p>
               )}
@@ -73,7 +80,8 @@ export function FindingsList({
               {f.file && (onLocate || root) && (
                 <button
                   type="button"
-                  title={onLocate ? 'Show in diff' : 'Open file'}
+                  title={onLocate ? t('Show in diff', 'Ver en el diff') : t('Open file', 'Abrir archivo')}
+                  aria-label={onLocate ? t('Show in diff', 'Ver en el diff') : t('Open file', 'Abrir archivo')}
                   onClick={() => (onLocate ? onLocate(f) : openOverlay({ kind: 'file', path: `${root}/${f.file}` }))}
                   className="rounded p-1 text-dim hover:bg-ink-50/[0.06] hover:text-ink-50"
                 >
@@ -83,7 +91,8 @@ export function FindingsList({
               {canFix && (
                 <button
                   type="button"
-                  title="Fix with Claude"
+                  title={t('Fix with Claude', 'Arreglar con Claude')}
+                  aria-label={t('Fix with Claude', 'Arreglar con Claude')}
                   onClick={() => fix(f)}
                   className="rounded p-1 text-dim hover:bg-ink-50/[0.06] hover:text-ink-50"
                 >
@@ -101,5 +110,5 @@ export function FindingsList({
 /** One-line tally, e.g. "1 blocker · 2 major". */
 export function countsLabel(counts: Record<string, number>): string {
   const parts = SEVERITIES.filter((s) => counts[s]).map((s) => `${counts[s]} ${s}`);
-  return parts.length ? parts.join(' · ') : 'no findings';
+  return parts.length ? parts.join(' · ') : tr('no findings', 'sin hallazgos');
 }

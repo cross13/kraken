@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GitPullRequest, RefreshCw } from 'lucide-react';
+import { AlertCircle, GitPullRequest, RefreshCw } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi, tabId } from '../../stores/ui';
 import { useGit, statusLetter, type ChangedFile } from '../../stores/git';
@@ -7,6 +7,8 @@ import { SidebarHeader, SidebarButton, SidebarEmpty } from '../SidebarShell';
 import { cn } from '../../lib/cn';
 import { parseTasks } from '../../lib/tasks';
 import { groupByFolder, groupByTask, type TaskTitles } from '../../lib/changeGroups';
+import { CommitBox } from '../CommitBox';
+import { useT } from '../../lib/i18n';
 
 type Grouping = 'task' | 'folder';
 
@@ -15,24 +17,24 @@ type Grouping = 'task' | 'folder';
  * (the default) groups the files under the run that last wrote them — `T3` of a
  * spec, a plan draft, the Assistant — with whatever no run wrote under *Edited
  * by hand*; **By folder** is the plain tree order. Clicking a row opens that file's diff as an editor tab; the checkbox
- * is the index (checked = staged), so the commit below takes exactly what is
- * ticked. With nothing ticked it commits everything, which is what "I just want
- * to save this" means. Branches, sync and pull requests stay in the repository
- * panel — this view answers one question: *what changed?*
+ * is the index (checked = staged), so the shared `CommitBox` above the list
+ * takes exactly what is ticked — and says so in words, including when nothing
+ * is ticked and it will take everything. Branches, sync and pull requests stay
+ * in the Repository panel — this view answers one question: *what changed?*
  */
 export function ChangesView() {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const isRepo = useGit((s) => s.isRepo);
-  const branch = useGit((s) => s.branch);
   const files = useGit((s) => s.files);
   const refresh = useGit((s) => s.refresh);
   const openDiff = useUi((s) => s.openDiff);
   const openOverlay = useUi((s) => s.openOverlay);
   const activeTabId = useUi((s) => s.activeTabId);
+  // Group titles are translated at call time, so the language is an input.
+  const lang = useUi((s) => s.guideLang);
 
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [stageError, setStageError] = useState<string | null>(null);
 
   const authors = useGit((s) => s.authors);
   const specs = useWorkspace((s) => s.specs);
@@ -85,35 +87,26 @@ export function ChangesView() {
 
   const groups = useMemo(
     () => (grouping === 'task' ? groupByTask(files, authors, specs, titles) : groupByFolder(files)),
-    [grouping, files, authors, specs, titles]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [grouping, files, authors, specs, titles, lang]
   );
-
-  const staged = files.filter((f) => f.staged).length;
 
   const toggle = async (f: ChangedFile) => {
     if (!root) return;
+    setStageError(null);
     const args = { workspacePath: root, paths: [f.path] };
-    await (f.staged ? window.octo.git.unstage(args) : window.octo.git.stage(args));
-    await refresh();
-  };
-
-  const commit = async () => {
-    if (!root || !message.trim() || busy) return;
-    setBusy(true);
-    setNote(null);
-    const res = await window.octo.git.commitPush({
-      workspacePath: root,
-      message: message.trim(),
-      push: false,
-      // Something ticked → commit the index as it stands. Nothing → everything.
-      stageAll: staged === 0,
-    });
-    setBusy(false);
-    if (res.ok) {
-      setMessage('');
-      setNote({ ok: true, text: `Committed ${res.commitHash ?? ''}`.trim() });
-    } else {
-      setNote({ ok: false, text: res.error ?? 'Commit failed.' });
+    try {
+      const res = await (f.staged ? window.octo.git.unstage(args) : window.octo.git.stage(args));
+      if (!res.ok) {
+        setStageError(
+          res.error ??
+            (f.staged
+              ? t(`Could not unstage ${f.path}.`, `No se pudo sacar ${f.path} del stage.`)
+              : t(`Could not stage ${f.path}.`, `No se pudo poner ${f.path} en stage.`))
+        );
+      }
+    } catch (e) {
+      setStageError(String(e));
     }
     await refresh();
   };
@@ -126,11 +119,11 @@ export function ChangesView() {
           <>
             <SidebarButton
               onClick={() => openOverlay({ kind: 'repo' })}
-              title="Repository — branches, sync and pull requests"
+              title={t('Repository — branches, sync and pull requests', 'Repository — branches, sync y pull requests')}
             >
               <GitPullRequest size={13} />
             </SidebarButton>
-            <SidebarButton onClick={() => void refresh()} title="Refresh">
+            <SidebarButton onClick={() => void refresh()} title={t('Refresh', 'Actualizar')}>
               <RefreshCw size={13} />
             </SidebarButton>
           </>
@@ -138,55 +131,43 @@ export function ChangesView() {
       />
 
       {!root ? (
-        <SidebarEmpty title="No workspace" description="Open a folder to begin." />
+        <SidebarEmpty
+          title={t('No workspace', 'Sin workspace')}
+          description={t('Open a folder to begin.', 'Abrí una carpeta para empezar.')}
+        />
       ) : !isRepo ? (
         <SidebarEmpty
-          title="Not a git repository"
-          description="Changes are read from git. Initialise one from the repository panel."
+          title={t('Not a git repository', 'No es un repositorio git')}
+          description={t(
+            'Changes are read from git. Create a branch in Repository to initialise one.',
+            'Los cambios se leen de git. Creá un branch en Repository para inicializar uno.'
+          )}
           action={
             <button
               onClick={() => openOverlay({ kind: 'repo' })}
               className="text-xs px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90"
             >
-              Open repository panel
+              {t('Open Repository', 'Abrir Repository')}
             </button>
           }
         />
       ) : (
         <>
           <div className="p-2.5 border-b border-ink-50/[0.06]">
-            <div className="rounded-lg ring-1 ring-ink-700 bg-ink-950 p-2.5 flex flex-col gap-2">
-              <label htmlFor="commit-msg" className="text-[11.5px] font-medium text-faint">
-                Commit message{branch ? ` · ${branch}` : ''}
-              </label>
-              <textarea
-                id="commit-msg"
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void commit();
-                }}
-                rows={2}
-                placeholder="What does this change do?"
-                className="w-full resize-none bg-transparent text-[12.5px] text-ink-50 placeholder:text-ink-600 outline-none"
-              />
-              <button
-                onClick={() => void commit()}
-                disabled={!message.trim() || busy || files.length === 0}
-                title="Commit locally (⌘⏎). Push from the repository panel."
-                className="self-start text-[12px] font-semibold px-3 h-7 rounded-md bg-accent text-accent-fg hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {busy ? 'Committing…' : staged > 0 ? `Commit ${staged} staged` : 'Commit all'}
-              </button>
-              {note && (
-                <p className={cn('text-[11.5px]', note.ok ? 'text-faint' : 'text-danger-text')}>
-                  {note.text}
-                </p>
-              )}
-            </div>
+            <CommitBox />
           </div>
 
-          <div role="group" aria-label="Group changes" className="flex mx-2.5 mt-2 p-0.5 rounded-lg bg-elev">
+          {stageError && (
+            <p
+              role="alert"
+              className="mx-2.5 mt-2 flex items-start gap-1.5 text-[11.5px] leading-snug text-danger-text"
+            >
+              <AlertCircle size={12} className="shrink-0 mt-0.5" />
+              <span className="min-w-0 break-words">{stageError}</span>
+            </p>
+          )}
+
+          <div role="group" aria-label={t('Group changes', 'Agrupar cambios')} className="flex mx-2.5 mt-2 p-0.5 rounded-lg bg-elev">
             {(['task', 'folder'] as Grouping[]).map((g) => (
               <button
                 key={g}
@@ -199,7 +180,7 @@ export function ChangesView() {
                     : 'text-dim hover:text-ink-50'
                 )}
               >
-                {g === 'task' ? 'By task' : 'By folder'}
+                {g === 'task' ? t('By task', 'Por tarea') : t('By folder', 'Por carpeta')}
               </button>
             ))}
           </div>
@@ -207,8 +188,11 @@ export function ChangesView() {
           <div className="flex-1 overflow-y-auto py-1.5">
             {files.length === 0 ? (
               <SidebarEmpty
-                title="Nothing changed"
-                description="The working tree matches the last commit."
+                title={t('Nothing changed', 'No cambió nada')}
+                description={t(
+                  'The working tree matches the last commit.',
+                  'El árbol de trabajo coincide con el último commit.'
+                )}
               />
             ) : (
               groups.map((g) => (
@@ -238,10 +222,10 @@ export function ChangesView() {
                       {g.runId && (
                         <button
                           onClick={() => openOverlay({ kind: 'run', runId: g.runId! })}
-                          title="Open the run that last wrote these files"
+                          title={t('Open the run that last wrote these files', 'Abrir el run que escribió estos archivos por última vez')}
                           className="shrink-0 text-[11px] text-faint hover:text-ink-50"
                         >
-                          Run
+                          {t('Run', 'Run')}
                         </button>
                       )}
                     </div>
@@ -268,13 +252,17 @@ export function ChangesView() {
                             if (el) el.indeterminate = f.staged && f.unstaged;
                           }}
                           onChange={() => void toggle(f)}
-                          aria-label={`Stage ${f.path}`}
-                          title={f.staged ? 'Staged — untick to unstage' : 'Tick to stage'}
+                          aria-label={t(`Stage ${f.path}`, `Poner ${f.path} en stage`)}
+                          title={
+                            f.staged
+                              ? t('Staged — untick to unstage', 'En stage — destildá para sacarlo')
+                              : t('Tick to stage', 'Tildá para poner en stage')
+                          }
                           className="shrink-0"
                         />
                         <button
                           onClick={() => openDiff(f.path)}
-                          title={`${f.path} — open the diff against HEAD`}
+                          title={t(`${f.path} — open the diff against HEAD`, `${f.path} — abrir el diff contra HEAD`)}
                           className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left"
                         >
                           <span
@@ -308,14 +296,15 @@ export function ChangesView() {
   );
 }
 
-const LETTER_TITLE = { A: 'Added', M: 'Modified', D: 'Deleted' } as const;
-
 /** The git status letter — green for new, red for deleted, ink for modified. */
 export function StatusMark({ file }: { file: ChangedFile }) {
+  const t = useT();
   const l = statusLetter(file);
+  const title =
+    l === 'A' ? t('Added', 'Agregado') : l === 'D' ? t('Deleted', 'Borrado') : t('Modified', 'Modificado');
   return (
     <span
-      title={LETTER_TITLE[l]}
+      title={title}
       className="w-3 text-center font-mono text-[11.5px] font-semibold shrink-0 text-ink-50"
       style={
         l === 'A'

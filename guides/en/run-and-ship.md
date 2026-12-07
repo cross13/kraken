@@ -1,7 +1,7 @@
 ---
 id: run-and-ship
 title: Run the tasks and ship
-summary: Run the plan's tasks wave by wave, or all at once with autopilot, then commit and open a PR from the Ship panel.
+summary: Run the plan's tasks with Run all, or wave by wave, then commit and open a PR from the Ship step.
 track: start
 order: 5
 area: build
@@ -11,13 +11,13 @@ goto: spec:build
 
 You turn `tasks.md` into code, then commit it and open a pull request without leaving the spec.
 
-1. Open the Build stage on **Task list**. Tasks are grouped into waves; the header shows how many are done and which wave you are on. **tasks.md** next to it is the same list as a document you can edit.
-2. Run one task with **Start task** on its card, a whole wave with **Run wave**, or the next runnable task with **Run next**. Every task in a wave runs at the same time as its own Claude run, up to the **parallel** count in the header (1 to 8).
-3. Or press **Run all**. Autopilot runs every remaining wave in order and waits for blocking hooks between waves; the bundled code-review hook is one. **Unblock** cancels a hook that is holding you up, **Stop autopilot** halts the whole thing.
-4. When the last task completes, the spec advances to `done` on its own and the **Ship** tab opens. It writes a summary of the work into `summary.md` the first time you arrive; **Regenerate** rewrites it.
-5. If you are on `main` or `master`, press **Create branch …** first. Then **Commit all** stages everything and commits with a message taken from the summary. With an `origin` remote the button reads **Commit all & push**.
-6. With an `origin` and the GitHub CLI signed in, the pull request section drafts a title and body from the branch. Edit it and press **Create pull request**. Octo calls your local `gh`, so the PR is opened as whoever `gh auth login` signed in, and no GitHub token is stored in the app.
+1. Open the **Build** step. Tasks are grouped into waves — a wave is a set of tasks that can run in parallel, and waves run in order. The header shows how many tasks are done and which wave you are on. The switch at its left, **Tasks | Edit tasks.md**, shows the same list as a file you can edit by hand.
+2. Press **Run all**, the one filled button. It runs every remaining wave in order and waits for blocking hooks between waves; the bundled code-review hook is one. **Unblock** cancels a hook that is holding you up, **Stop Run all** halts the whole thing. Home's **Run a plan** job does both steps at once: it lists the specs whose plan you approved with their done/total tasks and waves, lets you set **Agents at once**, and **Run …** opens Build with Run all already started.
+3. Or go step by step: **Start task** on a card runs that task, **Run wave** on a wave's header runs its ready tasks, and **More ▾ › Run next task** runs just the first one that is ready. **More ▾** also holds **Improve tasks with Claude** and **Parallel agents** (1 to 8) — how many tasks of a wave run at once, each as its own Claude run.
+4. Watch the cards. A running card shows how long it has been going and the tool it is using right now (`Edit src/…`, `Bash npm test`), with **Stop** for that task alone. A failed card turns red with the error and a **Retry** button, and a line under the header says which task stopped the run. Click any card for the agent, the run details and — once it finishes — the full transcript.
+5. When the last task completes, the spec advances to `done` on its own and the **Ship** step opens. It writes a summary of the work into `summary.md` the first time you arrive.
+6. Follow Ship's steps in order: create a branch if you are on `main` or `master`, commit (and push, with an `origin` remote), then open the pull request, whose title and body are drafted from the branch. Octo calls your local `gh`, so the PR is opened as whoever `gh auth login` signed in, and no GitHub token is stored in the app.
 
 ## Tip
 
-Keep the tasks in one wave on different files. They run at the same time, and two agents editing the same file will undo each other. Move one to the next wave before you press **Run all**. If the code drifts from the spec later, **Reopen tasks** on Ship puts the spec back in Build.
+Keep the tasks in one wave on different files. They run at the same time, and two agents editing the same file will undo each other. Move one to the next wave before you press **Run all**. If the code drifts from the spec later, **Reopen Build** in the `⋯` menu puts the spec back in Build.

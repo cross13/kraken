@@ -12,6 +12,7 @@ import type {
   RunKind,
 } from '../../electron/shared/types';
 import { resolveAgent, resolveSkill } from './verifyLibrary';
+import { tr } from './i18n';
 
 export type NodeStatus = 'running' | 'queued' | 'done' | 'error' | 'cancelled' | 'pending';
 
@@ -60,20 +61,46 @@ export const KIND_TO_GROUP: Record<RunKind, RunGroup> = {
   chat: 'chat',
 };
 
+/** A user-facing string in both languages, resolved at render (`t(p.en, p.es)`). */
+export interface Pair {
+  en: string;
+  es: string;
+}
+
 export interface GroupMeta {
-  label: string;
+  label: Pair;
   /** one-line explainer of what runs in this group */
-  hint: string;
+  hint: Pair;
   /** accent colour for lane headers / node borders */
   color: string;
 }
 
 export const GROUP_META: Record<RunGroup, GroupMeta> = {
-  execution: { label: 'Task execution', hint: 'Wave tasks from tasks.md', color: '#38bdf8' },
-  spec: { label: 'Spec generation', hint: 'Drafting requirements / plan / tasks', color: '#a78bfa' },
-  hook: { label: 'Hooks', hint: 'Event-triggered agent runs', color: '#fbbf24' },
-  audit: { label: 'Audit & review', hint: 'Drift detection and code review', color: '#2dd4bf' },
-  chat: { label: 'Chat', hint: 'Interactive chat runs', color: '#94a3b8' },
+  execution: {
+    label: { en: 'Task execution', es: 'Ejecución de tareas' },
+    hint: { en: 'Wave tasks from tasks.md', es: 'Las tareas por wave de tasks.md' },
+    color: '#38bdf8',
+  },
+  spec: {
+    label: { en: 'Spec generation', es: 'Generación del spec' },
+    hint: { en: 'Drafting requirements / plan / tasks', es: 'Redacción de requirements / plan / tasks' },
+    color: '#a78bfa',
+  },
+  hook: {
+    label: { en: 'Hooks', es: 'Hooks' },
+    hint: { en: 'Event-triggered agent runs', es: 'Runs de agents disparados por eventos' },
+    color: '#fbbf24',
+  },
+  audit: {
+    label: { en: 'Audit & review', es: 'Auditoría y revisión' },
+    hint: { en: 'Drift detection and code review', es: 'Detección de desvíos y revisión de código' },
+    color: '#2dd4bf',
+  },
+  chat: {
+    label: { en: 'Chat', es: 'Chat' },
+    hint: { en: 'Interactive chat runs', es: 'Runs de chat interactivos' },
+    color: '#94a3b8',
+  },
 };
 
 /** The groups that live in the "loose" lanes (everything except wave tasks). */
@@ -240,33 +267,54 @@ export function verifyRun(
   if (!info.agent) {
     out.push({
       level: 'warn',
-      message: 'No agent assigned (generic Claude) — no installed agent matched this work.',
+      message: tr(
+        'No agent assigned (generic Claude) — no installed agent matched this work.',
+        'Sin agent asignado (Claude genérico) — ningún agent instalado coincidió con este trabajo.'
+      ),
     });
   } else {
     const a = resolveAgent(info.agent, agents);
     if (!a.installed) {
       out.push({
         level: 'warn',
-        message: `Agent "${info.agent}" is not installed in .claude/agents — it won't load.`,
+        message: tr(
+          `Agent "${info.agent}" is not installed in .claude/agents — it won't load.`,
+          `El agent "${info.agent}" no está instalado en .claude/agents — no se va a cargar.`
+        ),
       });
     }
   }
 
   if (info.routeReason === 'generic') {
-    out.push({ level: 'warn', message: 'Routing fell back to generic — consider adding a matching agent.' });
+    out.push({
+      level: 'warn',
+      message: tr(
+        'Routing fell back to generic — consider adding a matching agent.',
+        'El routing cayó en el genérico — conviene agregar un agent que coincida.'
+      ),
+    });
   }
 
   if (info.skill) {
     const s = resolveSkill(info.skill, skills);
     if (!s.installed) {
-      out.push({ level: 'info', message: `Skill "${info.skill}" not found as an installed SKILL.md.` });
+      out.push({
+        level: 'info',
+        message: tr(
+          `Skill "${info.skill}" not found as an installed SKILL.md.`,
+          `No se encontró el skill "${info.skill}" como un SKILL.md instalado.`
+        ),
+      });
     }
   }
 
   if (info.model && info.resolvedModel && info.model !== info.resolvedModel) {
     out.push({
       level: 'info',
-      message: `Requested model "${info.model}" but backend used "${info.resolvedModel}".`,
+      message: tr(
+        `Requested model "${info.model}" but backend used "${info.resolvedModel}".`,
+        `Se pidió el modelo "${info.model}" pero el backend usó "${info.resolvedModel}".`
+      ),
     });
   }
 

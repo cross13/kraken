@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
+import { tr } from '../../lib/i18n';
 
 // Theme tuned to match the app's ink palette (see tailwind.config / index.css).
 const THEME = {
@@ -80,7 +81,8 @@ export function TerminalView({
     });
     const offExit = window.octo.terminal.onExit((ev) => {
       if (ev.termId !== tabId) return;
-      term.write(`\r\n\x1b[2m[process exited${ev.exitCode ? ` (code ${ev.exitCode})` : ''}]\x1b[0m\r\n`);
+      const code = ev.exitCode ? ` (${tr('code', 'código')} ${ev.exitCode})` : '';
+      term.write(`\r\n\x1b[2m[${tr('process exited', 'el proceso terminó')}${code}]\x1b[0m\r\n`);
     });
 
     // Keep the PTY size in sync with the panel.
@@ -100,11 +102,15 @@ export function TerminalView({
       })
       .then((res) => {
         if (!res.ok) {
-          term.write(`\r\n\x1b[31mFailed to start terminal: ${res.error ?? 'unknown error'}\x1b[0m\r\n`);
+          term.write(
+            `\r\n\x1b[31m${tr('Failed to start terminal', 'No se pudo iniciar la terminal')}: ${res.error ?? tr('unknown error', 'error desconocido')}\x1b[0m\r\n`
+          );
         }
       })
       .catch((err) => {
-        term.write(`\r\n\x1b[31mFailed to start terminal: ${String(err)}\x1b[0m\r\n`);
+        term.write(
+          `\r\n\x1b[31m${tr('Failed to start terminal', 'No se pudo iniciar la terminal')}: ${String(err)}\x1b[0m\r\n`
+        );
       });
 
     return () => {

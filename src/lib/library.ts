@@ -1,6 +1,7 @@
 import type { AgentMeta, SeedReport, SkillMeta } from '../../electron/shared/types';
 import { routeAgent, type Action, type RouteReason } from './agentRouter';
 import { ROUTABLE_ACTIONS, type RoutableAction } from '../stores/moduleConfig';
+import { tr } from './i18n';
 
 /** kebab-case a display name into a safe file/skill slug. */
 export function slugify(s: string): string {
@@ -77,13 +78,27 @@ export function skillScaffold(name: string, description: string): string {
 }
 
 /** Human label for why the router landed on an agent — shown wherever a route is explained. */
+// Getters, not strings: the label is read at render time, so it follows the
+// interface language without every caller having to change shape.
 export const REASON_LABEL: Record<RouteReason, string> = {
-  'per-task': 'Per-task @agent',
-  'chat-override': 'Chat override',
-  pinned: 'Pinned',
-  default: 'Bundled default',
-  specialist: 'Best specialist',
-  generic: 'Generic Claude',
+  get 'per-task'() {
+    return tr('Named on the task (@agent)', 'Nombrado en la tarea (@agent)');
+  },
+  get 'chat-override'() {
+    return tr('Chosen in the Assistant', 'Elegido en el Assistant');
+  },
+  get pinned() {
+    return tr('Pinned', 'Fijado');
+  },
+  get default() {
+    return tr("Octo's default", 'Default de Octo');
+  },
+  get specialist() {
+    return tr('Best match', 'Mejor coincidencia');
+  },
+  get generic() {
+    return tr('Plain Claude', 'Claude sin agent');
+  },
 };
 
 function buildAction(key: RoutableAction, taskText: string): Action {
@@ -127,14 +142,22 @@ export function actionsRoutingTo(
 }
 
 /**
- * One line describing what a *Seed defaults* run did. Seeding is now an upgrade,
+ * One line describing what installing Octo's defaults did. It is an upgrade,
  * not just a first install: a bundled default the user never edited is rewritten
  * with the current version, one they edited is kept untouched.
  */
 export function seedSummary(report: SeedReport): string {
   const bits: string[] = [];
-  if (report.created.length) bits.push(`${report.created.length} installed`);
-  if (report.upgraded.length) bits.push(`${report.upgraded.length} updated`);
-  if (report.kept.length) bits.push(`${report.kept.length} kept (edited)`);
-  return bits.length ? bits.join(' · ') : 'Already up to date';
+  if (report.created.length)
+    bits.push(tr(`${report.created.length} installed`, `${report.created.length} instalados`));
+  if (report.upgraded.length)
+    bits.push(tr(`${report.upgraded.length} updated`, `${report.upgraded.length} actualizados`));
+  if (report.kept.length)
+    bits.push(
+      tr(
+        `${report.kept.length} kept as you edited them`,
+        `${report.kept.length} quedaron como los editaste`
+      )
+    );
+  return bits.length ? bits.join(' · ') : tr('Already up to date', 'Ya estaba al día');
 }

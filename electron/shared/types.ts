@@ -336,6 +336,17 @@ export interface RunRow {
   model_source: string | null;
   /** model the backend actually reported using */
   resolved_model: string | null;
+  /** Totals over the whole run, as the backend reported them. `null` on runs older than the columns. */
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  /** The largest prompt the model was handed during the run — how full its window got. */
+  context_tokens: number | null;
+  /** That model's window, when the backend said. */
+  context_window: number | null;
+  cost_usd: number | null;
+  num_turns: number | null;
 }
 
 export interface ErrorRow {
@@ -764,6 +775,8 @@ export interface FinishedRun {
   taskId?: string;
   wave?: string;
   status: 'done' | 'error' | 'cancelled';
+  /** The failure's own words, when `status` is `error` — what a task card shows. */
+  error?: string;
   startedAt?: number;
   endedAt: number;
   // ----- routing/audit, carried through from ActiveRun -----

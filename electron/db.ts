@@ -206,6 +206,15 @@ function migrateRuns(d: Database.Database) {
     'permission_mode TEXT',
     'model_source TEXT',
     'resolved_model TEXT',
+    // What the run cost, as the backend itself reported it (see `RunUsage`).
+    'input_tokens INTEGER',
+    'output_tokens INTEGER',
+    'cache_read_tokens INTEGER',
+    'cache_write_tokens INTEGER',
+    'context_tokens INTEGER',
+    'context_window INTEGER',
+    'cost_usd REAL',
+    'num_turns INTEGER',
   ];
   for (const col of cols) {
     try {
@@ -507,6 +516,72 @@ export function updateRunCommand(
 export function updateRunResolvedModel(id: string, model: string) {
   const d = require_db();
   d.prepare(`UPDATE runs SET resolved_model = ? WHERE id = ?`).run(model, id);
+}
+
+/**
+ * The files this spec's task runs wrote since `hookId` last ran for it — what a
+ * `wave-complete` hook is actually there to look at. Without it a review hook
+ * has no way to know what the wave touched and reads its way around the repo.
+ */
+export function taskFilesSinceHook(workspacePath: string, specId: string, hookId: string): string[] {
+  const d = require_db();
+  const last = d
+    .prepare(
+      `SELECT MAX(created_at) AS at FROM hook_runs WHERE workspace_path IS ? AND spec_id IS ? AND hook_id = ?`
+    )
+    .get(workspacePath, specId, hookId) as { at: string | null } | undefined;
+  const rows = d
+    .prepare(
+      `SELECT DISTINCT f.path AS path FROM run_files f JOIN runs r ON r.id = f.run_id
+       WHERE r.workspace_path IS ? AND r.spec_id IS ? AND r.kind IN ('task', 'refine')
+         AND f.op IS NOT 'read' AND r.started_at > ?
+       ORDER BY f.last_at`
+    )
+    .all(workspacePath, specId, last?.at ?? '') as { path: string }[];
+  return rows.map((r) => r.path);
+}
+
+/**
+ * What a run consumed. Every field is optional because the two halves arrive at
+ * different moments: the context peak while the run is going, the totals with
+ * its last event. `contextTokens` only ever grows — it is the largest prompt
+ * the model was handed, which is what "how full did the window get" means.
+ */
+export interface RunUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  contextTokens?: number;
+  contextWindow?: number;
+  costUsd?: number;
+  numTurns?: number;
+}
+
+export function updateRunUsage(id: string, u: RunUsage) {
+  const d = require_db();
+  d.prepare(
+    `UPDATE runs SET
+       input_tokens = COALESCE(@input, input_tokens),
+       output_tokens = COALESCE(@output, output_tokens),
+       cache_read_tokens = COALESCE(@cacheRead, cache_read_tokens),
+       cache_write_tokens = COALESCE(@cacheWrite, cache_write_tokens),
+       context_tokens = MAX(COALESCE(context_tokens, 0), COALESCE(@context, 0)),
+       context_window = COALESCE(@window, context_window),
+       cost_usd = COALESCE(@cost, cost_usd),
+       num_turns = COALESCE(@turns, num_turns)
+     WHERE id = @id`
+  ).run({
+    id,
+    input: u.inputTokens ?? null,
+    output: u.outputTokens ?? null,
+    cacheRead: u.cacheReadTokens ?? null,
+    cacheWrite: u.cacheWriteTokens ?? null,
+    context: u.contextTokens ?? null,
+    window: u.contextWindow ?? null,
+    cost: u.costUsd ?? null,
+    turns: u.numTurns ?? null,
+  });
 }
 
 // ---------- Run files (what a run created / edited) ----------

@@ -11,9 +11,9 @@ goto: spec:build
 
 Every task runs as its own agent. You can name that agent on the task line, or let routing pick from the task's text — and either way, check afterwards what really ran.
 
-1. Open **Build** and the **tasks.md** sub-tab, and press `⌘E` to edit.
+1. Open the **Build** step and switch to **Edit tasks.md** at the left of the header.
 2. Put the agent's name right after the task id: `- [ ] T4 @frontend-expert: add the empty state to the export dialog`. Use the exact `name` of an agent in `.claude/agents/` (workspace or `~/.claude/agents/`).
-3. Go back to **Task list** and press **Start task**, **Run wave** or **Run all**. A per-task `@agent` beats every other rule.
+3. Switch back to **Tasks** and press **Start task**, **Run wave** or **Run all**. A per-task `@agent` beats every other rule.
 
 ## When you don't pin one
 
@@ -21,7 +21,7 @@ Routing goes in this order: per-task `@agent`, then an `@agent` you picked in th
 
 ## Check what ran
 
-Click a task to open its inspector. The **Agent** section shows **Name**, **Scope** (`root` for the workspace's `.claude/`, `global`, or `not installed`) and **Routing** (why it was picked). **Declared** under **Task** shows the `@agent` you wrote. A warning at the top tells you when the agent isn't installed — `it won't load` — or when routing fell back to generic.
+While a task runs, its card names the agent on the right. Click a task to open its inspector. The **Agent** section shows **Name**, **Scope** (`root` for the workspace's `.claude/`, `global`, or `not installed`) and **Routing** (why it was picked). **Declared** under **Task** shows the `@agent` you wrote. A warning at the top tells you when the agent isn't installed, or when routing fell back to generic Claude.
 
 ## Tip
 

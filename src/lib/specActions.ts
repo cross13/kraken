@@ -3,6 +3,7 @@ import { useWorkspace } from '../stores/workspace';
 import { useOrchestrator } from '../stores/orchestrator';
 import { useModels } from '../stores/models';
 import { useUi, stageForPhase } from '../stores/ui';
+import { tr } from './i18n';
 import {
   matchingSkills,
   routeAgent,
@@ -55,7 +56,7 @@ ${editInstruction(targetPath)}`,
 
 Read the current \`${specRel}/${meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md'}\` first. If it has a **Resolved Decisions** section, treat each entry as a settled answer to an open question and reflect those decisions in the plan — do not re-open them.
 
-${noStops ? `**Do not stop to ask.** This is a hands-off run: pick the reasonable default for every open decision, record it in the plan, and list anything the user should revisit under \`## Open Questions\`.` : `**Clarify before you plan.** Before writing anything, check whether a decision would *materially change* this plan — library or dependency choice, data shape, migration strategy, a UX tradeoff, an ambiguous requirement. If 1–4 such unknowns exist and \`## Resolved Decisions\` does not already answer them: do **not** draft. Append them to the \`## Open Questions\` section of \`${specRel}/${meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md'}\` (one \`- [ ] question\` line each, creating the section if missing, never duplicating a question that is already there), tell the user in chat to answer them in **Open Questions → Apply to requirements**, and stop without touching \`plan.md\`.
+${noStops ? `**Do not stop to ask.** This is a hands-off run: pick the reasonable default for every open decision, record it in the plan, and list anything the user should revisit under \`## Open Questions\`.` : `**Clarify before you plan.** Before writing anything, check whether a decision would *materially change* this plan — library or dependency choice, data shape, migration strategy, a UX tradeoff, an ambiguous requirement. If 1–4 such unknowns exist and \`## Resolved Decisions\` does not already answer them: do **not** draft. Append them to the \`## Open Questions\` section of \`${specRel}/${meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md'}\` (one \`- [ ] question\` line each, creating the section if missing, never duplicating a question that is already there), tell the user in chat to answer them in **the Clarify step** of this spec, and stop without touching \`plan.md\`.
 
 Ask **once**. If \`## Resolved Decisions\` already exists, or the user has told you to proceed, draft the plan now: pick the reasonable default for anything still open and record it in the plan rather than stopping again.`}
 
@@ -262,7 +263,7 @@ In your chat reply, list the improvements you made as short bullets (what + why)
     agent: routed.name,
     source: `spec:${file}`,
     kind: 'spec',
-    title: `${opts.improve ? 'Improve' : opts.feedback ? 'Revise' : 'Draft'} ${file}.md · ${meta.name}`,
+    title: `${opts.improve ? tr('Improve', 'Mejorar') : opts.feedback ? tr('Revise', 'Revisar') : tr('Draft', 'Redactar')} ${file}.md · ${meta.name}`,
     specId: meta.id,
     startedAt: Date.now(),
     status: 'running',
@@ -285,7 +286,7 @@ In your chat reply, list the improvements you made as short bullets (what + why)
       if (ev.type === 'error') {
         chat.fail(assistantId, ev.error ?? 'Unknown error');
         off();
-        useOrchestrator.getState().finishRun(requestId, 'error');
+        useOrchestrator.getState().finishRun(requestId, 'error', ev.error ?? 'Unknown error');
         resolve(false);
       }
     });
@@ -365,7 +366,7 @@ Reference \`${specRel}/${reqLabel}\`, \`${specRel}/plan.md\`, and \`${specRel}/t
     agent: routed.name,
     source: 'polish',
     kind: 'polish',
-    title: `Polish ${meta.name}`,
+    title: `${tr('Polish', 'Pulir')} ${meta.name}`,
     specId: meta.id,
     startedAt: Date.now(),
     status: 'running',
@@ -387,7 +388,7 @@ Reference \`${specRel}/${reqLabel}\`, \`${specRel}/plan.md\`, and \`${specRel}/t
       if (ev.type === 'error') {
         chat.fail(assistantId, ev.error ?? 'Unknown error');
         off();
-        useOrchestrator.getState().finishRun(requestId, 'error');
+        useOrchestrator.getState().finishRun(requestId, 'error', ev.error ?? 'Unknown error');
         resolve(false);
       }
     });
@@ -417,7 +418,10 @@ export function specNameFromText(text: string): string {
 
 /** Guess feature vs bugfix from the description; the user can override. */
 export function specKindFromText(text: string): SpecKind {
-  return /\b(bug|fix|crash|error|broken|regression|fail(s|ing|ed)?|doesn'?t work|not working)\b/i.test(
+  // English and Spanish: the composer accepts either, and a Spanish bug report
+  // used to be filed as a feature every time. Words that only *mention* an
+  // error ("add a 404 error page") are why this stays a guess the chip corrects.
+  return /\b(bug|fix(es|ed)?|crash(es|ed)?|broken|regression|fail(s|ing|ed)?|doesn'?t work|not working|arregl\w*|falla\w*|rot[oa]s?|no (funciona|anda)|se (rompe|cuelga|cae))\b/i.test(
     text
   )
     ? 'bugfix'
@@ -518,7 +522,9 @@ async function runQuickPlan(
   spec: SpecMeta,
   root: string,
   brief: string,
-  kind: SpecKind
+  kind: SpecKind,
+  /** stop with the plan drafted and unapproved — the plan is the deliverable */
+  stopAtPlan = false
 ): Promise<void> {
   const ws = useWorkspace.getState();
   const order: SpecDocFile[] = [firstStageFile(kind), 'plan'];
@@ -526,6 +532,11 @@ async function runQuickPlan(
     const { meta, files } = await window.octo.specs.read(root, spec.id);
     const ok = await draftSpecDoc({ meta, files, file, brief, noStops: true });
     if (!ok) break;
+    if (stopAtPlan && file === 'plan') {
+      useUi.getState().openSpec(spec.id, 'plan');
+      await ws.refreshAll();
+      break;
+    }
     const updated = await window.octo.specs.advance(root, spec.id);
     useUi.getState().openSpec(spec.id, stageForPhase(updated.phase));
     await ws.refreshAll();
@@ -548,5 +559,74 @@ export async function quickPlanSpecFromTicket(
   const root = useWorkspace.getState().root;
   if (!spec || !root) return spec;
   await runQuickPlan(spec, root, spec.brief ?? `${ticket.key}: ${ticket.title}`, spec.kind);
+  return spec;
+}
+
+/**
+ * "Make the plan" — Home's Plan job. The first document and then the plan are
+ * drafted back to back, and it **stops at the plan's approval bar**: the plan
+ * is what was asked for, and approving it is what offers it to the ticket.
+ */
+export async function makePlan(text: string, kind?: SpecKind): Promise<SpecMeta | null> {
+  const ws = useWorkspace.getState();
+  const root = ws.root;
+  if (!root) return null;
+  const resolvedKind = kind ?? specKindFromText(text);
+  const spec = await ws.createSpec(specNameFromText(text), resolvedKind, text);
+  useUi.getState().openSpec(spec.id, 'define');
+  await runQuickPlan(spec, root, text, resolvedKind, true);
+  return spec;
+}
+
+/** The same, grounded in a ticket: seeded and linked first, then drafted. */
+export async function makePlanFromTicket(ticket: TicketSummary): Promise<SpecMeta | null> {
+  const spec = await planSpecFromTicket(ticket);
+  const root = useWorkspace.getState().root;
+  if (!spec || !root) return spec;
+  await runQuickPlan(spec, root, spec.brief ?? `${ticket.key}: ${ticket.title}`, spec.kind, true);
+  return spec;
+}
+
+/** `hotfix/total-del-carrito` — ASCII, lowercase, short enough to type. */
+export function hotfixBranchName(text: string): string {
+  const slug = specNameFromText(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+  return `hotfix/${slug || 'fix'}`;
+}
+
+/**
+ * Home's Bugfix / Hotfix job — the short path. Always a `bugfix` spec, drafted
+ * with no stops so it lands on Build ready to run. A hotfix also gets its own
+ * `hotfix/…` branch, cut from `main` (or `master`), before anything
+ * is written; a branch that cannot be created is reported and the drafting goes
+ * on, because the analysis is still worth having.
+ */
+export async function startFix(
+  text: string,
+  opts: { hotfix: boolean; onBranchError?: (message: string) => void }
+): Promise<SpecMeta | null> {
+  const ws = useWorkspace.getState();
+  const root = ws.root;
+  if (!root) return null;
+  const spec = await ws.createSpec(specNameFromText(text), 'bugfix', text);
+  if (opts.hotfix) {
+    const res = await window.octo.git
+      .createBranch({
+        workspacePath: root,
+        specId: spec.id,
+        branch: hotfixBranchName(text),
+        fromMain: true,
+      })
+      .catch((e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
+    if (!res.ok) opts.onBranchError?.(('error' in res && res.error) || 'git refused the branch');
+  }
+  useUi.getState().openSpec(spec.id, 'define');
+  await runQuickPlan(spec, root, text, 'bugfix');
   return spec;
 }

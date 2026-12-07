@@ -10,15 +10,19 @@ The window is laid out like an editor (Kiro / VS Code): an **activity bar**, a *
 **editor area** with a tab strip, the **Assistant** on the right, a **runs panel** under the
 editor, and a **status bar**. Designed in Claude Design (*"0ct0 — Refactor UX estilo IDE"*).
 
-- **Activity bar** (`shell/ActivityBar.tsx`) — two groups that do two different things. The top
-  four pick the **side view** (`explorer` · `search` · `changes` · `specs`; asking for the one on screen
-  closes the side bar). The rest pick the **surface** shown in the editor area: Home · Activity ·
-  Library · Learn. The open spec has no icon of its own — it is reached from a side view and is
-  the editor area's pinned tab while it is the surface.
+- **Activity bar** (`shell/ActivityBar.tsx`) — 68px wide, **every button carries its word under
+  the icon**, in three captioned groups, because the groups do different things and identical
+  icon-only buttons hid that. **Side bar**: the four side views (`explorer` · `search` · `changes`
+  · `specs`; asking for the one on screen closes the side bar). **Pages**: the surface shown in
+  the editor area — Home · **Spec** · Activity · Library · Learn. The Spec button exists only
+  while `activeSpecId` is set and is the way back to the spec you had open. At the foot, **Runs**
+  carries the live-run badge and opens the panel on its Runs tab. Labels come from `SIDE_LABEL` /
+  `SURFACE_LABEL` in the `ui` store.
 - **Side bar** (`shell/SideBar.tsx`) — in the layout flow and resizable (`sideWidth`), *not* a
   slide-over: the tree and a file are visible together.
-  - **Explorer** (`sidebar/ExplorerView.tsx`, ⌘⇧E) — the specs in flight above the file tree; a
-    changed file carries its git letter (A/M/D), a folder containing changes a dot.
+  - **Explorer** (`sidebar/ExplorerView.tsx`, ⌘⇧E) — the file tree only (the specs list it used
+    to repeat lives in the Specs side view, once); a changed file carries its git letter (A/M/D),
+    a folder containing changes a dot.
     At its foot, **Outline** (`shell/MarkdownOutline.tsx`) lists the headings of the markdown file
     on screen; clicking one opens the file at that line, and the preview scrolls to the same
     heading.
@@ -33,29 +37,37 @@ editor, and a **status bar**. Designed in Claude Design (*"0ct0 — Refactor UX 
     tree order. Attribution is **file-level and last-writer-wins**, and only counts a run newer
     than HEAD (see `useGit.authors`): it names the run that touched the file most recently, not
     the author of each line. Clicking a row opens its **diff tab**; the checkbox is the index (ticked =
-    staged). The commit box commits what is ticked, or everything when nothing is. Branches, sync
-    and PRs stay in the repo overlay.
+    staged); a failed stage/unstage is reported in place. Committing is the shared **`CommitBox`**
+    (see *Committing* under the spec flow). Branches, sync and PRs stay in the Repository overlay.
   - **Specs** (`shell/SpecsSideView.tsx`) — Home's board as a list: specs under their phase, a
     phase heading in the "waits on you" colour when a spec in it has no run going.
 - **Editor area** — `shell/EditorTabs.tsx` over either the active surface or an **editor tab**.
-  The pinned tabs come first and *are* the surface (they cannot be closed): one tab for Home /
-  Activity / Library / Learn, or — while a spec is the surface — its three documents
-  (`requirements.md` · `plan.md` · `tasks.md`, i.e. the stages; one past the current gate is
-  locked). `SpecFlow` no longer draws its own file tabs. The rest are `file` tabs
-  (`views/FileViewer`) and `diff` tabs (`views/DiffEditor`). The strip is hidden when there is
-  nothing to switch between (no file open and no spec). ⌘W closes the tab on screen; middle-click closes any.
+  The pinned first tab *is* the surface (it cannot be closed): Home / Activity / Library / Learn,
+  or the open spec as **one** tab. The spec's documents are no longer tabs here — the spec's own
+  step row switches between them (see *The spec flow*). The rest are `file` tabs
+  (`views/FileViewer`) and `diff` tabs (`views/DiffEditor`). The strip is hidden while no file or
+  diff tab is open. ⌘W closes the tab on screen; middle-click closes any.
 - **Panel** (`shell/BottomPanel.tsx`, ⌘⇧J) — **Runs** (`OrchestratorView`) · **Terminal**
   (`views/TerminalsPane`) · **History** (`HistoryView`) under the editor area, beside the file a
-  run is editing. Its upper edge is a drag handle (`ResizeHandle side="top"`; `panelHeight`,
-  persisted, capped at 70% of the window both when set and at render). It is **always mounted** and hidden with `display` while closed, because the
-  terminals' PTYs live in it; Runs and History mount only while shown. Terminals no longer have
-  a tab in Activity: `openActivity('terminals')` and `addTerminal` are redirected to the panel.
-- **Status bar** (`shell/StatusBar.tsx`) — branch and uncommitted count (→ Changes), what the
-  editor area shows, and the run count (→ runs panel).
-- the **Assistant** (chat) — right panel, ⌘J (`AssistantDrawer` → `ChatPanel`)
+  run is editing. **This is the only place those three live**: they used to render a second time
+  as Activity tabs, under different names, with two run counters leading to two places. Every
+  "what is running" entry point — the title-bar pill, the activity bar's Runs button, the
+  Assistant's history button, ⌘K, and `openActivity('runs' | 'history' | 'terminals')`, which the
+  store redirects — opens this panel on the right tab. ⌘⇧J opens it on Runs. Its upper edge is a
+  drag handle (`ResizeHandle side="top"`; `panelHeight`, persisted, capped at 70% of the window
+  both when set and at render). It is **always mounted** and hidden with `display` while closed,
+  because the terminals' PTYs live in it; Runs and History mount only while shown. A row under
+  Runs › *Recent activity* opens that run, as a History row does.
+- **Status bar** (`shell/StatusBar.tsx`) — the branch (**the one branch control in the app**; it
+  opens the Repository overlay), the uncommitted count (→ Changes), a proper label for what the
+  editor area shows (`Spec · <name>`, not a raw surface id), and the Panel toggle.
+- the **Assistant** (chat) — right panel, ⌘J (`AssistantDrawer` → `ChatPanel`). Its `+` clears the
+  thread, so with a conversation in it the click is confirmed in place.
 - the **overlay** — right slide-over for detail views that are not files (`OverlayPanel`): agent /
-  skill / run viewers, Open Questions, the hook editor, tickets, guides and the global **repo
-  panel** (`SourceControlView variant="page"`). **A file is a tab, not an overlay**:
+  skill / run viewers, Open Questions, tickets, guides and the global **Repository** panel
+  (`SourceControlView`). **A guide is not modal**: for `kind: 'guide'` the panel is 460px, docked
+  right, with no scrim and no click-out-to-close, so the screen it explains stays usable beside
+  it (and *Take me there* leaves it open). **A file is a tab, not an overlay**:
   `openOverlay({kind:'file'})` is redirected to `openFile` in the store, so every older call site
   moved at once.
 
@@ -68,36 +80,50 @@ keep scroll position; the Spec flow mounts per spec (`key={activeSpecId}`).
 instead — a read-only fleet monitor mirroring the `orchestrator` registry as a **colony**: one
 Mochi (`wide/OctoMascot.tsx`) per run in flight, grouped into a zone per spec, leashed to
 whatever it is waiting on, its face carrying its status and its speech bubble the tool it is
-running; clicking one opens its full run detail beside the compressed colony. The CommandBar
-carries the toggle (a `MonitorSmartphone` icon reflecting open state) and ⌘K has an *Open Travel
-Display* command. See [`subsystems.md`](./subsystems.md) → Travel Display.
+running; clicking one opens its full run detail beside the compressed colony. It is opened from
+⌘K (*Open / Close Travel Display*) — the title bar no longer carries a toggle for it. See
+[`subsystems.md`](./subsystems.md) → Travel Display.
 
 ```
 App                      (the FRAME: title bar + activity bar + canvas; panels float on it)
-├─ CommandBar          title bar: centered project pill (opens the ⌘K palette), then compact
-│   └─ CommandPalette    status controls — live-runs pill (→ Activity), branch (→ repo overlay),
-│                        model·backend (→ Library › Settings), theme + Assistant toggles.
-├─ ActivityBar         brand tile · side views (Explorer / Changes / Specs) · surfaces
-│                      (Home / Activity / Library / Learn), with change + running badges.
+├─ CommandBar          title bar: folder name · "Search or jump to… ⌘K" field (the palette) ·
+│   └─ CommandPalette    "N running" pill (→ panel › Runs) · model (→ Library › Settings) ·
+│                        Guides · Assistant, the last two with a visible label.
+├─ ActivityBar         brand tile · Side bar group · Pages group (with the conditional Spec
+│                      button) · Runs, every button labelled.
 ├─ SideBar             the picked side view; resizable, in the layout flow.
 ├─ main                EditorTabs, then ONE of:
-│   ├─ HomeView        the board: composer that CREATES specs (Plan / Quick Plan), the
-│   │                  Entrada pane (TicketInbox, one lane per tracker), three phase
-│   │                  columns, the Entregado shelf, Gestionar (select + delete); the
-│   │                  Analíticas button deep-links to Activity › Specs.
-│   ├─ SpecFlow        one continuous guided flow per spec (stepper → gate bars → inline tasks
-│   │                  → Build). See "The spec flow" below.
-│   ├─ ActivitySurface the single "what's running" center: Runs (OrchestratorView) · History
-│   │                  (HistoryView) · Specs (SpecsStudio — per-spec run analytics) ·
-│   │                  Terminals (panes stay mounted) · Graph (AgentGraphView).
-│   ├─ LibrarySurface  left sub-nav → Agents / Skills / Hooks / Steering / Routing / Appearance
-│   │                  (SyntaxStudio) / Settings — the consolidated config shell.
+│   ├─ HomeView        the four jobs (home/JobLauncher: Create a ticket · Make a plan · Run a
+│   │                  plan · Bugfix / Hotfix — one animated stage, one form) over the board:
+│   │                  the Inbox pane (TicketInbox, one lane per tracker), three phase
+│   │                  columns, the shipped shelf, Select (bulk delete); the page scrolls;
+│   │                  Analytics deep-links to Activity › Analytics.
+│   ├─ SpecFlow        one continuous guided flow per spec (step row → document → gate bar →
+│   │                  inline tasks → Ship). See "The spec flow" below.
+│   ├─ ActivitySurface Analytics (SpecsStudio — per-spec run analytics) · Reviews
+│   │                  (PrReviewStudio) · Graph (AgentGraphView).
+│   ├─ LibrarySurface  left sub-nav → Agents / Skills / Hooks / Steering / Tickets /
+│   │                  Appearance / Settings, then Routing under "Advanced".
+│   ├─ LearnView       the interactive guide front + LearnReference.
 │   └─ FileViewer | DiffEditor   the active editor tab (mounted only while on screen).
-├─ BottomPanel         (⌘⇧J) live runs under the editor area.
+├─ BottomPanel         (⌘⇧J) Runs · Terminal · History under the editor area.
 ├─ AssistantDrawer     (⌘J, resizable via ResizeHandle; width persisted)
-├─ StatusBar           branch · uncommitted changes · what is on screen · runs.
-└─ OverlayPanel        (esc closes)
+├─ StatusBar           branch (→ Repository) · uncommitted changes · what is on screen · Panel.
+└─ OverlayPanel        (esc closes; a guide docks non-modally)
 ```
+
+**The title bar holds five things**, each with words: the folder name as plain text, the search
+field that opens ⌘K, the runs pill (only while something runs), the model pill (its tooltip says
+it opens Settings) and **Guides** / **Assistant**. The theme cycle button, the Travel Display
+toggle and the second branch control were removed; the first two are ⌘K commands (*Theme: …*,
+one entry per palette) and the theme also has a picker in Library › Appearance.
+
+**⌘K destinations are generated, not hand-listed.** `CommandPalette` builds its Activity, Panel
+and Library entries from `ACTIVITY_VIEWS`, `PANEL_TABS` and `LIBRARY_SECTIONS` in the `ui` store —
+the hand-kept list had drifted (Tickets and Graph were missing, one entry opened the wrong place).
+Side-bar entries use `openSide`, so choosing the view already on screen does not close it. It also
+has *Open another folder…*, *Spec — <name>* for the open spec, and lists the guides for the
+current screen before anything is typed.
 
 ## Stores (`src/stores/`)
 
@@ -105,16 +131,16 @@ App                      (the FRAME: title bar + activity bar + canvas; panels f
 The loaded project. Holds `root`, `tree` (file `DirEntry[]`), and the lists `specs`, `skills`,
 `agents`, `steering`, `hooks`. Actions: `openWorkspace`, `pickWorkspace`, `restoreLast`,
 `refreshAll`, `createSpec`, `deleteSpec`, `seedDefaults` (resolves with the merged `SeedReport`
-of the four `*:create-default` handlers — seeding upgrades untouched defaults, so the Agents and
-Hooks studios print `seedSummary(report)` beside the button). This is the entry point — most views read
+of the four `*:create-default` handlers — seeding upgrades untouched defaults, and the Library
+strip prints `seedSummary(report)` after every press). This is the entry point — most views read
 from here and call `refreshAll()` after a mutation.
 
 ### `chat.ts` — `useChat`
 The Assistant session's single conversation: `messages`, `busy`, `currentRequestId`, `selectedAgent`,
 `pendingPrompt` and `pendingContext`. Actions: `push`, `appendDelta(id, text, channel?)`, `finish(id)`,
 `fail(id, error)`, `clear`, `setBusy(b, requestId?)`, `setSelectedAgent`, `setPendingPrompt`.
-`pendingPrompt` is a **cross-component handoff**: Home's composer routes question-shaped input
-(ends with `?`) here (and opens the Assistant); `ChatPanel` watches it and, once idle, sends it.
+`pendingPrompt` is a **cross-component handoff**: the **Ask** action of Home's *Make a plan* job puts the text
+here (and opens the Assistant); `ChatPanel` watches it and, once idle, sends it.
 `setPendingPrompt(text, context?)` can carry **system context for that one send** — Learn hands
 over the guides behind a question this way, so the transcript shows the question, not the guides.
 `appendDelta` is **channel-aware**: it keeps a flat `content` string *and* builds
@@ -129,29 +155,39 @@ The shell state. `surface: 'home' | 'spec' | 'activity' | 'library'` plus per-su
 - **Spec**: `activeSpecId` + `specStage` (`'define' | 'plan' | 'build'`, mapped from the
   spec's phase by `stageForPhase`);
   `openSpec(specId, stage?)` navigates (use `stageForPhase(phase)` to land on the right stage).
-- **Activity**: `activityTab` (`'runs' | 'history' | 'specs' | 'reviews' | 'terminals' | 'graph'`), `openActivity(tab?)`.
+- **Activity**: `activityTab` — the type still lists `'runs' | 'history' | 'specs' | 'reviews' |
+  'terminals' | 'graph'` so old call sites and guide `goto` ids compile, but only
+  `ACTIVITY_VIEWS = ['specs', 'reviews', 'graph']` are surface tabs (`specs` is labelled
+  *Analytics*). `openActivity('runs' | 'history' | 'terminals')` opens the **panel** on that tab
+  instead; `openActivity()` lands on `specs`.
 - **Library**: `librarySection` (`'agents' | 'skills' | 'hooks' | 'steering' | 'routing' |
-  'appearance' | 'settings'`), `openLibrary(section?)`.
+  'tickets' | 'appearance' | 'settings'`), `openLibrary(section?)`. `LIBRARY_SECTIONS` is the
+  ordered list the nav and ⌘K render from.
+- **Labels**: `SURFACE_LABEL`, `SIDE_LABEL`, `PANEL_LABEL`, `ACTIVITY_LABEL`, `LIBRARY_LABEL` —
+  `[en, es]` pairs (`Label`) resolved at render, so the activity bar, the status bar, the palette
+  and the surfaces cannot name one place two ways.
 - **Assistant**: `assistantOpen`/`toggleAssistant` (+ persisted `assistantWidth`).
 - **Side bar**: `sideView` (`'explorer' | 'search' | 'changes' | 'specs'`), `sideOpen`, `sideWidth` — all
-  persisted — with `showSide(view)` (toggles when the view is already on screen) and
-  `toggleExplorer()` (⌘⇧E, kept under its old name).
+  persisted — with `showSide(view)` (toggles when the view is already on screen), `openSide(view)`
+  (never toggles — ⌘⇧F and ⌘K use it) and `toggleExplorer()` (⌘⇧E, kept under its old name).
 - **Editor tabs**: `tabs: EditorTab[]` (`{id, kind: 'file' | 'diff', path, line?, nonce?}` — a file path is
   absolute, a diff path repository-relative) and `activeTabId` (`null` = the surface is on
   screen). `openFile(path, line?)`, `openDiff(relPath)`, `closeTab`, `closeAllTabs`, `setActiveTab`.
   Every navigation to a surface (`setSurface`, `openSpec`, `openActivity`, `openLibrary`,
   `focusComposer`, `addTerminal`) clears `activeTabId`, so a surface is never hidden behind a tab.
-- **Panel**: `panelOpen`, `panelTab` (`'runs' | 'terminals' | 'history'`), `panelHeight` +
-  `setPanelHeight`, `togglePanel`, `openPanel(tab)`.
-- **Spec documents as tabs**: `showSpecDoc(stage)` switches to a spec stage *and* bumps
-  `specDocNonce`, which `SpecFlow` listens to so a document tab opens the document, not Clarify.
+- **Panel**: `panelOpen`, `panelTab` (`PANEL_TABS`: `'runs' | 'terminals' | 'history'`),
+  `panelHeight` + `setPanelHeight`, `togglePanel` (opens on Runs), `openPanel(tab)`.
+- `showSpecDoc` / `specDocNonce` are leftovers from when a spec's documents were editor tabs;
+  nothing reads them any more.
 - **Overlay**: `overlay: Overlay | null` with `openOverlay`/`closeOverlay` (`kind: 'file'` is
   redirected to an editor tab) — the discriminated
   union `{kind: 'file'|'agent'|'skill', path}` / `{kind: 'run', runId}` /
   `{kind: 'questions', specId}` / `{kind: 'hook', hookId?}` / `{kind: 'repo'}` /
-  `{kind: 'guide', id}`.
-- **Guides**: `guideLang` (`'en' | 'es'`, persisted as `localStorage['octo.guidesLang']`, defaults
-  to the system language) + `setGuideLang` — shared by Quick Start's index and the guide overlay.
+  `{kind: 'guide', id}` / `{kind: 'ticket', ticket, provider?}`. (`hook` is still in the union but
+  Library no longer opens it — hooks are edited in place.)
+- **Language**: `guideLang` (`'en' | 'es'`, persisted as `localStorage['octo.guidesLang']`,
+  defaults to the system language) + `setGuideLang`. It started as the guides' switch and is now
+  **the interface language**: `lib/i18n.ts` reads it (see *Shared interaction helpers*).
 - **Zen**: `zenOpen` + `setZen`/`toggleZen` — the full-window reading mode (`views/ZenReader`).
   It is *not* an overlay (it takes the whole viewport instead of sliding in beside a surface), so
   it lives on its own flag. It belongs to the document on screen: `setSurface` away from `spec`,
@@ -159,9 +195,13 @@ The shell state. `surface: 'home' | 'spec' | 'activity' | 'library'` plus per-su
 - **Terminals**: `terminals: TerminalSession[]` + `activeTerminalId` with
   `addTerminal(profile)` / `closeTerminal` / `setActiveTerminal` — sessions are store-level so the
   PTY-hosting panes can stay mounted app-wide (the session id doubles as the PTY id).
-- `composerNonce`/`focusComposer(draft?)` — ⌘K "New spec…" jumps to Home and focuses the composer;
-  with a `draft` (Learn's *Use on Home*) it also fills it — Home takes it once via
-  `takeComposerDraft()` so a later focus does not refill it.
+- `composerNonce`/`focusComposer(draft?)` — ⌘K "New spec…" jumps to Home, selects the **Make a
+  plan** job and focuses its requirement box; with a `draft` (Learn's *Use on Home*) it also fills
+  it — `JobLauncher` takes it once via `takeComposerDraft()` so a later focus does not refill it.
+- `autopilotFor` / `requestAutopilot(specId)` / `takeAutopilot(specId)` — Home's *Run a plan*
+  asking Build to start **Run all** on arrival. `TaskRunner` takes the request once when it mounts
+  for that spec in `build` with tasks, and starts autopilot only if something is left to run and
+  nothing is running. Not persisted.
 
 ### `orchestrator.ts` — `useOrchestrator`
 **The global registry of every in-flight run** — chat, spec drafting, audits, and wave tasks all
@@ -169,9 +209,11 @@ The shell state. `surface: 'home' | 'spec' | 'activity' | 'library'` plus per-su
 `chat.busy`. Holds `runs: Record<requestId, ActiveRun>`, a recent-activity `log: FinishedRun[]`,
 and `maxConcurrency` (1–8). Selectors: `runningCount()`, `taskRunningCount()` (task/refine/polish
 only — so chat/spec runs don't throttle wave scheduling), `activeForTask(taskId)`.
-It has exactly **one full rendering** — Activity › Runs — plus lightweight indicators (the top-bar
-pill, ActivityBar badge, in-situ task-row chips). **Concurrency has one control**, shown in two
-mirrors of the same store field: the tasks-board header and Activity › Runs.
+It has exactly **one full rendering** — the panel's Runs tab — plus lightweight indicators (the
+title-bar pill, the activity bar's Runs badge, in-situ task-row chips). `finishRun(id, status,
+error?)` keeps the failure's message on the `FinishedRun`, which is what lets a failed task or a
+failed draft be shown where the user is. **Concurrency is one store field** (`maxConcurrency`)
+shown in three places: the panel's Runs tab, Build's *More* menu and Library › Settings › Advanced.
 
 ### `models.ts` — `useModels`
 Model routing collapsed to two knobs: the global default model (Settings, persisted in the main
@@ -202,16 +244,20 @@ Library › **Appearance** (`SyntaxStudio`). See **File viewer & syntax** below.
 
 ### `git.ts` — `useGit`
 The working tree as the shell sees it: `isRepo`, `branch`, `files` (`git:list-changes`, with
-`added`/`deleted` against HEAD), `authors` (`history:file-authors` — the run that last wrote each
-changed file, keyed by repository-relative path, dropped when the run is older than HEAD's commit
-time so a file committed and then edited by hand is not credited to a run) and `refresh()`. One store so the activity-bar badge, the Changes
-view, the Explorer's decorations, the tab strip and the status bar cannot disagree. `App`
-refreshes it on workspace open, every 6 s, on window focus and whenever a run finishes.
+`added`/`deleted` against HEAD), `hasOrigin`, `ahead` / `behind` / `upstream`, `ready`, `authors`
+(`history:file-authors` — the run that last wrote each changed file, keyed by repository-relative
+path, dropped when the run is older than HEAD's commit time so a file committed and then edited by
+hand is not credited to a run) and `refresh()` (a refresh requested while one is in flight
+re-reads once more instead of returning the older answer). One store so the activity-bar badge,
+the Changes view, the Explorer's decorations, the commit box, Ship's stepper and the status bar
+cannot disagree. `App` refreshes it on workspace open, every 6 s, on window focus and whenever a
+run finishes.
 
 ### `theme.ts` — `useTheme`
 The active visual palette (`brasa` [default] | `brasa-dark` | `signal` | `abyss` |
 `bioluminescent` | `daylight`); persists to `localStorage` and writes
-`document.documentElement.dataset.theme`. The `CommandBar`'s contrast button cycles it. Because
+`document.documentElement.dataset.theme`. Picked in **Library › Appearance** (six swatch cards,
+`setTheme`) or from ⌘K (*Theme: …*); `cycleTheme` survives for the Travel Display. Because
 the choice is persisted on every boot, a new default would never reach an existing install: the
 IDE-shell refactor moves each install to `brasa` **once** (`localStorage['octo.theme.brasa']`).
 
@@ -233,15 +279,15 @@ Plus three helpers:
   This is the main space win: columns are *added* as the window grows instead of one column
   stretching. Override the minimum per call site with `style={{ '--k-card': '340px' }}`.
 - **`.k-split`** — primary + aside, collapsing to one column below 1180px (`--k-aside` sets the
-  rail width). Used by Activity › Runs (running grid + activity log).
+  rail width). Used by the panel's Runs tab (running grid + activity log) and Ship (stepper + summary).
 - **`.k-listpane`** — master pane in the Library studios, `clamp(240px, 22vw, 380px)` instead of a
   fixed 300px on every display.
 
 `.k-scroll` marks the scroller. **Rules:** wide content (tables, code) scrolls inside its own
 `overflow-x: auto` container so a surface never scrolls horizontally; long-form prose keeps a
 reading measure because unbounded line length is a regression, not a win — but the *measure* is
-what's bounded, not the surface. The spec document views are the worked example: **Source** and
-**Edit** are `.k-full` (markdown source is code — it uses the whole window), and **Cards** is
+what's bounded, not the surface. The spec document views are the worked example: **Edit** is
+`.k-full` (markdown source is code — it uses the whole window), and the section-card *Preview* is
 `.k-wide` + `.k-cards` at `--k-card: 540px`, so a wide display gets two or three section cards
 side by side, each still at a comfortable measure, instead of one narrow column in a sea of
 gutter.
@@ -456,44 +502,103 @@ ids are suffixed with `useId()`, because many instances share one document.
 
 ## Home (`views/HomeView.tsx`)
 
-The launchpad. Its **composer creates specs** (the old Welcome bar only forwarded to chat):
+The launchpad. Under the greeting (*What are we doing today?*) sits **`JobLauncher`**
+(`components/home/JobLauncher.tsx`) and under that the board. The surface **scrolls** — the stage
+and the board do not fit one window — and the board keeps a minimum height of its own.
 
-- **Plan** (`lib/specActions.ts` → `planSpec`) — creates the spec (name via `specNameFromText`,
-  kind via `specKindFromText` feature/bugfix detection) and opens the Spec flow at the first
-  stage. It deliberately **starts no Claude run**: the composer text is persisted as
-  `SpecMeta.brief` and quoted at the top of the seeded document, and drafting happens when the
-  user presses *Draft … with Claude* at the gate bar. Gated flow.
-- **Quick Plan** (`quickPlanSpec`) — the no-gates escape hatch: drafts requirements → plan (two
-  documents, not three — the plan carries its own task waves and advancing derives `tasks.md`) →
-  tasks back-to-back (advancing between), landing on Tasks ready to run. It passes `noStops: true`,
-  so the Plan step never pauses to ask: it picks defaults and records them.
-- Input ending in `?` routes to the Assistant instead (`chat.pendingPrompt`); `/` and `@`
-  popovers still pick skills/agents.
+### The four jobs (`components/home/`)
+
+Everything that starts work starts here. Four tabs — **Create a ticket · Make a plan · Run a plan ·
+Bugfix / Hotfix** — pick the job; below them one block shows that job alone: its **stage** on the
+left and its **form** on the right, the form carrying **exactly one filled button**. The last job
+is kept in `localStorage['octo.homeJob']` (default `plan`).
+
+- **The stage** (`JobScenes.tsx`) is a 560×320 drawing per job, animated with **GSAP** (a renderer
+  dependency) as one looping timeline built against the scene's own nodes inside a
+  `gsap.context`, reverted on unmount — only the scene on screen has a timeline. It is coloured
+  from the activity bar's tokens (`--actbar`, `--actbar-ink`, `--actbar-ink-strong`,
+  `--actbar-mark`, plus `good` / `bad`), the one ground + ink pair every theme defines as a
+  self-consistent set, so the stage needs no palette of its own. A `ResizeObserver` scales the
+  drawing to the room it has and drops the stage altogether when the block is narrower than
+  780px. Under `prefers-reduced-motion` (`prefersStill()`) no timeline is created: the scene
+  renders its finished frame and the form's step-in tween is skipped too.
+- **Create a ticket** (`TicketForm`) — a ticket with no spec behind it. The request goes through
+  `draftTicket` (`lib/ticketDraft.ts`): one **read-only** run (`source: 'ticket-draft'`, `RunKind
+  'spec'`, registered in the orchestrator) whose answer `parseTicketDraft` splits into
+  `TITLE:` + body. Title, description and type (Task / Bug) are then editable, and the call is
+  rebuilt from what is on screen through `tickets:plan-create` (debounced) — the form shows
+  `action.summary`, the tool and the literal arguments, and **Create in …** sends *that* action
+  through `tickets:create`. Afterwards the form offers **Make the plan for KEY**. With no tracker
+  enabled it offers **Connect Jira or Tracker** (→ Library › Tickets) instead.
+- **Make a plan** (`PlanForm`) — from a ticket or a written requirement; the switch between the
+  two appears only when a tracker is enabled. *From a ticket* lists the open tickets that have no
+  spec yet (filterable); **Make the plan for KEY** runs `makePlanFromTicket`, *Open without
+  drafting* runs `planSpecFromTicket`. *Write a requirement* is what the old composer became: a
+  text area whose filled button **Make the plan** (mod+`Enter` via `isMod`) runs `makePlan`, and
+  whose text actions are the composer's old four —
+  - **Create and draft** — `planSpec` then `draftSpecDoc` for the first document only; it stops at
+    the approval gate like any draft.
+  - **Quick plan** — `quickPlanSpec`, the no-gates chain: requirements → plan back to back,
+    advancing between (advancing past the plan derives `tasks.md`), landing on Build. `noStops:
+    true`, so the Plan step never pauses to ask.
+  - **Create spec** — `planSpec` alone: created and opened with **no run started**; the text is
+    kept as `SpecMeta.brief` and shown above the empty document (`EmptyDocCard`).
+  - **Ask** — sends the text to the Assistant (`chat.pendingPrompt`); an explicit action, there
+    is no trailing-`?` rule.
+
+  `makePlan` / `makePlanFromTicket` are the same chain as Quick plan with `stopAtPlan`: both
+  documents are drafted with no stops and it **stops at the plan's approval bar** — the plan is
+  the deliverable, and approving it is what offers it to the ticket. Plain `Enter` adds a line.
+  The kind (`feature` / `bugfix`) is a guess from `specKindFromText` (English + Spanish cues)
+  shown as a two-option switch once there is text; `@` still picks the agent. There is no `/`
+  here: a skill name typed into this box would become the spec's name and brief.
+- **Run a plan** (`RunForm`) — the specs in `build` (a plan is runnable once approved), each with
+  done/total tasks and its wave count read from `tasks.md`, the **Agents at once** control (the
+  orchestrator's `maxConcurrency`, 1–4 here), and **Run …**, which calls
+  `ui.requestAutopilot(specId)` and opens Build — `TaskRunner` takes the request and starts Run
+  all. With every task already ticked the button is *Open Build* and requests nothing; with no
+  approved plan the form points at *Make a plan*.
+- **Bugfix / Hotfix** (`HotfixForm`) — the short path, `startFix`: always a `bugfix` spec, drafted
+  through the Quick plan chain with no stops, landing on Build. **Hotfix, on its own branch**
+  first creates `hotfix/<slug>` (`hotfixBranchName`: ASCII, lowercase, ≤ 40 chars) from
+  `main` (else `master`, else `origin/HEAD`) through `git:create-branch` with `fromMain`, recording it on the spec; a branch git refuses is
+  reported in Home's error strip and the drafting goes on.
+
+A failure in any of them lands in the one error strip under the launcher (`onError`), and a
+failed create keeps the text in its box. Long chains release the form as soon as they are
+launched — the spec's own surface is where the run is followed.
+
+- **A card says the real next step.** Home reads the current phase's document for every in-flight
+  spec that is not in Build; an empty one reads *not drafted yet · Draft*, not *waiting for your
+  approval · Review*.
+
+Every string on Home goes through `useT` — it was the one Spanish-only screen in an English app.
 
 ### The board
 
-Below the composer, Home is **one board**, laid out in the order work actually happens.
+Below the four jobs, Home is **one board**, laid out in the order work actually happens.
 
-**Entrada** (`views/TicketInbox.tsx`, the left pane) is the open work already sitting in the
-trackers, **one lane per provider** plus a separate **"Ya con spec"** lane pairing each covered
-ticket with its spec. That third lane is the point: the pane used to *filter* linked tickets out,
-which answers "did we already start PROJ-205?" by making the evidence vanish. Lanes collapse;
-the covered one starts closed, because it is evidence rather than work.
+**Inbox / Entrada** (`views/TicketInbox.tsx`, the left pane) is the open work already sitting in
+the trackers, **one lane per provider** plus a separate **"Already has a spec / Ya con spec"**
+lane pairing each covered ticket with its spec. That third lane is the point: the pane used to
+*filter* linked tickets out, which answers "did we already start PROJ-205?" by making the evidence
+vanish. Lanes collapse; the covered one starts closed, because it is evidence rather than work.
 
 Ticket loading lives in the exported **`useTicketGroups(root)`** hook, not in the component,
 because Home decides the *layout* from the answer. It does two reads on purpose:
-`tickets.listProviders` is a local config read and settles **whether there is an Entrada pane at
+`tickets.listProviders` is a local config read and settles **whether there is an Inbox pane at
 all** (no tracker → the board takes the full width); `tickets.listOpen` talks to every tracker
 over MCP and only fills it. Deciding the layout from the slow one makes the board jump sideways
-seconds after paint.
+seconds after paint. The hook also returns `error`: a failed load is shown as the real error with
+**Retry** (and per-tracker errors with Retry / Configure), not as "no open tickets".
 
 **Every tracker wears its own mark** (`lib/trackerBrand.tsx`). Octo lists work from several
 trackers side by side, and a label alone makes them a uniform grey list you have to *read* to tell
 apart. `trackerBrand(provider)` returns an icon plus the service's hue, keyed on the MCP server's
 name first (Linear and GitHub both arrive as `generic`, which is exactly where a label tells you
 least) and on the preset second. `TrackerMark` renders it, in **Library › Tickets** tabs (with the
-active tab's underline taking the same hue) and on the unconfigured-server rows, on **Entrada**'s
-lane headers and on every row of the *Ya con spec* lane — the one place two trackers interleave —
+active tab's underline taking the same hue) and on the unconfigured-server rows, on the **Inbox**'s
+lane headers and on every row of the *Already has a spec* lane — the one place two trackers interleave —
 and in place of the generic link glyph on a board card's ticket chip and in `TicketPanel`.
 
 These brand hues are **the one place colour escapes the theme.** Every other colour in the app is
@@ -513,132 +618,179 @@ something that looks like an answer. This is downstream of `normalizeTicketList`
 Jira's `fields` envelope — see `subsystems.md` → Tickets; before that a Jira card was its own
 ticket number twice over.
 
-**A row carries two actions, and they are not the same click.** The row arms the ticket; an
-**`InspectRail`** on its right edge — a 36px column with a rule, a faint ground and a 14px eye,
-*legible at rest* — opens **`TicketDetailView`** in the right slide-over (`Overlay` kind `ticket`, which
-carries the row so the panel opens filled in and completes as the read lands). They cannot nest —
-a button inside a button is invalid — and they must not be one gesture, because one of them
-eventually writes a spec to disk and the other never touches anything. The panel is read-first:
-description, the plan the ticket already carries with its approval state, the criteria you will be
-validated against, comments, history — and *then*, in a footer, the same two entry points the board
-offers. When a spec already covers the ticket those are replaced by a link to it, because a second
-spec is never the offer. Opening it leaves whatever was armed exactly as it was, so looking
-something up never costs you the selection you had made.
+**Starting from a ticket is two plain buttons.** A row click opens **`TicketDetailView`** in the
+right slide-over (`Overlay` kind `ticket`, which carries the row so the panel opens filled in and
+completes as the read lands) — reading costs nothing. Each row also carries, always visible,
+**Plan** (`planSpecFromTicket`, gated) and **Quick plan** (`quickPlanSpecFromTicket`, hands-off),
+the same two the detail panel ends with; when a spec already covers the ticket the panel links to
+it instead, because a second spec is never the offer.
 
-The rail started as a 12px icon that faded in on hover, in the corner, and it was effectively
-invisible — **a discovery affordance you have to already know about has failed at the one job it
-has.** It is a persistent target now, sized and separated like a control, which costs 36px of a
-pane that has room for it and buys "can I look at this without starting it?" being visible rather
-than remembered. The rule and the ground are load-bearing: without them it reads as decoration
-inside the row rather than as the different action it is.
-
-**Clicking a ticket arms it** (`armed: TicketSummary`), and the board answers by lighting up the
-only two columns a spec can legitimately start in — Requirements → `planSpecFromTicket` (gated)
-and Build → `quickPlanSpecFromTicket` (hands-off). `plan` is deliberately **not** a drop target:
-a spec cannot start in the middle, and the board refuses by not lighting up rather than by
-explaining afterwards. The armed bar names the ticket's **title**, not just its key — it is the
-last thing read before a spec is created from it. Esc disarms.
+This replaced **arming**: clicking a row used to "arm" the ticket and light up two phase columns
+as drop targets, with the plain buttons hidden behind a hover-only eye icon. The default way in
+was the one nobody could see. The arming state, the drop targets and `ENTRY_POINTS` are gone;
+a spec still cannot start in the middle — there is simply no button that would do it.
 
 **Three phase columns** (`requirements` / `plan` / `build`) hold what is in flight. A column's
 rule takes its colour **from its contents, not from the column** — green when something there is
 running, violet when something waits on you, grey when empty — so the board says where you are
 needed before a single card is read. `done` is not a column: shipped specs live on the
-**Entregado shelf** below, collapsed, because finished work is reference and was otherwise taking
+**shipped shelf** (*Entregado*) below, collapsed, because finished work is reference and was otherwise taking
 a quarter of the board's width.
 
 Every card is the same four lines in the same order — state dot + kind + linked ticket + age ·
-the name · what it is (`brief`, clamped) · **what it needs from you** (`toneOf`: *N agentes
-trabajando* / *listo para correr* / *esperando tu aprobación*, with the matching CTA). Nothing is
+the name · what it is (`brief`, clamped) · **what it needs from you** (`toneOf`: *N agents
+working* / *ready to run* / *not drafted yet* / *waiting for your approval*, with the matching
+CTA). Nothing is
 re-learned between one card and the next.
 
-**Gestionar** is a switch over the board, not a screen: cards grow checkboxes, selection tints
-them, and a bulk bar rises at the bottom naming what is selected. **The delete confirms in that
-same bar** — not in `window.confirm` — and says what it takes with it (`.octo/specs/<id>` plus the
-mirrored run history). Each card's `⋯` also carries *Borrar spec e historial*, which opens the
-mode with that one card selected and confirming, so deleting one never means entering a mode
-first. Deleting the spec the Spec surface is holding calls `ui.closeSpec()`.
+**Deleting one spec is local to its card.** The card's `⋯` is always visible (dim, not
+hover-only) and *Delete* confirms **inside that menu** with `ConfirmButton`, naming what goes with
+it (`.octo/specs/<id>` plus the mirrored run history). Shelf items have the same `⋯` (Open /
+Delete). **Select / Seleccionar** is the bulk mode only: cards and shelf items grow checkboxes and
+a bar rises at the bottom that confirms the delete in place, naming what is selected; *Cancel*
+leaves the board exactly as it was — mode off, nothing ticked. Deleting the spec the Spec surface
+is holding calls `ui.closeSpec()`.
 
-**Analíticas** is a deep link to **Activity › Specs**, not a mode: `SpecsStudio` moved there
-because it answers a question about *runs* — where the effort went — and Home is the board you
-start work from. The board owns starting and deleting; Activity owns the history.
+**Analytics / Analíticas** is a deep link to **Activity › Analytics** (`openActivity('specs')`),
+not a mode: `SpecsStudio` answers a question about *runs* — where the effort went — and Home is
+the board you start work from.
 
-The library-upgrade notice and the one-time **"Set up Octo defaults"** card
+**An empty board is one line.** With no specs, Analytics and Select are hidden, the shelf is
+hidden while nothing has shipped, and the three columns give way to one sentence pointing at the
+four jobs (*Write the first one* → `focusComposer()`) plus **Connect a tracker** (→ Library ›
+Tickets).
+
+The library-upgrade notice and the one-time **install-defaults** strip
 (`workspace.seedDefaults()`, dismissal in `localStorage`) are both **one-line strips**
-(`NoticeStrip`) above the board: they announce, they do not occupy.
+(`NoticeStrip`) above the board: they announce, they do not occupy. The second shows while
+`hasBundledLibrary(skills)` is false — it tests for Octo's own format skills, not for *any* agent,
+because agents are also read from `~/.claude` and a Claude Code user always has some.
 
 ## The spec flow (`views/SpecFlow.tsx`)
 
-One continuous guided surface per spec — the whole lifecycle on one screen, framed like an
-editor (Kiro-style): **file tabs** (`requirements.md` / `plan.md` / `tasks.md`, accent-underlined,
-locked stages dimmed) over a single **spec strip** — `Spec: <name>`, the mono breadcrumb
-(`› <id> › <file>.md`, showing `summary.md` under Ship and `requirements.md · open questions`
-under Clarify) and, pushed right, the numbered phase chips (① Requirements ② Plan ③ Build). The
-breadcrumb and the chips share one row on purpose: vertical space belongs to the document. The tab
-row also carries save status, the doc **view switcher** and **one overflow menu** (Audit · Find
-open decisions · Reopen tasks/Re-sync · Delete spec).
+One continuous guided surface per spec — the whole lifecycle on one screen, in **four rows and no
+more**: header → toolbar (documents only) → the document or the stage → gate bar. It used to stack
+five rows of navigation (editor doc tabs, a view toolbar, a breadcrumb + phase chips, stage
+sub-tabs, Review's filters), two of which were the same three-way switch.
 
-The **view switcher** (`ViewSwitcher`) is a labelled segmented control — `Source` · `Cards` ·
-`Review` · `Edit`, icon **and** word, the active one a pressed pill (Edit in accent, because it is
-a mode). Beside it sits the **Zen** button (⌘⇧Z), which is not a fifth view: it leaves the flow
-entirely for the reading mode below. `Review` appears on **both authored documents** — the plan and the requirements/bugfix —
-and not on `tasks.md`, whose review is the task board (see below). The group renders only while a document is actually on screen (`onDocument`/`docKey`:
-the define stage, the Plan stage's `plan.md` tab, the Build stage's `tasks.md` tab) — not over
-Clarify, the task board or Ship. **Each document remembers its own view** (`views`, keyed by
-`SpecDocFile`): the plan and the requirements open on Review, `tasks.md` on Source, and switching
-files no longer drags Edit mode along. Two other ways into editing back it up: **⌘E** toggles Edit ↔ Source from anywhere on a
-document (⌘⇧E is the Explorer, hence no shift), and **double-clicking the source** opens the
-editor, because clicking into text to type is the reflex. Stage bodies:
+**Header.** Spec name + kind on the left; on the right **one ordered step row** —
+**Requirements · Clarify · Plan · Build · Ship** (a bugfix keeps its own first label) — and the
+`⋯` menu. A finished step shows ✓ and is clickable, the current one is filled, a step not reached
+yet is disabled with a tooltip saying what unlocks it; Ship shows ✓ once `meta.prUrl` is set.
+`Step` is **local to `SpecFlow`**, derived from `ui.specStage` plus its own `planTab` / `buildTab`
+state — the store's `SpecStage` type is unchanged, so `openSpec(id, stage)` callers did not move.
+`⋯` holds *Check spec against the code* (the `spec-doctor` audit; it opens the Assistant so the
+result is seen), *Find open decisions*, *Reopen Build* and *Delete spec*; it sits in the header so
+it is reachable on Clarify, Build and Ship, where there is no toolbar.
 
-- The **Plan stage has two sub-tabs**, `Clarify` (with a badge counting open questions) and
-  `plan.md` — Clarify is where the pre-plan question round happens (see below). Clicking `plan.md`
-  in the *file* tab row always opens the document, since a file tab names a file.
-- The **Build stage has its own sub-tabs**: `Task list` (the runner), `tasks.md` (the same three
-  document views over the derived task file — it used to be the one stage whose markdown could
-  neither be read nor hand-edited) and `Ship`, which appears once the spec is `done`.
-- **Doc stages** (requirements/bugfix, plan) default to **Source** — the document as
-  line-numbered, markdown-highlighted source (`SourceDoc`, `.k-full`) — with `SpecDocument` section cards
-  and raw `MarkdownEditor` as the other views, above a pinned **gate bar** (the flow has **two
-  gates**, Requirements and Plan — Build is work, not a decision):
-  `[✎ Revise with feedback…] [✦ Improve with Claude] [Approve <stage> → <next>]`. **Approve
-  advances the phase AND navigates** to the next doc (`specs.advance` + `setSpecStage`). A doc
-  that is still the **untouched template** shows **Draft &lt;stage&gt; with Claude** as the primary
-  action instead (`isStubDoc` in `lib/specDoc.ts` — the seeded templates keep their literal
-  `<placeholder>` tokens until something writes over them), with *Approve as written* kept
-  alongside it so a false positive can never block the gate; the first stage's draft passes
-  `meta.brief` so the composer text still grounds it. Already-approved stages show **Continue →**. Revise
-  runs `draftSpecDoc({feedback})`; **Improve** runs `draftSpecDoc({improve: true})` — a critical
-  self-review pass (per-doc checklist in `IMPROVE_FOCUS`) that refines the file in place and
-  reports its improvements in the Assistant. **Drafting the plan clarifies first** (Cursor's Plan
-  Mode behavior): when a decision would materially change the plan and `## Resolved Decisions`
-  doesn't cover it, the run writes 1–4 questions into the requirement file's `## Open Questions`
-  and stops without writing `plan.md` — answer them in the Open Questions overlay, *Apply to
-  requirements*, then draft again. It only ever stops once, and Revise / Improve / Quick Plan
-  (`noStops`) never stop at all. The plan's own shape (areas + literal contracts +
-  `## Critical Decisions`) is documented in [`data-model.md`](./data-model.md#planmd-anatomy-cursor-style). Neither needs a trip to chat. A "Claude is drafting…" banner appears whenever an
-  orchestrator run with `source: 'spec:<file>'` is live for this spec (covers drafts started from
-  Home / Quick Plan too). The **Plan gate has a hard precondition**: approving it derives
-  `tasks.md` from the plan's `## Tasks` section, so a plan without one disables Approve and says
-  why (`extractTasksSection` from `electron/shared/planTasks.ts`) rather than dropping the user
-  into an empty Build stage.
-- **Tasks** renders `TaskRunner` — waves **inline in the document** as mono task blocks along an
-  indent guide, each with a Kiro-style inline action line (**Start task** / *Task in progress* /
-  ✓ Completed · Refine / Blocked-by) above the literal `[ ] T1: …` line. The header is a progress
-  line (`7/12 tasks · wave 2/4 · n running` + bar), the **single concurrency stepper**, and the
-  primary CTA **Run all** (autopilot) with **Improve plan** (the tasks.md self-review pass) /
-  Run next / Run wave / Stop / Unblock alongside. Clicking a block opens `TaskInspector`.
-- **Ship** (`views/ShipView.tsx`) — the automatic payoff, and **a panel inside the Build stage,
-  not a stage of its own**. Until the spec is `done` there is nothing to ship, so nothing shows;
-  once the last task completes `TaskRunner` auto-advances the spec to `done` and a `Ship` sub-tab
-  joins `Task list` / `tasks.md` at the top of Build, already selected (autopilot's own advance lands
-  here too via a phase-transition watcher). Reopening tasks (Re-sync) sends the switcher back to
-  the task list. `CompletionSummary` **auto-generates** the recap on
-  arrival (`auto` prop; persisted to `<spec>/summary.md`) and reports its text up; below it, the
-  ship actions: create branch (`feat/<specId>` when on main/master) → **Commit all** (message
-  prefilled from the summary, pushes when an origin exists) → **Create PR** (title/body prefilled;
-  needs `gh` signed in) → View PR. Between the ticket panel and the PR composer sits
-  **Code review** (`review/CodeReviewPanel.tsx`, see `subsystems.md` → Code review). Plus **Polish** (`polishSpec` in `specActions.ts`) and Reopen
-  tasks. All existing `git:*` / `github:*` IPC; branch/commit/PR state still writes back into
-  `SpecMeta`.
+**Toolbar** — rendered only while a document is on screen (`docKey`): the view switch, **Read**,
+save status, **Improve with Claude ▾** and the briefing-aside toggle.
+
+- **Views are `edit | review`** (`DocView`). *Source* and *Cards* are gone as modes: Source was a
+  read-only Edit, and Cards and Zen were both "rendered reading". **Read** opens Zen (⌘⇧Z).
+  The non-edit view is the Review implementation where one exists (`SpecReview` for the plan,
+  `RequirementsReview` for requirements/bugfix); for a document with nothing to review yet (a
+  requirements file with no `SHALL`) it is the section-card rendering, labelled **Preview**.
+  `tasks.md` is always Edit.
+- **The default follows the content** (`defaultViewFor`): Review when the document has content,
+  Edit when it is empty — and it is **re-resolved when this spec's draft run finishes**, so a
+  document that opened empty in Edit is not left showing raw markdown after Claude writes it.
+  ⌘E toggles Edit ↔ Review (⌘⇧E is the Explorer, hence no shift).
+- **Improve with Claude ▾** is the one place for the Claude actions on a drafted document:
+  *Self-review* (`draftSpecDoc({improve: true})` — a critical pass over the per-doc checklist in
+  `IMPROVE_FOCUS`, refining the file in place), *With my feedback…* (the inline feedback box →
+  `draftSpecDoc({feedback})`) and *Fix format (n)* (only while the format check has mechanical
+  findings). The menu's footer carries the detected domain skills as toggleable chips (plan only).
+  **Behaviour change:** those skills now ride on *every* plan run started from this screen,
+  including the first Draft — before, only the separate "Redraft with these skills" button, which
+  sent the same self-review, carried them.
+
+**Empty document.** `EmptyDocCard` (`SpecDocument.tsx`) sits above the empty editor with the
+user's brief (`meta.brief`) and one sentence on what Draft will do, so the screen is not just a
+blank editor. The first stage's draft passes `meta.brief` so the text typed on Home grounds it.
+
+**Gate bar** — one row (the flow has **two gates**, Requirements and Plan; Build is work, not a
+decision). Left: what waits on the user, the reason when Approve is blocked, and the format check
+as **one line** (`N format issues · show`). Right: exactly one filled button — **Draft … with
+Claude** while the document is empty, **Approve <stage> → <next>** once drafted, **Continue →**
+when the gate was already passed. **Approve advances the phase AND navigates** (`specs.advance` +
+`setSpecStage`). The **Plan gate has a hard precondition**: approving it derives `tasks.md` from
+the plan's `## Tasks` section, so a plan without one disables Approve and says why
+(`extractTasksSection` from `electron/shared/planTasks.ts`) rather than dropping the user into an
+empty Build. A "Claude is drafting…" banner with its own **Stop** shows whenever an orchestrator
+run with `source: 'spec:<file>'` is live for this spec, and a failed draft is a strip above the
+document (*See the run* / *Open Settings*).
+
+**Clarify is a step, and it is skipped when there is nothing to ask.** Approving Requirements goes
+to Clarify only when there are open questions; with none it goes to Plan, whose empty state offers
+**Draft plan with Claude** (filled) and **Find open decisions first** (secondary — runs the
+question finder and moves to Clarify). Clarify stays reachable from the step row once Requirements
+is approved. The plan run itself still **clarifies before drafting** (Cursor's Plan Mode
+behaviour): when a decision would materially change the plan and `## Resolved Decisions` does not
+cover it, the run writes 1–4 questions into the requirement file's `## Open Questions` and stops
+without writing `plan.md`. `SpecFlow` then moves to Clarify — **only** for this spec's `spec:plan`
+run that actually added questions (the effect used to fire on any run finishing) — under a
+dismissible strip: *Claude stopped before planning to ask N questions.* It only ever stops once,
+and Revise / Improve / Quick Plan (`noStops`) never stop at all. The plan's own shape (areas +
+literal contracts + `## Critical Decisions`) is documented in
+[`data-model.md`](./data-model.md#planmd-anatomy-cursor-style).
+
+**Build** renders `TaskRunner` — waves **inline in the document** as mono task blocks along an
+indent guide, each with a Kiro-style inline action line (**Start task** / *Task in progress* ·
+Stop / **Failed · Retry** / ✓ Completed · Refine / Blocked-by) above the literal `[ ] T1: …` line.
+
+- **Header**: a `Tasks | Edit tasks.md` switch (passed in by `SpecFlow` as `headerExtra` — the raw
+  file is a view of Build, not a sub-tab row), the progress line (`7/12 tasks · wave 2/4` + bar),
+  and **Run all** (autopilot) as the only filled button. **More ▾** holds *Run next task*,
+  *Improve tasks with Claude* and the *Parallel agents* stepper; *Run wave* is a quiet text button
+  on each wave's own heading. Stop / Unblock appear while they apply.
+- **A running card says what it is doing**: elapsed time and the current tool, read from the run's
+  `tool` deltas (`ActiveRun` does not carry it, so the headline is empty after a remount until the
+  next tool call).
+- **A failed task is a state, not an absence**: the card is derived from the orchestrator log
+  (`FinishedRun.error`, latest run per task), so it survives a remount, shows the error's first
+  line, and clears itself on a later success. Autopilot stopping on a failure leaves a line under
+  the header naming the task. *Stop* on a running card cancels that run only and settles its slot
+  in the wave, so the rest keeps going.
+- A spec **reopened** with every box still ticked does not auto-advance again — only a completion
+  seen in this mount does; the header's *All complete — open Ship* advances it explicitly.
+- Clicking a block opens `TaskInspector`.
+
+**Ship** (`views/ShipView.tsx`, still mounted as `<ShipView meta onReopen />`) is the last step of
+the row, reached from it, from `TaskRunner`'s `onShip`, or automatically when the last task
+completes and the spec auto-advances to `done`. It is **a numbered stepper in the order the user
+acts** — it used to be laid out bottom-up, with *Create pull request* disabled above the commit
+that enabled it and three accent-filled buttons at once:
+
+1. **Branch** — create `feat/<specId>` when on main/master (a quiet *Ship from main instead* keeps
+   that path open).
+2. **Commit** — the shared `CommitBox`, message prefilled from the summary.
+3. **Code review** *(optional)* — `review/CodeReviewPanel.tsx`; never blocks, and its action is
+   secondary (see `subsystems.md` → Code review).
+4. **Pull request** — `PrComposer`; once it exists the folded line shows `PR #n` with *Open on
+   GitHub* and *Merge…* (`ConfirmButton` + `github.mergePr`).
+5. **Tracker** — `TicketPanel`, only when the spec has a linked ticket or a tracker is configured.
+
+Exactly **one step is current** — the first incomplete required one — and only it shows a filled
+button; a finished step folds to one line with its result and reopens on click; later steps are
+visible but quiet, each saying what it waits for. Step bodies stay mounted while folded, so a
+draft message or a review in flight survives. Step state is derived, not stored: the `git` store,
+`SpecMeta` (`lastCommitHash`, `prUrl` / `prNumber` / `prState`, `review`, `ticket`) and the
+`ReviewStepState` that `CodeReviewPanel` reports through `onState`. The auto-generated recap
+(`CompletionSummary` → `<spec>/summary.md`, with *Regenerate*) is a `.k-split` aside beside the
+stepper; the completion headline prints once; *Reopen Build* is a quiet link. Before the spec is
+`done` the step shows a note instead of auto-generating a summary.
+
+### Committing (`components/CommitBox.tsx`)
+
+**One commit box, three mounts** — Changes, Ship and the Repository panel used to have three boxes
+with three behaviours (one never pushed, one pushed whenever an origin existed, one said "Commit
+all & push"), and all three silently staged everything when nothing was ticked. `CommitBox` has
+the message field, a sentence saying **what will be committed** ("3 staged files" / "all 5 changed
+files — nothing is staged"), an explicit **Push after commit** checkbox (only with an origin;
+`localStorage['octo.commitPush']`, default on), ⌘⏎ via `isMod`, and inline errors. The button
+names what will happen — **Commit** or **Commit and push** — and a commit that lands with a failed
+push is reported as both. It reads the `git` store; `stageAll` is true only when nothing is staged.
 
 `lib/specActions.ts` is the shared drafting layer (extracted from the old SpecEditor hooks):
 `draftSpecDoc({meta, files, file, brief?, feedback?, improve?, noStops?})` returns a promise that
@@ -650,49 +802,90 @@ the same chat/orchestrator registration as before.
 
 ## Activity (`views/ActivitySurface.tsx`)
 
-The single command center for "what's running". Tabs: **Runs** (`OrchestratorView`: a full-width
-status strip with Stop all + the concurrency control, live runs as a `.k-cards` grid, and the
-recent-activity log in a `.k-split` side rail), **History** (`HistoryView`: stat tiles plus a
-**table** of runs — prompt / agent / backend / duration / when — scrolling inside its own
-container; rows open the run viewer in the overlay), **Specs** (`SpecsStudio`: where the effort
-went — counts by phase and kind, run totals, error rate and time spent from the `runs` table,
-plus a per-spec detail with recent runs, the phase-advance timeline and a delete. Mounted only
-while the tab is open, because it queries the history DB on mount and Activity stays mounted for
-the whole session), **Reviews** (`review/PrReviewStudio.tsx`: open PRs on the left-hand list; the
-selected PR — checked out into a local worktree — under two tabs, **Files changed**
-(`review/DiffFiles.tsx`, GitHub-style diff with findings inline) and **Review** (summary, findings,
-the confirm-then-post step); kept mounted so a review in flight survives a tab switch), **Terminals** (session chips + panes; `TerminalView` instances stay mounted
-app-wide via the `ui.terminals` store so PTYs survive navigation), and **Graph**
-(`AgentGraphView`).
+Three tabs, generated from `ACTIVITY_VIEWS`: **Analytics** (`SpecsStudio`: where the effort went —
+counts by phase and kind, run totals, error rate and time spent from the `runs` table, plus a
+per-spec detail with recent runs, the phase-advance timeline and a delete confirmed in place.
+Mounted only while the tab is open, because it queries the history DB on mount and Activity stays
+mounted for the whole session), **Reviews** (`review/PrReviewStudio.tsx`: open PRs on the
+left-hand list; the selected PR — checked out into a local worktree — under two tabs, **Files
+changed** (`review/DiffFiles.tsx`, GitHub-style diff with findings inline) and **Review** (summary,
+findings, the confirm-then-post step); kept mounted so a review in flight survives a tab switch)
+and **Graph** (`AgentGraphView`).
 
-`SpecsStudio` used to be a mode inside Home. It moved here because it answers a question about
-*runs*, and Home is the board you start work from — Home's *Analíticas* button is now a deep link
-to this tab (`openActivity('specs')`, also in ⌘K). Deleting still exists in both places; both
-clear `ui.activeSpecId` when the deleted spec is the one the Spec surface is holding.
+A spec's detail in Analytics opens with **Context used per task** (`views/ContextChart.tsx`): one
+bar per task for the largest prompt its last run handed the model (`runs.context_tokens`), with the
+share of that model's window in the label, a *nearly full* mark past 75%, and the spec's measured
+tokens in / out, cache share and cost above it. The axis ends at the window once any task uses a
+quarter of it; below that it zooms to the largest task and says so, because bars drawn against a
+1M window would all be one pixel. A bar opens its run. Runs recorded before the usage columns
+existed are simply absent.
+
+**Runs, History and Terminals are not here.** They live in the panel under the editor (see *The
+IDE shell*). `OrchestratorView` — a status strip with Stop all (confirmed in place) and the
+concurrency control, live runs as a `.k-cards` grid, the recent-activity log in a `.k-split` side
+rail — and `HistoryView` — stat tiles plus a table of runs whose rows open the run viewer — are
+the same components, mounted once.
+
+The analytics view has **one name**: *Analytics* in the tab, its header, ⌘K and Home's button (it
+was "Specs", "Spec Manager", "spec analytics" and "Analíticas"). The tab id stays `specs`.
+Deleting a spec exists here and on Home; both clear `ui.activeSpecId` when the deleted spec is the
+one the Spec surface is holding.
 
 ## Library (`views/LibrarySurface.tsx`)
 
-The consolidated background-config surface: a left sub-nav mounting one studio per section.
-The old dual rail-panel/studio split is gone — only the full-page studios exist. Shared chrome
-stays in `ModuleShell.tsx`; helpers in `lib/library.ts`.
+The consolidated background-config surface: a left sub-nav (from `LIBRARY_SECTIONS`) mounting one
+studio per section, with **Routing last under an "Advanced" caption** — a typical user never needs
+it. Shared chrome (`ListSearch`, `ListGroupLabel`, the button classes) is in `ModuleShell.tsx`;
+helpers in `lib/library.ts`.
 
-- **Agents** (`AgentsStudio`) / **Skills** (`SkillsStudio`) — unchanged studios; "Open file"
-  buttons now open the overlay viewers.
-- **Hooks** (`HooksStudio`) — hook cards; edit/new opens `HookEditor` in the overlay.
-- **Steering** (`SteeringStudio`) — unchanged.
-- **Routing** (`RouterStudio`) — the **read-only "why was this agent chosen" explainer**: the
-  routing playground (real `explainRoute` + ranked candidate scoring) plus a collapsed
-  **Advanced** disclosure with the per-step agent pins and the single skill-injection toggle. The
-  old tuning steppers, concurrency duplicate, and embedded live panel are gone.
-- **Appearance** (`SyntaxStudio`) — file-viewer color themes + installable languages.
-- **Settings** (`SettingsView variant="page"`) — regrouped: Connection (backend + API key + CLI
-  status), Models (global model + **planning model**), Repository (project directory + GitHub
-  token), Advanced (permissions + MCP servers), and a **Danger zone** (`DangerZone`) that wipes
-  the specs on disk and the history DB — two toggles with live counts from `data:usage`, a
+**One install action.** A strip above Agents / Skills / Hooks / Steering carries **Install or
+update Octo's defaults** (`workspace.seedDefaults()`) and always reports what it did
+(`seedSummary`: created / upgraded / kept). The four per-studio "Seed defaults" buttons are gone:
+each installed all four kinds while sitting in one studio, and only one of them said so.
+
+**The studios share one shape** — list on the left, detail on the right, the same verbs in the
+same place (New · Edit · Delete), the same in-place delete confirm. Steering was the model.
+
+- **Agents** (`AgentsStudio`) / **Skills** (`SkillsStudio`) — create is an inline form (*Create* /
+  *Create and edit*), not a modal. **Edit file** opens the `.md` / `SKILL.md` as an **editor tab**
+  (`openFile`) — the old "Open file" showed a read-only overlay of the body already on the page.
+  **Delete** (`agents:delete` / `skills:delete`, see `ipc-contract.md`) confirms with
+  `ConfirmButton` naming the path; deleting an agent also clears its pins and the Assistant's
+  selection, deleting a skill its `disabledSkills` entry. The pin grid left Agents: a line reads
+  *Pinned to: … — change in Routing*. Skills are grouped Project / Global. `AgentViewer` /
+  `SkillViewer` still exist for the overlay (opened from the stage briefing, Quick Start and
+  `LibBadge`).
+- **Hooks** (`HooksStudio` + `HookEditor`) — list left, the form right, **single click selects**
+  (no double-click, no slide-over). Triggers show their labels instead of raw ids, a title is
+  required, Save is dirty-aware, there is one *Generate with Claude* (the list refreshes and
+  selects the new hook when the run settles), and *Run now* shows running / done / failed. A
+  global hook has no Delete — `hooks:delete` removes project hooks only — and saving one writes a
+  project copy, which the form says.
+- **Steering** (`SteeringStudio`) — as before, with the inclusion modes in plain words.
+- **Tickets** (`TicketsStudio`) — *Sign in* and *Connect & read tools* appear once, on the status
+  line that says what the next step is. The empty state is actionable: the exact `claude mcp add`
+  commands with a copy button, *Open a terminal* and *Check again*.
+- **Appearance** (`SyntaxStudio`) — **App theme** first: six swatch cards from `THEME_SWATCH`
+  (`stores/theme.ts`; literal rgb values copied from `styles.css`, because an inactive palette
+  cannot be read from CSS variables), the current one marked. Then **Code syntax**: file-viewer
+  colour themes + installable languages.
+- **Settings** (`SettingsView variant="page"`) — four headed groups: **Connection** (backend, API
+  key, CLI status; one line says the key field appears with the Anthropic API backend, and *Save
+  and check* validates the key through `useModels.refresh` — the existing `models:list` call, no
+  new network path — showing *Key accepted* or the error), **Models** (global model + **planning
+  model**), **Repository** (project directory + GitHub status), **Advanced** (permissions, the
+  **parallel agents** stepper — the same `maxConcurrency` as the Runs panel — and a link to
+  Tickets where the read-only MCP list used to be), and a **Danger zone** (`DangerZone`) that
+  wipes the specs on disk and the history DB — two toggles with live counts from `data:usage`, a
   this-project / every-project scope for the history, a typed `RESET` confirmation, and a hard
-  block while any run is in flight. On success it calls `ui.closeSpec()`, `orchestrator.clearLog()`
-  and `workspace.refreshAll()` so nothing in the UI points at deleted data. The Orchestration
-  section (concurrency) and model-per-step grid were removed.
+  block while any run is in flight. On success it calls `ui.closeSpec()`,
+  `orchestrator.clearLog()` and `workspace.refreshAll()` so nothing in the UI points at deleted
+  data.
+- **Routing** (`RouterStudio`, under Advanced) — the **read-only "why was this agent chosen"
+  explainer**: the routing playground (real `explainRoute` + ranked candidate scoring) plus a
+  collapsed **Advanced** disclosure with the per-step agent pins and the single skill-injection
+  toggle. *Reset routing settings* is confirmed in place and says what it resets (pins, the toggle
+  and the disabled skills).
 
 ## Agent routing — `src/lib/agentRouter.ts`
 
@@ -714,7 +907,7 @@ carry all of them (de-duplicated by name):
 | `routeSkill(specKind)` | the stage-and-gate framing for the whole spec (`sdd-feature` / `sdd-bugfix`) | spec drafting, task runs |
 | `routeFormatSkill(file)` | the literal document shape Octo's parsers expect (`spec-{requirements,bugfix,plan,tasks}-format`) | spec drafting, and task runs as `tasks` — a task edits `tasks.md` and `plan.md`'s Critical Decisions |
 | `bestSkillByText(taskText)` | a confident domain match, if any | task runs only |
-| `matchingSkills(text)` | **every** domain match above the threshold, ranked | the plan stage's skills bar, on request |
+| `matchingSkills(text)` | **every** domain match above the threshold, ranked | every plan run started from the spec screen (chips in the *Improve with Claude* menu) |
 
 `matchingSkills` exists because drafting a plan is a different question from running a task: a
 feature can be a frontend *and* a database change at once, and the plan has to be right about
@@ -722,8 +915,9 @@ both, whereas `bestSkillByText` answers "which single skill fits". Same scoring 
 a skill that would win a task is exactly one that shows up here; the bundled SDD and format skills
 are excluded, since listing them as a "detected match" would misrepresent why they are injected.
 
-**`PlanSkillsBar`** (in `SpecFlow`, plan document only) shows the base skills and the detected ones
-*before* the run and drafts with them — a plan written with a skill you did not expect is worse
+**The *Improve with Claude ▾* menu's footer** (in `SpecFlow`, plan document only) shows the
+detected skills *before* the run, and every plan run from that screen — the first Draft included —
+carries them — a plan written with a skill you did not expect is worse
 than one written without it. Detection is substring-based and will occasionally offer a skill that
 matched a word rather than the work (a "file table" scores as a database one), so each detected
 chip can be clicked to drop it from that run. `draftSpecDoc` takes `domainSkills` as explicit
@@ -737,7 +931,9 @@ the installed file for the `LibBadge` chips (which open the overlay viewers).
 
 ## Pull requests (`views/PrComposer.tsx` + `lib/prBody.ts`)
 
-`ShipView` always had branch → commit → PR. What it lacked was a description of what the branch
+`PrComposer` is **the one PR form** — Ship's *Pull request* step and Repository › *New PR* both
+render it (`CreatePrDialog`, the repo panel's second form, is gone; `meta` may be `null` and
+`buildPrBody` / `prTitle` work without a spec). `ShipView` always had branch → commit → PR. What it lacked was a description of what the branch
 *contains*: the body was the completion summary, which is generated from `run_files` plus the spec
 documents, **before** the commit exists — so a branch carrying earlier commits, hand edits, or work
 from more than one spec got a PR body that described the spec instead of the diff.
@@ -751,8 +947,20 @@ from more than one spec got a PR body that described the spec instead of the dif
   "do not invent changes" is an instruction the model can follow.
 - **Everything is editable before it is sent.** Touching the body stops it re-deriving.
 - It warns when `origin/HEAD` is unset (the base is a guess, so the file list may be wrong) and
-  when the working tree is dirty (those changes are *not* in the description).
-- Rendered inside Ship, only once there is an origin remote and `gh` is signed in.
+  when the working tree is dirty (those changes are *not* in the description). "No commits
+  ahead" is a visible sentence, not a tooltip on a disabled button.
+- **Base selection** (`BranchCombobox`) lives here and the diff follows the chosen base; an
+  explicit `base` is sent to `createPr` only when the user picks one. A draft checkbox sits beside
+  it. Optional props `bare`, `primary`, `refreshKey` let Ship's stepper decide the chrome and
+  which button is filled.
+- Needs an origin remote and `gh` signed in; without them the step says so.
+
+**Repository** (`sidebar/SourceControlView.tsx`, the `repo` overlay opened from the status bar's
+branch) leads with what only it does: sync (pull / push / fetch), branches (switch / create),
+pull requests (list, *New PR* → `PrComposer` inline, merge confirmed in place) and the GitHub
+sign-in status. Its working-tree section is the shared `CommitBox` plus a link to Changes — the
+second change list with its own staging and commit flow was removed, so **staging lives only in
+Changes**. One name everywhere: *Repository* (it was also "Source Control" and "repo panel").
 
 ## Text selection
 
@@ -767,10 +975,17 @@ secure-context rules.
 
 ## Quick Start (`views/QuickStart.tsx` + `lib/quickStart.ts`)
 
-The guided first hour. A **full-window mode**, like Zen, rather than a fifth surface: the four are
-singletons you live in, and this is one you finish and leave. Opened from the Home first-run card,
-from ⌘K, and **once, unasked, on a genuinely new install** (`localStorage['octo.quickStartSeen']`
-— an onboarding screen that reappears is one people learn to dismiss without reading).
+**The setup checklist, and nothing else.** A **full-window mode**, like Zen, rather than a
+surface: the surfaces are singletons you live in, and this is one you finish and leave. Opened
+from Home's install strip, from ⌘K, and **once, unasked, on a genuinely new install**
+(`localStorage['octo.quickStartSeen']` — an onboarding screen that reappears is one people learn
+to dismiss without reading). Open it with `openQuickStart()` (`stores/quickStartDock.ts`), not
+`setQuickStart(true)` — see the dock below.
+
+It used to carry five sections (checklist, loop cards, the guide index, eight tips, a skill
+workshop) and overlapped Learn, which re-rendered the checklist. The loop cards, tips, guide index
+and *Sharpen your own skills* moved to **Learn** (`views/LearnReference.tsx`); Quick Start keeps
+the verified steps plus one line on what the loop is.
 
 Because it covers the whole window, **its header strip *is* the title bar** — `titlebar-drag`,
 52px, with a `w-16` spacer for the traffic lights and `titlebar-nodrag` on every button, exactly as
@@ -779,34 +994,26 @@ native drag region, so a close button merely floated over that area looks clicka
 nothing — macOS swallows the click as a window drag. Escape is handled here on the **capture**
 phase, so leaving does not also close whatever sits behind it.
 
-There are three ways out — *I know Octo — skip this* in the header, the `×`, and *Start building*
-at the end of the page — because reaching the bottom of a guide and having to hunt back up for the
-exit is its own small insult.
-
-Five sections (the checklist state is read through `lib/useSetupSteps.ts`, which the guides share):
-
-- **Set up** — `buildSteps` reads the same state the rest of the app reads: workspace root, the
-  backend and whether it is actually usable (CLI detected, or an API key stored), agent/skill
-  counts, filled steering docs, specs, enabled trackers. Every step is **verified, never asserted**,
-  because a checklist that tells someone to open a workspace they already have open is one they
-  stop reading. Each unfinished step carries the action that finishes it.
-  `steeringFilled` is the subtle one: the bundled steering docs are seeded as scaffolds, so it
+- **Steps are verified, never asserted.** `buildSteps` reads the same state the rest of the app
+  reads (the checklist state goes through `lib/useSetupSteps.ts`, which the guides share and which
+  recomputes on a language change): the folder, the backend and whether it is actually usable (CLI
+  detected, or an API key stored), **Octo's own library** (`hasBundledLibrary` — the format skills
+  by name, not "any agent or skill", since those are also read from `~/.claude`), filled steering
+  docs, specs, enabled trackers. A checklist that tells someone to open a folder they already have
+  open is one they stop reading. Each unfinished step carries the action that finishes it.
+- **Three steps are required; the meter counts only those.** Open a folder, connect Claude,
+  install the defaults. Steering and a first spec are tagged *recommended*, a tracker *optional*
+  (`Step.tag`), in a separate uncounted group — the old meter said "3 of 5" over six rows and
+  required work that cannot be finished in one sitting.
+- `steeringFilled` is the subtle one: the bundled steering docs are seeded as scaffolds, so it
   strips headings, italic prompts and empty `- **Label**:` bullets and asks whether anything is
-  left — counting a scaffold as done would tick the highest-leverage step for a workspace where
+  left — counting a scaffold as done would tick the highest-leverage step for a folder where
   nobody has written a word.
-- **How the loop works** — three cards, the SDD stages.
-- **Guides** — the start path as numbered cards (with the same verified checks) and the how-tos by
-  area, plus the EN/ES toggle. Opening one leaves Quick Start and opens the guide overlay, since a
-  guide's *Take me there* is about the app behind. See *Guides* below.
-- **Tips** — deliberately specific to how *this app* behaves (steering is prepended to every run;
-  waves are parallel so their files must be disjoint; a criterion without `SHALL` is invisible).
-  Rendered through `<Markdown>` because they name files and task lines.
-- **Sharpen your own skills** — points Claude at the user's installed skills with
-  `SKILL_REVIEW_SYSTEM` (Anthropic's skill-authoring rules, plus the two constraints specific to
-  Octo: the body is injected verbatim so length is a real cost, and the front-matter `description`
-  is what routing scores against). It reads the repo, judges whether the advice is true *here*, and
-  rewrites the file in place. Octo's own bundled skills are excluded — the next library upgrade
-  rewrites any default the user never edited, so improving them would just be undone.
+- **A step that sends you elsewhere leaves a way back.** Steps that navigate (Settings, Steering,
+  Home, Tickets) do not close Quick Start: `useQuickStartDock.away` swaps the full-window view for
+  a bottom-centre pill — *Back to Quick Start · n of 3* — with a close button. Nothing in that
+  store is persisted. *Start one* opens Home's *Make a plan* requirement box (`focusComposer()`).
+- Steps and `TIPS` are `{en, es}` pairs.
 
 ## Guides (`guides/` + `lib/guides.ts` + `views/GuideView.tsx`)
 
@@ -827,20 +1034,28 @@ rather than in either project.
   with no spec open lands on Home.
 - **`check`** is a Quick Start `StepId` (same `satisfies` guard). A guide carrying one shows
   *Done in this workspace* only when `buildSteps` says so — the same rule as the checklist.
-- **Entry points** — the `?` in `CommandBar` opens the guide for the screen on display
+- **Entry points** — **Guides** in `CommandBar` opens the guide for the screen on display
   (`currentGoto` → `guidesFor`: exact match, then any guide on the same surface, then the first
-  start guide); ⌘K lists every guide *once you type* (thirty rows would bury the commands); Quick
-  Start's Guides section. `GuideView` is an overlay: index on the left, the guide on the right,
-  *Take me there* + *Next* at the end.
+  start guide); ⌘K lists the guides for the current screen before anything is typed and every
+  guide once you type; Learn's guide index. `GuideView` renders in the **non-modal** guide
+  overlay (docked right, no scrim): *Take me there* navigates and leaves the guide open beside
+  the screen it explains (`goTo` closes any *other* overlay), with *Next* at the end.
 - **Rendering** goes through `<Markdown>`, so the trust-boundary overrides apply even though the
   text is ours. The site renders with the same rules (`website/src/lib/guides.ts`).
-- **Languages** — `en` and `es`, same ids and same structural front matter. UI labels stay in
-  English in both (the app's UI is English), except where the app itself is Spanish (Home's
-  *Entrada*, *Plan rápido*). `npm run guides -- --check` fails on a guide missing in one language,
+- **Languages** — `en` and `es`, same ids and same structural front matter. The interface is
+  bilingual too (`lib/i18n.ts`), so a guide cites a label in its own language where the app
+  translates it; domain words (Requirements, Plan, Build, Ship…) are the same in both. `npm run guides -- --check` fails on a guide missing in one language,
   mismatched front matter, an unknown `goto`/`check`, duplicate positions, or raw HTML. It cannot
   tell a stale translation from a current one — edit both files in the same change.
 
 **A guide is documentation**: change the UI it describes, update the guide in the same change.
+
+**Place names.** `guides/guides.ts` also exports `GOTO_PLACE` — what a reader is told a `goto`
+is called (`activity:runs` → *Panel › Runs*; the ids kept their old spelling because
+`lib/guides.ts` type-checks them against `ActivityTab`, and they land correctly through the
+store's redirect) — and `STALE_PLACES`, names that no longer exist (*Activity › Runs*…).
+`scripts/guides-check.mjs` prints the real place in its index and **warns** on a stale name in a
+guide's prose; it is a warning, not a failure.
 
 **Destinations.** A guide's `goto` is `home`, `spec:<stage>`, `activity:<tab>`, `library:<section>`
 or `side:<explorer|changes>` — the last two open a side view (`goTo` only calls `showSide` when
@@ -858,7 +1073,7 @@ because unlike Quick Start it is somewhere you come back to.
   bug, work from tickets, teach Claude the project, run tasks in parallel, review & ship,
   automate, show me around. Each is a **path of guide ids** (title, summary and `check` come from
   the guide — never restated), each step with the action that performs it (`goto`, composer,
-  pick a workspace, seed defaults, a shell terminal, the Travel Display); **examples** shaped the
+  pick a folder, install the defaults, a shell terminal, the Travel Display); **examples** shaped the
   way Octo parses them (a brief that routes as a bugfix, a steering doc, an agent whose
   description will not hijack routing, a two-wave `tasks.md`, a hook JSON) that go to Home's
   composer or the clipboard; and **one Claude action** with a prompt that reads the repository
@@ -867,8 +1082,17 @@ because unlike Quick Start it is somewhere you come back to.
   free; Enter picks the best match. **Ask Claude** is the explicit second step: the question goes
   to the Assistant with `questionContext` (what Octo is, the guide index, the bodies of the matched
   intent's guides) as `pendingContext`.
-- A **setup strip** shows Quick Start's verified steps (`useSetupSteps`) so the dashboard says
-  where you are before suggesting where to go.
+- A one-line **setup status** — *Setup n of 3 — continue in Quick Start* (`useSetupSteps`) —
+  links to Quick Start instead of repeating its checklist.
+- **`LearnReference.tsx`** holds what left Quick Start: the three loop cards, the guide index
+  (start path as numbered cards with the same verified checks, how-tos by area, the EN/ES
+  toggle), the tips — deliberately specific to how *this app* behaves, rendered through
+  `<Markdown>` because they name files and task lines — and **Sharpen your own skills**, which
+  points Claude at the user's installed skills with `SKILL_REVIEW_SYSTEM` (Anthropic's
+  skill-authoring rules plus the two constraints specific to Octo: the body is injected verbatim
+  so length is a real cost, and the front-matter `description` is what routing scores against)
+  and rewrites them in place. Octo's own bundled skills are excluded — the next library upgrade
+  rewrites any default the user never edited.
 - `intentSteps` drops a step whose guide id does not exist — `npm run guides` cannot see this file.
 
 ## Stage briefing (`views/StageBriefing.tsx`)
@@ -894,17 +1118,19 @@ makes and renders it where the decision lands.
 
 ## Which view a document opens on (`defaultViewFor` in `SpecFlow`)
 
-Resolved **once per document**, the first time it is shown, and latched into the `views` map:
+Resolved the first time a document is shown and latched into the `views` map (keyed by
+`SpecDocFile`, so each document remembers its own view):
 
 | Document | Opens on | Why |
 |---|---|---|
-| empty | `edit` | specs no longer start from a template, so a new one has nothing to read — landing on a reading view means looking at an empty-state card and then hunting for the way to type |
-| has `SHALL` criteria | `review` | the question these documents exist to answer: is every criterion covered / can this be planned |
-| has content, no `SHALL` | `source` | Review groups acceptance criteria, and with none to group it is an empty panel — a document imported from a ticket is exactly this case |
-| `tasks.md` | `source` | a list to execute, not a document to review |
+| empty | `edit` | specs no longer start from a template, so a new one has nothing to read — under the `EmptyDocCard` with the brief |
+| has content | `review` | the question these documents exist to answer: is every criterion covered / can this be planned. Without `SHALL` criteria the same slot shows the section cards and is labelled *Preview* |
+| `tasks.md` | `edit` | a list to execute, not a document to review — its reading view is the task board |
 
 It has to be latched rather than derived: the default for an empty document is Edit, and a derived
 one would stop being empty at the first keystroke and close the editor under the user's hands.
+**One exception:** when this spec's draft run for the document finishes, the latch is re-resolved
+— otherwise a document Claude just wrote stays in Edit as raw markdown.
 
 ## Format check (`lib/formatCheck.ts`)
 
@@ -919,9 +1145,11 @@ and returns findings split by `fixable`: violations with exactly one correct ans
 affected-files table, duplicate task ids) versus the ones needing judgement (a criterion that
 isn't EARS, untestable wording, an orphan story, a dependency on a task nobody defines).
 
-`FormatStrip` in `SpecFlow` renders it above the gate bar, hidden while the document is still an
-untouched template. **Fix with Claude** feeds `fixInstructions(report)` — the concrete list — into
-a normal `draftSpecDoc({ feedback })` revision.
+`SpecFlow` shows it as **one line in the gate bar** (`N format issues · show`, expanding to the
+list) — it used to be a second coloured strip with its own button. *Improve with Claude ▾ › Fix
+format (n)* feeds `fixInstructions(report)` — the concrete list — into a normal
+`draftSpecDoc({ feedback })` revision. Finding messages stay English in both languages, because
+that same text is what is sent to Claude.
 
 This is deliberately not a hook. `file-save-in-app` fires from `writeSpecFile`, i.e. after the
 400 ms editor autosave and **never** after a Claude draft (hook runs write through the CLI
@@ -1039,7 +1267,7 @@ pass, which is why it runs with `securityLevel: 'strict'`. See
 - `markdown.ts` / `prism.ts` / `fileLang.ts` / `syntaxThemes.ts` — rendering + highlighting.
   Two syntax palettes, deliberately: the **file viewer** (`.code-view`) uses the theme the user
   picks in Appearance (`--syn-*` from `themeToCssVars`), while **markdown code blocks and the spec
-  editor / Source view** (`.md-code`, `.octo-editor`) are painted from the app's own theme tokens.
+  editor** (`.md-code`, `.octo-editor`) are painted from the app's own theme tokens.
   Those were a hardcoded Material palette — a rainbow belonging to no theme, and light-on-light in
   Daylight; markdown source now marks *structure* (headings and bold as strong ink, emphasis dim,
   list markers and links/code in accent) in whatever palette is active.
@@ -1059,11 +1287,12 @@ spec, grouped by kind: wave columns for task execution plus one labeled swimlane
 
 ## Zen — the reading mode (`views/ZenReader.tsx` + `lib/zenDoc.ts`)
 
-Source, Cards and Review each answer a question *about* a document. **Zen answers none**: it is
+Edit and Review each answer a question *about* a document. **Zen answers none** (the toolbar's
+**Read** button opens it): it is
 the document, for a human who has to read it and decide. So it is a `fixed inset-0 z-[60]` layer
 that takes the whole window — the spec flow stays mounted underneath and comes back exactly as it
-was on **Esc** — and it drops every piece of chrome the reading does not need: file tabs, the spec
-strip, the phase chips, the view switcher, the gate bar.
+was on **Esc** — and it drops every piece of chrome the reading does not need: the header's step
+row, the toolbar, the gate bar.
 
 Reached from the **Zen button** in the doc tools row, **⌘⇧Z** (not bound while the view is `edit`,
 where the same chord is the textarea's redo) and ⌘K → *Read in Zen*. State is `ui.zenOpen`.
@@ -1100,7 +1329,7 @@ left spacer for the macOS traffic lights, `titlebar-nodrag` on the controls.
 
 ## Review — the plan against the criteria (`views/SpecReview.tsx`)
 
-The third document view, and the default one for `plan.md`. Source and Cards each show **one**
+The non-edit view of `plan.md`, and its default once drafted. An editor shows **one**
 document, which is the wrong shape for the question a reviewer actually has: *is every criterion
 handled, and by what?* Review puts the acceptance criteria on the left and the plan on the right,
 and selecting a criterion pulls its part of the plan forward — matching sections keep an accent
@@ -1162,26 +1391,28 @@ this" stops being a finding (`storyMode` in `ReqReview`).
 The step between the requirements and the plan, modelled on Cursor's plan mode: **ask before you
 draft**. `QuestionsView` renders in two variants —
 
-- **`variant="stage"`** — a panel inside the **Plan stage**, reached by its `Clarify` sub-tab (the
-  same pattern as Ship inside Build). Approving the Requirements gate lands here rather than on
-  `plan.md`, unless `## Resolved Decisions` already exists. Its footer is the flow: *Skip to plan*
-  or **Apply N decisions → Plan**, which writes the decisions and, if `plan.md` is still a stub,
-  starts the plan draft (with `noStops`, since the user just had their round).
-- **`variant="overlay"`** — the slide-over (`kind: 'questions'`), still reachable from the spec
-  menu when the spec is on the Requirements phase.
+- **`variant="stage"`** — the **Clarify step** of the spec's step row. Approving the Requirements
+  gate lands here **only when there are open questions**; with none it goes straight to Plan. One
+  footer button says what it does — **Apply N decisions and draft the plan** (or *…and open the
+  plan* when `plan.md` already exists, *Go to Plan* with nothing to apply) — which writes the
+  decisions and, if `plan.md` is empty, starts the plan draft (with `noStops`, since the user just
+  had their round). *Find open decisions* appears once: in the empty state, or as *Find more* in
+  the header when questions exist. The five-buttons-for-three-actions empty stop is gone.
+- **`variant="overlay"`** — the slide-over (`kind: 'questions'`), reachable from the spec's `⋯`
+  while Requirements is not approved yet (the Clarify step unlocks on approval).
 
 Both render every question as a card with **pre-loaded options** as one-click chips (`1`–`9`
 answer the first open question from the keyboard), plus *Other…* for free text and *Ask Claude*,
 which — when options exist — must pick one of them and say why. **Find open decisions**
 (`surfaceQuestions` in `lib/specQuestions.ts`) generates the questions; a plan run that came back
-with questions instead of a plan flips the Plan stage to Clarify on its own.
+with questions instead of a plan moves the spec to the Clarify step, with a strip saying why.
 
 `QuestionsView` manages the requirement file's `## Open Questions`
 — stream a suggested answer, edit, resolve, reopen, delete; **Apply to requirements** folds the
 Q&A into `## Resolved Decisions` (see [`data-model.md`](./data-model.md#open-questions-format)).
-The Spec flow's overflow menu has **Find open decisions**, which runs the same generation pass from
+The Spec flow's `⋯` menu has **Find open decisions**, which runs the same generation pass from
 either doc stage and then routes the user to whichever surface fits — the overlay while the spec is
-still on Requirements, the Plan stage's Clarify tab afterwards.
+still on Requirements, the Clarify step afterwards.
 
 ## Keeping open editors in sync with agent writes
 
@@ -1196,7 +1427,54 @@ edit is never clobbered. Apply the same pattern to any new viewer that shows an 
   rather than mutating local state optimistically — disk is the source of truth.
 - A viewer that displays an agent-writable file should reload it on Claude run completion.
 - New detail views = a new `Overlay` kind (in `ui.ts`) + a case in `OverlayPanel`.
-- New config surfaces = a new `LibrarySection` + a section in `LibrarySurface` (+ a
-  `CommandPalette` entry so ⌘K can reach it). Think twice before adding a fifth surface.
-- Run indicators outside Activity must stay *views* (a pill, a badge, a chip that deep-links),
+- New config surfaces = a new `LibrarySection` in `LIBRARY_SECTIONS` + `LIBRARY_LABEL` + a section
+  in `LibrarySurface`; ⌘K picks it up from the array. Think twice before adding another surface.
+- Run indicators outside the panel's Runs tab must stay *views* (a pill, a badge, a chip that deep-links),
   never a second list of runs.
+
+## Shared interaction helpers
+
+Small pieces every surface uses, so the same thing behaves the same everywhere:
+
+- **`lib/shortcut.ts`** — `isMod(e)` is the one definition of the app shortcut modifier: ⌘ alone
+  on macOS, Ctrl elsewhere and never while focus is inside a terminal pane. Global handlers used
+  to test `metaKey || ctrlKey`, which made Ctrl-K / Ctrl-J / Ctrl-W / Ctrl-E fire inside a shell.
+  `isEditable(target)` is the "is the user typing" test: Escape in a field blurs it before a second
+  Escape closes the overlay, and ⌘⇧Z (Zen) never takes redo away from a text field. `SpecFlow`'s
+  own shortcuts (⌘E, ⌘⇧Z) additionally require the spec to be what is on screen — the component
+  stays mounted behind Home and behind editor tabs.
+- **`components/ConfirmButton.tsx`** — the in-place confirmation for anything irreversible (merge a
+  PR, delete a hook / spec / steering doc / agent / skill, remove a tracker, clear the API key,
+  reset routing settings, Stop all, end a Claude terminal session, clear the conversation). Two
+  flows keep their own in-place confirm because they need a cancel hook it does not have: Home's
+  bulk-delete bar and the spec `⋯` menu's *Delete spec*. First click swaps the button for one sentence
+  naming what is lost + the real action + Cancel (focused). There is no `window.confirm` left in
+  `src/`; don't add one.
+- **`lib/i18n.ts`** — the interface language is the same en/es switch the guides follow
+  (`ui.guideLang`). Strings are written in place as a pair: `const t = useT()` →
+  `t('Retry', 'Reintentar')` in components, `tr(en, es)` outside React. No key dictionary on
+  purpose. Domain words stay untranslated in both languages (spec, Requirements, Plan, Build, Ship,
+  PR, wave, agent, skill, hook, steering). Every surface is migrated; new strings must use it.
+  Rules that are easy to break:
+  - **Never translate what is sent to Claude or written to disk** — prompts, system text, spec
+    files, commit messages, PR bodies, run titles persisted to history, `formatCheck` findings.
+  - **A label table in a module is a pair, not a string.** `tr()` reads the language when called,
+    so a top-level `const LABELS = {…}` built with it would freeze in the startup language. Tables
+    are `{en, es}` / `[en, es]` pairs resolved at render (`GROUP_META` in `graphModel.ts`,
+    `KIND_META`, the `ui` store's `*_LABEL` maps, `TIPS`) or getters (`REASON_LABEL`,
+    `ROUTABLE_ACTIONS`, `THEME_SLOTS`).
+  - **`lib/agentRouter.ts` must not import `i18n`.** `npm run routes` loads it under plain Node,
+    and `i18n` pulls in the `ui` store.
+  - The Assistant's welcome line is identified by `WELCOME_ID` (`stores/chat.ts`) and translated
+    where it is rendered (`ChatPanel`); the stored content is only the English fallback.
+    `lib/bridge.ts` exposes `staleBridge()` for the same reason — call it at render, not the
+    `STALE_BRIDGE` constant.
+  - The Travel Display reads the language at startup and does not follow a switch made in the
+    main window until it is reopened. `SEVERITY_META` labels in `codeReview.ts` (Blocker / Major /
+    Minor / Nit) stay English: they are also written into the GitHub review body.
+- **`FileViewer`**: the button that opens the diff tab is labelled *Diff*, and a read error offers
+  **Retry** instead of replacing the tab with a dead end.
+- **Run errors are surfaced where the user is.** `orchestrator.finishRun(id, 'error', message)`
+  keeps the message on the `FinishedRun`; the spec stage shows a failed draft as a strip above the
+  document (with *See the run* / *Open Settings*) instead of leaving it in a closed Assistant, and
+  the drafting banner has its own **Stop**.

@@ -1,5 +1,6 @@
 import type { FileAuthor, SpecMeta } from '../../electron/shared/types';
 import type { ChangedFile } from '../stores/git';
+import { tr } from './i18n';
 
 /**
  * The working tree grouped by **what produced each change**. A group is one
@@ -25,14 +26,25 @@ export interface ChangeGroup {
 /** `specId → taskId → description`, read from each spec's tasks.md. */
 export type TaskTitles = Record<string, Record<string, string>>;
 
-const KIND_LABEL: Record<string, string> = {
-  task: 'Task run',
-  refine: 'Refine',
-  polish: 'Polish',
-  review: 'Code review',
-  hook: 'Hook',
-  chat: 'Assistant',
-};
+/** Read at call time, so the group titles follow the interface language. */
+function kindLabel(kind: string): string | undefined {
+  switch (kind) {
+    case 'task':
+      return tr('Task run', 'Run de tarea');
+    case 'refine':
+      return tr('Refine', 'Refinado');
+    case 'polish':
+      return tr('Polish', 'Pulido');
+    case 'review':
+      return tr('Code review', 'Code review');
+    case 'hook':
+      return 'Hook';
+    case 'chat':
+      return 'Assistant';
+    default:
+      return undefined;
+  }
+}
 
 export function groupByTask(
   files: ChangedFile[],
@@ -47,17 +59,17 @@ export function groupByTask(
     const specName = spec ? spec.name || spec.id : (a?.spec_id ?? null);
     let key = '';
     let id = '';
-    let title = 'Edited by hand';
+    let title = tr('Edited by hand', 'Editado a mano');
     if (a?.task_id && a.spec_id) {
       key = `task:${a.spec_id}:${a.task_id}`;
       id = a.task_id;
       title = titles[a.spec_id]?.[a.task_id] ?? specName ?? a.task_id;
     } else if (a?.spec_id) {
-      const what = KIND_LABEL[a.kind ?? ''] ?? a.kind ?? a.source;
+      const what = kindLabel(a.kind ?? '') ?? a.kind ?? a.source;
       key = `spec:${a.spec_id}:${what}`;
       title = `${specName} · ${what}`;
     } else if (a) {
-      const what = KIND_LABEL[a.kind ?? ''] ?? (a.source === 'chat' ? 'Assistant' : (a.kind ?? a.source));
+      const what = kindLabel(a.kind ?? '') ?? (a.source === 'chat' ? 'Assistant' : (a.kind ?? a.source));
       key = `run:${what}`;
       title = what;
     }

@@ -6,6 +6,34 @@ import { parseZenDoc, type ZenMark, type ZenSection } from '../../lib/zenDoc';
 import { reviewRequirements } from '../../lib/reqReview';
 import type { SpecDocFile } from '../../lib/specActions';
 import type { SpecMeta } from '../../../electron/shared/types';
+import { useUi } from '../../stores/ui';
+import { tr, useT, type Translate } from '../../lib/i18n';
+
+/**
+ * The gutter is where every id first appears, so it is also where each kind of
+ * id explains itself. Anything the gutter shows that is not one of these
+ * (a section number, `vague`) needs no gloss and gets no tooltip.
+ */
+function jargonTitle(text: string, t: Translate): string | undefined {
+  const ac = /^AC-(\d+)/.exec(text);
+  if (ac)
+    return t(
+      `Acceptance criterion number ${ac[1]}, from the requirements document.`,
+      `El criterio de aceptación número ${ac[1]}, del documento de requirements.`
+    );
+  const us = /^US-(\d+)/.exec(text);
+  if (us)
+    return t(
+      `User story number ${us[1]}: who wants what, and why.`,
+      `La historia de usuario número ${us[1]}: quién quiere qué, y para qué.`
+    );
+  if (/^wave\b/i.test(text))
+    return t(
+      'A wave is a group of tasks that can run in parallel; waves run in order.',
+      'Una wave es un grupo de tareas que pueden correr en paralelo; las waves corren en orden.'
+    );
+  return undefined;
+}
 
 /**
  * **Zen** — the reading mode for `requirements.md` and `plan.md`.
@@ -72,6 +100,9 @@ export function ZenReader({
   const [active, setActive] = useState<string | null>(null);
   const [contentsOpen, setContentsOpen] = useState(false);
   const [approving, setApproving] = useState(false);
+  const t = useT();
+  // The gutter marks are built inside a memo, so the language is a dependency.
+  const lang = useUi((s) => s.guideLang);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -85,18 +116,19 @@ export function ZenReader({
     try {
       const r = reviewRequirements(content, files.plan, files.tasks);
       for (const s of r.stories) {
-        if (!s.criterionIds.length) map.set(s.id, { sub: 'no criterion', tone: 'decide' });
+        if (!s.criterionIds.length) map.set(s.id, { sub: tr('no criterion', 'sin criterio'), tone: 'decide' });
       }
       for (const c of r.criteria) {
-        if (c.vague.length) map.set(c.id, { sub: 'vague', tone: 'decide' });
-        else if (!c.storyId) map.set(c.id, { sub: 'no story', tone: 'decide' });
+        if (c.vague.length) map.set(c.id, { sub: tr('vague', 'vago'), tone: 'decide' });
+        else if (!c.storyId) map.set(c.id, { sub: tr('no story', 'sin historia'), tone: 'decide' });
         else map.set(c.id, { sub: c.storyId });
       }
     } catch {
       // A document too malformed to review still has to be readable.
     }
     return map;
-  }, [file, content, files.plan, files.tasks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, content, files.plan, files.tasks, lang]);
 
   const markFor = useCallback((id: string) => marks?.get(id), [marks]);
   const doc = useMemo(() => parseZenDoc(content, { markFor }), [content, markFor]);
@@ -220,7 +252,9 @@ export function ZenReader({
 
         <div className="titlebar-nodrag ml-auto flex items-center gap-5 shrink-0">
           <div className="hidden lg:flex items-center gap-2.5">
-            <span className="font-mono text-[10px] tracking-[0.12em] text-ink-600">MEASURE</span>
+            <span className="font-mono text-[10px] tracking-[0.12em] text-ink-600">
+              {t('MEASURE', 'ANCHO')}
+            </span>
             {(['comfort', 'wide'] as Measure[]).map((m) => (
               <button
                 key={m}
@@ -230,23 +264,26 @@ export function ZenReader({
                   measure === m ? 'text-ink-100' : 'text-ink-600 hover:text-dim'
                 )}
               >
-                {m === 'comfort' ? 'Comfortable' : 'Wide'}
+                {m === 'comfort' ? t('Comfortable', 'Cómodo') : t('Wide', 'Amplio')}
               </button>
             ))}
           </div>
           <button
             onClick={() => setFocus((f) => !f)}
-            title="Dims every section but the one you are reading"
+            title={t(
+              'Dims every section but the one you are reading',
+              'Atenúa todas las secciones menos la que estás leyendo'
+            )}
             className={cn(
               'text-[11.5px] transition',
               focus ? 'text-accent-text' : 'text-ink-600 hover:text-dim'
             )}
           >
-            {focus ? 'Focus on' : 'Focus off'}
+            {focus ? t('Focus on', 'Foco activado') : t('Focus off', 'Foco desactivado')}
           </button>
           <button
             onClick={onClose}
-            title="Leave zen  (Esc)"
+            title={t('Leave zen  (Esc)', 'Salir de zen  (Esc)')}
             className="flex items-center gap-1.5 font-mono text-[10.5px] text-ink-600 hover:text-dim transition"
           >
             <X size={12} />
@@ -258,7 +295,9 @@ export function ZenReader({
       <div className="flex-1 min-h-0 flex">
         {/* The spine — where you are, and how far is left. */}
         <div className="hidden xl:flex w-[252px] shrink-0 flex-col pl-8 pt-9">
-          <div className="font-mono text-[10px] tracking-[0.14em] text-ink-600 mb-4">CONTENTS</div>
+          <div className="font-mono text-[10px] tracking-[0.14em] text-ink-600 mb-4">
+            {t('CONTENTS', 'CONTENIDO')}
+          </div>
           {/* `pl-3 -ml-3` keeps the active tick inside the scroll box: it sits 12px
               left of the row, and an overflow container would otherwise clip it. */}
           <div className="flex flex-col overflow-y-auto min-h-0 pl-3 -ml-3">
@@ -294,12 +333,12 @@ export function ZenReader({
           <div className="mt-auto pb-7 pt-4">
             <div className="h-px w-[150px] bg-ink-50/[0.07] mb-3" />
             <div className="font-mono text-[10.5px] leading-[1.7] text-ink-600">
-              {doc.stats.sections} sections
-              <br />~{doc.stats.minutes} min read
+              {doc.stats.sections} {t('sections', 'secciones')}
+              <br />~{doc.stats.minutes} {t('min read', 'min de lectura')}
               {doc.stats.open > 0 && (
                 <>
                   <br />
-                  <span className="text-agent-text">{doc.stats.open} still open</span>
+                  <span className="text-agent-text">{doc.stats.open} {t('still open', 'sin resolver')}</span>
                 </>
               )}
             </div>
@@ -313,7 +352,11 @@ export function ZenReader({
                 <ZenRow>
                   <div className="mb-14">
                     <div className="font-mono text-[10.5px] tracking-[0.16em] text-faint mb-4">
-                      {file === 'plan' ? 'TECHNICAL PLAN' : file === 'tasks' ? 'TASKS' : 'REQUIREMENTS'}
+                      {file === 'plan'
+                        ? t('TECHNICAL PLAN', 'PLAN TÉCNICO')
+                        : file === 'tasks'
+                          ? t('TASKS', 'TAREAS')
+                          : 'REQUIREMENTS'}
                     </div>
                     {doc.title && (
                       <h1 className="font-display text-[36px] font-semibold leading-[1.14] tracking-[-0.015em] text-ink-50 mb-5">
@@ -347,13 +390,14 @@ export function ZenReader({
                   <div className="flex items-center gap-5 flex-wrap">
                     <div>
                       <div className="font-display text-[15px] font-semibold text-ink-200 mb-0.5">
-                        End of {fileName}
+                        {t('End of', 'Fin de')} {fileName}
                       </div>
                       <div className="font-mono text-[11px] text-faint">
-                        {doc.stats.sections} sections
-                        {doc.stats.criteria > 0 && ` · ${doc.stats.criteria} criteria`}
-                        {doc.stats.tasks > 0 && ` · ${doc.stats.tasks} tasks`}
-                        {doc.stats.open > 0 && ` · ${doc.stats.open} open`}
+                        {doc.stats.sections} {t('sections', 'secciones')}
+                        {doc.stats.criteria > 0 &&
+                          ` · ${doc.stats.criteria} ${t('criteria', 'criterios')}`}
+                        {doc.stats.tasks > 0 && ` · ${doc.stats.tasks} ${t('tasks', 'tareas')}`}
+                        {doc.stats.open > 0 && ` · ${doc.stats.open} ${t('open', 'abiertos')}`}
                       </div>
                     </div>
                     <div className="ml-auto flex items-center gap-2">
@@ -361,13 +405,19 @@ export function ZenReader({
                         onClick={onClose}
                         className="px-3.5 py-2.5 rounded-lg text-[13px] text-faint hover:text-ink-100 hover:bg-ink-50/[0.05] transition"
                       >
-                        Back to editor
+                        {t('Back to editor', 'Volver al editor')}
                       </button>
                       {gate && (
                         <button
                           onClick={approve}
                           disabled={!!gate.blocked || approving}
-                          title={gate.blocked ?? `Marks ${fileName} approved and opens ${gate.next}`}
+                          title={
+                            gate.blocked ??
+                            t(
+                              `Marks ${fileName} approved and opens ${gate.next}`,
+                              `Marca ${fileName} como aprobado y abre ${gate.next}`
+                            )
+                          }
                           className={cn(
                             'flex items-center gap-2 px-4 py-2.5 rounded-lg text-[13px] font-semibold transition',
                             gate.blocked
@@ -375,7 +425,7 @@ export function ZenReader({
                               : 'bg-accent text-accent-fg hover:brightness-110'
                           )}
                         >
-                          {approving ? 'Approving…' : gate.label}
+                          {approving ? t('Approving…', 'Aprobando…') : gate.label}
                           <ArrowRight size={13} />
                         </button>
                       )}
@@ -406,12 +456,14 @@ function ZenRow({
   mark?: { label: string; sub?: string; tone: 'default' | 'decide' };
   children: React.ReactNode;
 }) {
+  const t = useT();
   return (
     <div className="zen-row">
       <div className="zen-gutter">
         {mark && (
           <>
             <span
+              title={jargonTitle(mark.label, t)}
               className={cn(
                 'font-mono text-[11px]',
                 mark.tone === 'decide' ? 'text-agent-text' : 'text-faint'
@@ -421,6 +473,7 @@ function ZenRow({
             </span>
             {mark.sub && (
               <span
+                title={jargonTitle(mark.sub, t)}
                 className={cn(
                   'zen-sub font-mono text-[9.5px]',
                   mark.tone === 'decide' ? 'text-agent-text/70' : 'text-ink-600'
@@ -446,6 +499,7 @@ function Section({
   dim: boolean;
   innerRef: (el: HTMLElement | null) => void;
 }) {
+  const t = useT();
   return (
     <section
       ref={innerRef}
@@ -455,7 +509,7 @@ function Section({
       <ZenRow
         mark={{
           label: section.number,
-          sub: section.tone === 'decide' ? 'for you' : undefined,
+          sub: section.tone === 'decide' ? t('for you', 'para vos') : undefined,
           tone: section.tone,
         }}
       >

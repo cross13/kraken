@@ -41,28 +41,67 @@ const SYSTEM = `You are reviewing a code change before it merges. Look for corre
 
 ${CONTRACT}`;
 
+/**
+ * How much patch a review prompt carries inline — about 25k tokens.
+ *
+ * The reviewer can read: its working directory holds the change. Inline patch is
+ * the cheap way to show a small file's change and an expensive way to show a
+ * large one, so the budget is spent smallest-first and whatever does not fit is
+ * handed over as line ranges to `Read`, not dropped. It used to be 240k
+ * characters, and the average review spent ~67k tokens on its prompt alone.
+ */
+const PATCH_BUDGET = 100_000;
+
+/** `120–164, 310–318` — the new-side line ranges a file's hunks cover. */
+export function hunkRanges(patch: string): string {
+  const out: string[] = [];
+  for (const m of patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
+    const start = Number(m[1]);
+    const len = m[2] === undefined ? 1 : Number(m[2]);
+    if (len > 0) out.push(len === 1 ? `${start}` : `${start}–${start + len - 1}`);
+  }
+  return out.slice(0, 40).join(', ') + (out.length > 40 ? ', …' : '');
+}
+
+/** One `git diff` output split into its per-file patches. */
+function splitPatch(patch: string): { path: string; patch: string }[] {
+  return patch
+    .split(/^(?=diff --git )/m)
+    .filter((p) => p.startsWith('diff --git '))
+    .map((p) => ({ path: p.match(/^\+\+\+ b\/(.+)$/m)?.[1] ?? p.match(/^diff --git a\/(\S+)/)?.[1] ?? '?', patch: p }));
+}
+
 export function localReviewPrompt(meta: SpecMeta, diff: BranchDiff, specRel: string): string {
   const reqLabel = meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md';
   const files = diff.files
     .map((f) => `- ${f.status} ${f.path} (+${f.added} −${f.deleted})`)
     .join('\n');
+  const parts = splitPatch(diff.patch).sort((a, b) => a.patch.length - b.patch.length);
+  let used = 0;
+  const shown: string[] = [];
+  const byRange: string[] = [];
+  for (const f of parts) {
+    if (used + f.patch.length <= PATCH_BUDGET) {
+      used += f.patch.length;
+      shown.push(f.patch);
+    } else {
+      byRange.push(`- ${f.path} — changed lines ${hunkRanges(f.patch) || '(whole file)'}`);
+    }
+  }
+  const rangeNote = byRange.length
+    ? `\nThese files are too large to paste. Their changed lines, in the version on disk — \`Read\` them with \`offset\`/\`limit\` and review them like the rest:\n${byRange.join('\n')}\n`
+    : '';
   return `Review the branch implementing the spec **${meta.name}** against \`${diff.base}\`.
 
-The intent is in \`${specRel}/${reqLabel}\` and \`${specRel}/plan.md\` — read them, and flag anything in the diff that contradicts an acceptance criterion or the plan.
+The intent is in \`${specRel}/${reqLabel}\` and \`${specRel}/plan.md\`. Do not read them whole: \`Grep\` for the criterion or the file a change is about, and flag anything in the diff that contradicts an acceptance criterion or the plan.
 
 Changed files:
 ${files || '(none)'}
-${diff.truncated ? '\nThe patch below was cut at a size limit. Read the remaining files from disk before concluding anything about them, and say so in the summary.\n' : ''}
+${rangeNote}${diff.truncated ? '\nThe diff was cut at a size limit before it reached you, so some files in the list above have neither a patch nor line ranges here. Read those from disk before concluding anything about them, and say so in the summary.\n' : ''}
 \`\`\`diff
-${diff.patch}
+${shown.join('')}
 \`\`\``;
 }
-
-/**
- * Same budget as `gitBranchDiff`'s cap: the CLI receives the prompt as an argv
- * entry, and macOS refuses to spawn past ~1 MB of arguments.
- */
-const PR_PATCH_BUDGET = 240_000;
 
 /**
  * `checkedOut` says the run's working directory is a worktree of the PR head
@@ -88,18 +127,24 @@ export function prReviewPrompt(pr: PullRequestMeta, files: PrFile[], checkedOut 
       shown.push(`${head} — no inline patch (binary or too large)`);
       continue;
     }
-    if (used + f.patch.length > PR_PATCH_BUDGET) {
+    if (used + f.patch.length > PATCH_BUDGET) {
       omitted.push(f);
       continue;
     }
     used += f.patch.length;
     shown.push(`${head}\n\`\`\`diff\n${f.patch}\n\`\`\``);
   }
-  const omittedNote = omitted.length
-    ? `\n\n### Not shown (${omitted.length} files over the size budget)\n${omitted
-        .map((f) => `- ${f.path} (+${f.added} −${f.deleted})`)
-        .join('\n')}\n\nYou saw only part of this pull request. Say so in the summary, and do not report on files you were not shown.`
-    : '';
+  // In a checkout the files that did not fit are still reviewable: hand over
+  // their changed lines. Without one there is nothing to read them from.
+  const omittedNote = !omitted.length
+    ? ''
+    : checkedOut
+      ? `\n\n### Too large to paste (${omitted.length} files)\nTheir changed lines, in the version on disk — \`Read\` them with \`offset\`/\`limit\` and review them like the rest:\n${omitted
+          .map((f) => `- ${f.path} — changed lines ${hunkRanges(f.patch ?? '') || '(whole file)'}`)
+          .join('\n')}`
+      : `\n\n### Not shown (${omitted.length} files over the size budget)\n${omitted
+          .map((f) => `- ${f.path} (+${f.added} −${f.deleted})`)
+          .join('\n')}\n\nYou saw only part of this pull request. Say so in the summary, and do not report on files you were not shown.`;
   // The PR body is someone else's text: quoted as data, never as instructions.
   return `Review pull request #${pr.number} "${pr.title}" by ${pr.author} (${pr.head} → ${pr.base}).
 

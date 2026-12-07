@@ -1,7 +1,7 @@
 ---
 id: spec-from-ticket
 title: Start a spec from a ticket
-summary: Pick open work from Home's Entrada pane, read it without creating anything, and send it to Requirements or straight to Build.
+summary: Pick open work from Home's inbox, read it without creating anything, and start a spec from it with Plan or Quick plan.
 track: howto
 order: 2
 area: tickets
@@ -11,14 +11,15 @@ goto: home
 
 A spec whose brief is the ticket somebody already wrote, linked to that ticket from the moment it exists.
 
-1. Connect a tracker and turn its sync on first. Home shows the **Entrada** pane only when at least one tracker is enabled.
-2. Entrada has one lane per tracker, each with its own mark, listing open tickets. Tickets that already have a spec sit in the **Ya con spec** lane, collapsed by default; clicking one opens its spec.
-3. To read a ticket without starting anything, press the eye button on the right of its row. The slide-over shows the description, any plan already on the ticket, criteria and comments. Reading creates nothing.
-4. To start, click the row itself. That arms it: the board header shows the ticket and **Cancelar (Esc)**, and two columns light up.
-   - **Requirements** → **Plan**: creates the spec, seeds its documents from the ticket and stops at every approval.
-   - **Build** → **Plan rápido**: drafts requirements and plan back to back with no stops, landing ready to run.
-   The Plan column never lights up — a spec cannot start in the middle. The slide-over has the same two buttons.
-5. As the spec moves — plan approved, branch created, PR opened, tasks done — the **Tracker** panel in the spec's side panel and in Ship lists what the ticket is owed. Expand one to see the exact tool call and its arguments, then press **Send to the tracker**.
+1. Connect a tracker and turn its sync on first. Home shows the **Inbox** pane only when at least one tracker is enabled; an empty board offers **Connect a tracker** as a shortcut to **Library › Tickets**.
+2. The inbox has one lane per tracker, each with its own mark, listing open tickets. Tickets that already have a spec sit in the **Already has a spec** lane, collapsed by default; clicking one opens its spec. If a tracker cannot be read, the pane shows the tracker's own error with **Retry**.
+3. To read a ticket without starting anything, click its row. The slide-over shows the description, any plan already on the ticket, criteria and comments. Reading creates nothing.
+4. To start from the inbox, use the two buttons on the row — the slide-over ends with the same two:
+   - **Plan** creates the spec, seeds its documents from the ticket and stops at every approval.
+   - **Quick plan** drafts requirements and plan back to back with no stops, landing ready to run.
+5. Or start from the top of Home: pick **Make a plan** and stay on **From a ticket**. The list holds the open tickets that have no spec yet, with a box to filter them. **Make the plan for KEY** seeds and links the spec, drafts the first document and then the plan, and stops at the plan's approval bar; **Open without drafting** only creates the spec from the ticket.
+6. No ticket yet? **Create a ticket**, the first job, writes one: describe the request, press **Draft the ticket**, edit the title, description and type Claude wrote, expand the line above the button to see the exact call, and press **Create in …**. Once it exists, **Make the plan for KEY** continues from it.
+7. As the spec moves — plan approved, branch created, PR opened, tasks done — the **Tracker** panel in the spec's side panel and in Ship lists what the ticket is owed. Expand one to see the exact tool call and its arguments, then press **Send to the tracker**. In Jira an approved plan is proposed as a **sub-task** of the ticket; the tracker preset writes it as the task's plan.
 
 ## Why it matters
 

@@ -1,7 +1,7 @@
 ---
 id: routing
 title: Mirá qué agente va a correr un paso, y por qué
-summary: Library › Routing corre el router real sobre cualquier paso o tarea, muestra el puntaje de cada candidato y te deja pinear un agente.
+summary: Library › Routing muestra la elección automática para cualquier paso o tarea, el puntaje de cada candidato, y es donde se fija un agent.
 track: howto
 order: 5
 area: library
@@ -9,15 +9,15 @@ minutes: 4
 goto: library:routing
 ---
 
-Library › Routing es una vista previa de la decisión de routing, no una pantalla de configuración. Corre la misma lógica que un run de verdad, sin efectos secundarios, así sabés a quién le tocaría una tarea antes de gastar un run en averiguarlo.
+Library › Routing está bajo **Avanzado** en la lista de la Library porque no hace falta para usar la app: los agents y skills se eligen solos. Es una vista previa de esa decisión — la misma lógica que usa un run de verdad, sin correr ni cambiar nada — para el día que quieras saber a quién le tocaría una tarea, o por qué siempre le toca al agent equivocado.
 
-1. Abrí **Library › Routing**. En **Simulate a step**, elegí un **Step**: **Requirements**, **Bug analysis**, **Plan**, **Task execution**, **Task refine**, **Polish**, **Audit** o **Code review**, y un **Spec kind**.
-2. Para **Task execution** y **Task refine**, escribí una tarea real en **Task description**. El router puntúa a los agentes contra ese texto.
-3. Leé **Resolved routing**: el agente que correría, con un badge que dice por qué (**Best specialist**, **Bundled default**, **Pinned**, **Generic Claude**, …), y las **skills injected**: la skill SDD, la de formato de ese documento y una de dominio si alguna matcheó.
-4. Leé **Candidate scoring**: las keywords que salen del paso y después cada agente instalado que matcheó alguna, con las palabras que pegó, su chip de scope `project` o `global` y su puntaje. Los agentes del proyecto suman 0.5 de bonus. Si gana el agente equivocado, sus palabras te dicen cuál sacar de su descripción.
-5. Si el puntaje igual elige mal para un paso, abrí **Advanced** y en **Agent pins** poné un agente en vez de **Auto-route**. Un pin le gana a todo, salvo a un `@agent` por tarea y al agente que elegiste para el chat con **Use in chat**. También podés pinear desde la página del agente, en **Pin to steps**.
-6. **Auto-inject matching skills**, en la misma sección, prende o apaga toda la inyección automática de skills. Las skills que apagaste una por una aparecen listadas abajo.
+1. Abrí **Library › Routing**. En **Probá un paso**, elegí un **Paso**: **Requirements**, **Análisis de bug**, **Plan**, **Ejecutar una tarea**, **Ajustar una tarea**, **Pulido**, **Auditoría** o **Code review**, y un **Tipo de spec**.
+2. Para **Ejecutar una tarea** y **Ajustar una tarea**, escribí una línea de tarea real en **Descripción de la tarea**. Los agents se comparan con ese texto.
+3. Leé **Qué correría**: el agent, con una etiqueta que dice por qué (**Mejor coincidencia**, **Default de Octo**, **Fijado**, **Claude sin agent**, …), y los **skills sumados al prompt**: el que describe el flujo del spec, el que tiene el formato de ese documento, y uno más si encaja claramente con la tarea.
+4. Leé **Qué puntaje sacó cada agent**: las palabras tomadas del paso, y después cada agent instalado que coincidió con alguna, con las palabras que acertó, su chip `proyecto` o `global`, y su puntaje. Los agents del proyecto llevan un bonus de 0.5. Si gana el agent equivocado, sus palabras acertadas te dicen qué palabra sacar de su descripción.
+5. Si un paso sigue recibiendo el agent equivocado, abrí **Avanzado** y elegí un agent en **Pins de agents** en vez de **Automático**. Un pin le gana a todo salvo a un `@agent` escrito en la tarea y a un agent que elegiste con **Usar en el Assistant**. Es el único lugar donde se ponen pins; la página de cada agent muestra a qué está fijado y trae un link acá.
+6. **Sumar skills a los runs automáticamente**, en la misma sección, enciende o apaga todos los skills automáticos. Los skills que apagaste de a uno aparecen listados debajo.
 
 ## Tip
 
-**Reset** en **Advanced** vuelve toda la configuración de routing a los valores por defecto: los pins, el switch de inyección y la lista de skills apagadas, no solo los pins.
+**Restablecer ajustes de routing**, al final de **Avanzado**, vuelve todo a como arrancó — los pins, el interruptor de skills automáticos y la lista de skills que apagaste — y te lo dice antes de hacerlo.

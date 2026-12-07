@@ -5,17 +5,14 @@ import {
   BookOpen,
   PanelRight,
   Check,
-  ChevronRight,
-  Code2,
-  Link2,
+  ChevronDown,
   FileText,
   Loader2,
-  Maximize2,
   MoreHorizontal,
-  Pencil,
   PencilLine,
   RotateCcw,
   Sparkles,
+  Square,
   Stethoscope,
   HelpCircle,
   Trash2,
@@ -25,10 +22,12 @@ import {
 import { useWorkspace } from '../../stores/workspace';
 import { useChat } from '../../stores/chat';
 import { useOrchestrator } from '../../stores/orchestrator';
-import { useUi, type SpecStage } from '../../stores/ui';
+import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { isEditable, isMod } from '../../lib/shortcut';
+import { tr, useT } from '../../lib/i18n';
 import { TaskRunner } from './TaskRunner';
-import { SpecDocument } from './SpecDocument';
+import { EmptyDocCard, SpecDocument } from './SpecDocument';
 import { SpecReview } from './SpecReview';
 import { RequirementsReview } from './RequirementsReview';
 import { ZenReader } from './ZenReader';
@@ -45,19 +44,17 @@ import {
 } from '../../lib/specActions';
 import { isStubDoc } from '../../lib/specDoc';
 import { checkDocument, fixInstructions } from '../../lib/formatCheck';
-import { highlight } from '../../lib/prism';
 import { matchingSkills, routeAgent } from '../../lib/agentRouter';
 import { resolveAgent } from '../../lib/verifyLibrary';
 import { hasDecisionsSection, parseOpenQuestions } from '../../lib/openQuestions';
 import { surfaceQuestions } from '../../lib/specQuestions';
 import { QuestionsView } from './QuestionsView';
-import type { SpecMeta, SpecPhase } from '../../../electron/shared/types';
+import type { SkillMeta, SpecMeta, SpecPhase } from '../../../electron/shared/types';
 import { extractTasksSection } from '../../../electron/shared/planTasks';
 
 const PHASE_ORDER: SpecPhase[] = ['requirements', 'plan', 'build', 'done'];
-const STAGES: SpecStage[] = ['define', 'plan', 'build'];
 
-/** The file each document key is called on disk — what Zen shows as its name. */
+/** The file each document key is called on disk — what Read shows as its name. */
 const DOC_FILE_NAMES: Record<SpecDocFile, string> = {
   requirements: 'requirements.md',
   bugfix: 'bugfix.md',
@@ -66,55 +63,51 @@ const DOC_FILE_NAMES: Record<SpecDocFile, string> = {
 };
 
 /**
- * How a doc stage renders: line-numbered source (default), section cards, the
- * linked criteria↔plan review (plan.md only), or raw edit.
+ * The spec's steps, in the order the header lists them. It is the one switch on
+ * this screen: the three documents, plus the two stops that used to hide in
+ * sub-tab rows (Clarify inside Plan, Ship inside Build).
+ *
+ * The `ui` store still knows only three stages (`define` / `plan` / `build`);
+ * Clarify and Ship are local refinements of `plan` and `build`, so
+ * `openSpec(id, stage)` keeps working for every caller.
  */
-type DocView = 'source' | 'cards' | 'review' | 'edit';
+type Step = 'requirements' | 'clarify' | 'plan' | 'build' | 'ship';
 
 /**
- * Which view a document opens on the first time you see it.
+ * How a document is shown: hand-editing the markdown, or reviewing it.
  *
- * An **empty** document opens on Edit. Specs no longer start from a template,
- * so a new one has genuinely nothing to read — landing on a reading view means
- * looking at an empty-state card and then hunting for the way to type. Edit is
- * where the work is.
- *
- * Anything with content opens on **Review**, because that is the question these
- * documents exist to answer: on the plan, is every criterion covered; on the
- * requirements, can this be planned. `tasks.md` is the exception — it is a list
- * to execute, not a document to review, so it opens on its source.
+ * There used to be four (Source, Cards, Review, Edit) plus Zen. Source was a
+ * read-only Edit, and Cards and Zen were both "rendered reading" — so what is
+ * left is the two things you *do* to a document, and **Read** (Zen) as a button.
  */
-function defaultViewFor(file: SpecDocFile, content: string): DocView {
-  if (!content.trim()) return 'edit';
-  if (file === 'tasks') return 'source';
-  // Review groups acceptance criteria; with none to group it is an empty panel.
-  // A document imported from a ticket is exactly that case — it has real content
-  // but its criteria are still the ticket's wording, so read it as source until
-  // they have been put in EARS form.
-  return /\bSHALL\b/.test(content) ? 'review' : 'source';
+type DocView = 'edit' | 'review';
+
+/**
+ * Which view a document opens on: **Edit** while it is empty (there is nothing
+ * to review, and Edit is where the work is), **Review** once it has content.
+ */
+function defaultViewFor(content: string): DocView {
+  return content.trim() ? 'review' : 'edit';
 }
 
-function stageLabels(kind: 'feature' | 'bugfix') {
-  return kind === 'feature'
-    ? ['Requirements', 'Plan', 'Build']
-    : ['Bug analysis', 'Plan', 'Build'];
-}
+const openQuestionsIn = (md: string) =>
+  parseOpenQuestions(md).questions.filter((q) => !q.resolved).length;
 
-export function stageFileNames(kind: 'feature' | 'bugfix') {
-  return [
-    kind === 'feature' ? 'requirements.md' : 'bugfix.md',
-    'plan.md',
-    'tasks.md',
-  ];
+/** True while the Spec surface is what the editor area shows (no file/diff tab over it). */
+function specOnScreen(): boolean {
+  const ui = useUi.getState();
+  return ui.surface === 'spec' && ui.activeTabId === null;
 }
 
 /**
- * The Spec surface — one continuous guided flow per spec. A phase stepper is
- * the navigation; each doc stage ends in a gate bar whose Approve both
- * advances the phase and navigates to the next doc; Tasks executes inline;
- * Ship is the automatic completion payoff.
+ * The Spec surface — one continuous guided flow per spec.
+ *
+ * One header (the spec + the step row), one toolbar that exists only while a
+ * document is on screen, the document, and one gate bar whose single filled
+ * button moves the spec forward. Build executes inline; Ship is the last step.
  */
 export function SpecFlow({ specId }: { specId: string }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root)!;
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const deleteSpec = useWorkspace((s) => s.deleteSpec);
@@ -129,30 +122,23 @@ export function SpecFlow({ specId }: { specId: string }) {
 
   const [meta, setMeta] = useState<SpecMeta | null>(null);
   const [files, setFiles] = useState<Record<string, string>>({});
-  // Each document remembers how it was last read. Empty until a document is
-  // actually opened, because the sensible default depends on what is in it —
-  // see `defaultViewFor`.
+  // Each document remembers how it was last shown. Empty until a document is
+  // actually opened, because the default depends on what is in it.
   const [views, setViews] = useState<Record<string, DocView>>({});
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [surfacing, setSurfacing] = useState(false);
-  // Ship lives inside the Build stage. Before the spec is done there is nothing
-  // to ship, so the switcher only appears at `done` — and lands on Ship, which
-  // is the payoff the user just earned.
+  const [surfaceNote, setSurfaceNote] = useState<string | null>(null);
+  // Build's three faces: the task board, tasks.md by hand, and Ship.
   const [buildTab, setBuildTab] = useState<'tasks' | 'doc' | 'ship'>('tasks');
-  // The Plan stage opens on **Clarify** — the interactive question round that
-  // runs before the plan is drafted — until its decisions have been applied.
+  // Plan's two: the Clarify step and the plan document.
   const [planTab, setPlanTab] = useState<'clarify' | 'doc'>('doc');
+  // Set when a plan run came back with questions instead of a plan, so the jump
+  // to Clarify is explained instead of just happening.
+  const [clarifyNote, setClarifyNote] = useState<number | null>(null);
 
-  // A document tab in the shell's strip names a document, so it opens the
-  // document — Clarify is reached through the Plan stage's own sub-tab.
-  const specDocNonce = useUi((u) => u.specDocNonce);
-  useEffect(() => {
-    if (specDocNonce > 0) setPlanTab('doc');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [specDocNonce]);
   const debounceRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
 
@@ -169,25 +155,74 @@ export function SpecFlow({ specId }: { specId: string }) {
 
   // Agents edit spec files from anywhere (Home drafts, hooks, the Assistant).
   // Reload from disk whenever any Claude run finishes, unless the user has
-  // unsaved local edits.
+  // unsaved local edits. Reloading is all this does — it never navigates.
   useEffect(() => {
     const off = window.octo.claude.onEvent((ev) => {
       if (ev.type !== 'done' && ev.type !== 'error') return;
       if (dirtyRef.current) return;
-      void load().then((res) => {
-        // A plan run may come back with questions instead of a plan (the
-        // drafting prompt clarifies before it drafts). Land the user where the
-        // answers are given rather than on an untouched template.
-        if (!isStubDoc(res.files.plan ?? '')) return;
-        const reqMd = res.files[firstStageFile(res.meta.kind)] ?? '';
-        const pending = parseOpenQuestions(reqMd).questions.some((q) => !q.resolved);
-        if (pending) setPlanTab('clarify');
-      });
+      void load();
     });
     return () => {
       off();
     };
   }, [root, specId]);
+
+  const reqMd = meta ? (files[firstStageFile(meta.kind)] ?? '') : '';
+  const openQuestionCount = useMemo(() => openQuestionsIn(reqMd), [reqMd]);
+  const openCountRef = useRef(0);
+  openCountRef.current = openQuestionCount;
+
+  // How many questions were open when this spec's plan run started — the
+  // baseline that tells "the run asked something" from "questions were already
+  // sitting there".
+  const planRunId = useOrchestrator(
+    (s) =>
+      Object.values(s.runs).find((r) => r.specId === specId && r.source === 'spec:plan')
+        ?.requestId ?? null
+  );
+  const openAtStartRef = useRef(0);
+  useEffect(() => {
+    if (planRunId) openAtStartRef.current = openCountRef.current;
+  }, [planRunId]);
+
+  // React to **this spec's drafting runs** finishing — not to any run anywhere.
+  //
+  // 1. Re-resolve the view: an empty document opens on Edit, and without this it
+  //    stayed on Edit after Claude wrote it, so the draft was read as raw markdown.
+  // 2. A plan run may stop to ask instead of drafting. Only when it actually
+  //    wrote new questions does the flow move to Clarify, and it says why.
+  const lastSpecRun = useOrchestrator(
+    (s) =>
+      s.log.find((r) => r.specId === specId && r.source.startsWith('spec:')) ?? null
+  );
+  const seenRunRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const id = lastSpecRun?.requestId ?? null;
+    if (seenRunRef.current === undefined) {
+      // Whatever finished before this screen mounted is history, not news.
+      seenRunRef.current = id;
+      return;
+    }
+    if (id === seenRunRef.current || !lastSpecRun) return;
+    seenRunRef.current = id;
+    if (lastSpecRun.status !== 'done') return;
+    const written = lastSpecRun.source.slice('spec:'.length) as SpecDocFile;
+    void (async () => {
+      const dirty = dirtyRef.current;
+      const res = dirty ? await window.octo.specs.read(root, specId) : await load();
+      if (!dirty && res.files[written]?.trim()) {
+        setViews((prev) => ({ ...prev, [written]: 'review' }));
+      }
+      if (written === 'plan' && isStubDoc(res.files.plan ?? '')) {
+        const pending = openQuestionsIn(res.files[firstStageFile(res.meta.kind)] ?? '');
+        if (pending > openAtStartRef.current) {
+          setPlanTab('clarify');
+          setClarifyNote(pending);
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSpecRun]);
 
   useEffect(() => {
     if (meta?.phase === 'done') setBuildTab('ship');
@@ -204,8 +239,13 @@ export function SpecFlow({ specId }: { specId: string }) {
         : stage === 'build' && buildTab === 'doc'
           ? 'tasks'
           : null;
-  const onDocument = docKey !== null;
-  const view: DocView = (docKey && views[docKey]) || 'source';
+  const docContent = docKey ? (files[docKey] ?? '') : '';
+  // tasks.md has no Review of its own — the task board is its review — so in
+  // Build the choice is the board or the raw file, never a view of the file.
+  const view: DocView =
+    docKey === 'tasks' || !docContent.trim()
+      ? 'edit'
+      : ((docKey && views[docKey]) ?? defaultViewFor(docContent));
   const setView = (v: DocView) => {
     if (docKey) setViews((prev) => ({ ...prev, [docKey]: v }));
   };
@@ -214,61 +254,133 @@ export function SpecFlow({ specId }: { specId: string }) {
   //
   // It has to be latched rather than derived: the default for an empty document
   // is Edit, and a derived one would stop being empty at the first keystroke and
-  // close the editor under the user's hands.
+  // close the editor under the user's hands. (A finished draft re-resolves it,
+  // above.)
   useEffect(() => {
     if (!docKey || views[docKey]) return;
     setViews((prev) =>
-      prev[docKey] ? prev : { ...prev, [docKey]: defaultViewFor(docKey, files[docKey] ?? '') }
+      prev[docKey] ? prev : { ...prev, [docKey]: defaultViewFor(files[docKey] ?? '') }
     );
   }, [docKey, files, views]);
 
-  // ⌘E jumps in and out of hand-editing — the shortcut for the one action the
-  // old icon-only switcher hid. (⌘⇧E is the Explorer drawer, hence no shift.)
+  // ⌘E toggles Edit ↔ Review. (⌘⇧E is the Explorer, hence no shift.)
   useEffect(() => {
-    if (!docKey) return;
+    if (!docKey || docKey === 'tasks') return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'e') return;
+      if (!isMod(e) || e.shiftKey || e.key.toLowerCase() !== 'e') return;
+      // This component stays mounted behind Home and behind an editor tab;
+      // its shortcuts belong to it only while it is what the user is looking at.
+      if (!specOnScreen()) return;
       e.preventDefault();
       setViews((prev) => {
-        const cur = prev[docKey] ?? defaultViewFor(docKey, files[docKey] ?? '');
-        return { ...prev, [docKey]: cur === 'edit' ? 'source' : 'edit' };
+        const cur = prev[docKey] ?? defaultViewFor(files[docKey] ?? '');
+        return { ...prev, [docKey]: cur === 'edit' ? 'review' : 'edit' };
       });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey]);
 
-  // ⌘⇧Z opens Zen — the full-window reading mode. Not bound while hand-editing,
-  // where the same chord is the textarea's redo.
+  // ⌘⇧Z opens Read — the full-window reading mode. Not bound while
+  // hand-editing, where the same chord is the textarea's redo.
+  const canRead = !!docKey && !!docContent.trim();
   useEffect(() => {
-    if (!docKey || view === 'edit') return;
+    if (!canRead || view === 'edit') return;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== 'z') return;
+      if (!isMod(e) || !e.shiftKey || e.key.toLowerCase() !== 'z') return;
+      // ⌘⇧Z is redo in every text field of the app — never take it from one —
+      // and reading only makes sense while the spec is on screen.
+      if (!specOnScreen() || isEditable(e.target)) return;
       e.preventDefault();
       setZen(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [docKey, view, setZen]);
+  }, [canRead, view, setZen]);
 
-  // Zen reads the document on screen, so it leaves with it (Clarify, the task
-  // board and Ship are not documents).
+  // Read shows the document on screen, so it leaves with it.
   useEffect(() => {
     if (!docKey && zenOpen) setZen(false);
   }, [docKey, zenOpen, setZen]);
 
   const audit = useAudit(meta, files, load);
 
-  if (!meta) return <div className="p-6 text-sm text-ink-400">Loading spec…</div>;
+  if (!meta) return <div className="p-6 text-sm text-ink-400">{t('Loading spec…', 'Cargando spec…')}</div>;
 
   const phaseIdx = PHASE_ORDER.indexOf(meta.phase);
-  const stageIdx = STAGES.indexOf(stage);
-  const file: SpecDocFile | null =
-    stage === 'define' ? firstStageFile(meta.kind) : stage === 'plan' ? 'plan' : stage === 'build' ? 'tasks' : null;
-  const content = file ? (files[file] ?? '') : '';
+  const shipReady = meta.phase === 'done';
+  const firstLabel =
+    meta.kind === 'feature' ? 'Requirements' : t('Bug analysis', 'Análisis del bug');
+
+  const step: Step =
+    stage === 'define'
+      ? 'requirements'
+      : stage === 'plan'
+        ? planTab === 'clarify'
+          ? 'clarify'
+          : 'plan'
+        : shipReady && buildTab === 'ship'
+          ? 'ship'
+          : 'build';
+
+  const goStep = (s: Step) => {
+    if (s === 'requirements') setStage('define');
+    else if (s === 'clarify') {
+      setPlanTab('clarify');
+      setStage('plan');
+    } else if (s === 'plan') {
+      setPlanTab('doc');
+      setStage('plan');
+    } else if (s === 'build') {
+      setBuildTab((b) => (b === 'ship' ? 'tasks' : b));
+      setStage('build');
+    } else {
+      setBuildTab('ship');
+      setStage('build');
+    }
+  };
+
+  const approveFirst = t(`Approve ${firstLabel} to unlock this step`, `Aprobá ${firstLabel} para habilitar este paso`);
+  const steps: StepItem[] = [
+    { key: 'requirements', label: firstLabel, done: phaseIdx > 0, reachable: true },
+    {
+      key: 'clarify',
+      label: 'Clarify',
+      // Optional by nature: it counts as done once its answers are written, or
+      // once the plan it exists to inform has been approved.
+      done: phaseIdx >= 2 || (phaseIdx >= 1 && openQuestionCount === 0 && hasDecisionsSection(reqMd)),
+      reachable: phaseIdx >= 1,
+      locked: approveFirst,
+      badge: phaseIdx >= 1 && phaseIdx < 2 ? openQuestionCount : 0,
+      hint: t(
+        'Clarify — the decisions that would change the plan, answered before it is drafted',
+        'Clarify — las decisiones que cambiarían el plan, respondidas antes de redactarlo'
+      ),
+    },
+    { key: 'plan', label: 'Plan', done: phaseIdx >= 2, reachable: phaseIdx >= 1, locked: approveFirst },
+    {
+      key: 'build',
+      label: 'Build',
+      done: shipReady,
+      reachable: phaseIdx >= 2,
+      locked: t('Approve the Plan to unlock Build', 'Aprobá el Plan para habilitar Build'),
+    },
+    {
+      key: 'ship',
+      label: 'Ship',
+      done: !!meta.prUrl,
+      reachable: shipReady,
+      locked: t(
+        'Ship unlocks when every task in Build is complete',
+        'Ship se habilita cuando todas las tareas de Build están completas'
+      ),
+    },
+  ];
 
   const onChange = (v: string) => {
-    if (!file) return;
+    if (!docKey) return;
+    const file = docKey;
     setFiles((prev) => ({ ...prev, [file]: v }));
     dirtyRef.current = true;
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
@@ -284,18 +396,19 @@ export function SpecFlow({ specId }: { specId: string }) {
   };
 
   const approve = async () => {
+    const from = stage;
     const updated = await window.octo.specs.advance(root, specId);
     setMeta(updated);
     const res = await load();
     await refreshAll();
-    const next = STAGES[Math.min(stageIdx + 1, STAGES.length - 1)];
-    // Requirements → Plan goes through Clarify first (Cursor's plan mode asks
-    // before it drafts), unless those decisions are already settled on disk.
-    if (next === 'plan') {
-      const reqMd = res.files[firstStageFile(updated.kind)] ?? '';
-      setPlanTab(hasDecisionsSection(reqMd) ? 'doc' : 'clarify');
+    if (from === 'define') {
+      // Clarify is a stop only when there is something to answer. With no open
+      // question it was a forced empty screen between the user and the plan.
+      const pending = openQuestionsIn(res.files[firstStageFile(updated.kind)] ?? '');
+      goStep(pending > 0 ? 'clarify' : 'plan');
+    } else if (from === 'plan') {
+      goStep('build');
     }
-    setStage(next);
   };
 
   const reopenTasks = async () => {
@@ -307,27 +420,38 @@ export function SpecFlow({ specId }: { specId: string }) {
     setStage('build');
   };
 
-  // Menu action: surface the questions from wherever the user is, then take
-  // them to the Clarify panel (the overlay when they're not on the Plan stage).
+  // Ask Claude which decisions are still open, then take the user to where they
+  // are answered: the Clarify step, or the slide-over while Requirements is
+  // still being written (Clarify unlocks with its approval).
   const findQuestions = async () => {
-    if (!file || surfacing) return;
+    if (surfacing) return;
     setSurfacing(true);
-    const added = await surfaceQuestions(meta, files, firstStageFile(meta.kind), root);
-    setSurfacing(false);
+    setSurfaceNote(null);
+    let added = 0;
+    try {
+      added = await surfaceQuestions(meta, files, firstStageFile(meta.kind), root);
+    } finally {
+      setSurfacing(false);
+    }
     await load();
     if (added > 0) {
       if (meta.phase === 'requirements') openOverlay({ kind: 'questions', specId: meta.id });
-      else {
-        setStage('plan');
-        setPlanTab('clarify');
-      }
+      else goStep('clarify');
+    } else {
+      setSurfaceNote(
+        t(
+          'Claude found no open decision that would change the plan.',
+          'Claude no encontró ninguna decisión abierta que cambie el plan.'
+        )
+      );
     }
   };
 
   /** Clarify → plan: decisions are written, so draft the plan if it's a stub. */
   const clarifyDone = async () => {
     const res = await load();
-    setPlanTab('doc');
+    setClarifyNote(null);
+    goStep('plan');
     if (isStubDoc(res.files.plan ?? '')) {
       // They just answered everything — the drafting prompt must not open a
       // second, invisible round of questions.
@@ -340,47 +464,91 @@ export function SpecFlow({ specId }: { specId: string }) {
     closeSpec();
   };
 
-  const labels = stageLabels(meta.kind);
-  const fileNames = stageFileNames(meta.kind);
   // The Plan gate is the one gate with a hard precondition: approving it derives
   // tasks.md from the plan's `## Tasks` section, so a plan without one would land
   // the user in an empty Build stage.
   const gateBlocked =
-    stage === 'plan' && !!files.plan?.trim() && extractTasksSection(files.plan) === null
-      ? 'This plan has no ## Tasks section yet — Approve would leave Build empty. Use Improve with Claude to add the waves.'
+    docKey === 'plan' && !!files.plan?.trim() && extractTasksSection(files.plan) === null
+      ? t(
+          'This plan has no ## Tasks section yet — Approve would leave Build empty. Use Improve with Claude ▾ › Self-review to add the waves.',
+          'Este plan todavía no tiene una sección ## Tasks — Aprobar dejaría Build vacío. Usá Mejorar con Claude ▾ › Auto-revisión para agregar las waves.'
+        )
       : null;
-  const shipReady = meta.phase === 'done';
-  const showingShip = stage === 'build' && shipReady && buildTab === 'ship';
-  // Clarify is a panel inside the Plan stage, the way Ship is one inside Build.
-  const showingClarify = stage === 'plan' && stageIdx <= phaseIdx && planTab === 'clarify';
-  const openQuestionCount = parseOpenQuestions(
-    files[firstStageFile(meta.kind)] ?? ''
-  ).questions.filter((q) => !q.resolved).length;
 
-  // The same document stage serves `define` and the Plan stage's `plan.md` tab.
-  const docStage = file ? (
+  // Where each gate leads, and whether it has already been passed.
+  const gate: Gate | null =
+    docKey === 'tasks' || !docKey
+      ? null
+      : stage === 'define'
+        ? {
+            label: firstLabel,
+            next: openQuestionCount > 0 ? 'Clarify' : 'Plan',
+            atGate: phaseIdx === 0,
+            blocked: null,
+            onApprove: approve,
+            onContinue: () => goStep(openQuestionCount > 0 && phaseIdx === 1 ? 'clarify' : 'plan'),
+          }
+        : {
+            label: 'Plan',
+            next: 'Build',
+            atGate: phaseIdx === 1,
+            blocked: gateBlocked,
+            onApprove: approve,
+            onContinue: () => goStep('build'),
+          };
+
+  // Build's own switch — the board, or the file behind it. It rides in the
+  // header the board already has, and in the document toolbar on the other side,
+  // so it never costs a row of its own.
+  const buildToggle = (
+    <Segmented
+      value={buildTab === 'doc' ? 'doc' : 'tasks'}
+      onChange={(v) => setBuildTab(v)}
+      items={[
+        {
+          key: 'tasks',
+          label: t('Tasks', 'Tareas'),
+          title: t('The task board — run the tasks', 'El tablero de tareas — ejecutá las tareas'),
+        },
+        {
+          key: 'doc',
+          label: t('Edit tasks.md', 'Editar tasks.md'),
+          title: t(
+            'The file behind the board — edit the task lines by hand',
+            'El archivo detrás del tablero — editá las líneas de tareas a mano'
+          ),
+        },
+      ]}
+    />
+  );
+
+  const stageReached = (stage === 'define' ? 0 : stage === 'plan' ? 1 : 2) <= phaseIdx;
+
+  const docStage = docKey ? (
     <DocStage
       meta={meta}
       files={files}
-      file={file}
-      content={content}
+      file={docKey}
+      content={docContent}
       view={view}
+      onView={setView}
       onChange={onChange}
-      onEdit={() => setView('edit')}
-      stageIdx={stageIdx}
-      phaseIdx={phaseIdx}
-      nextLabel={labels[stageIdx + 1]}
-      stageLabel={labels[stageIdx]}
-      onApprove={approve}
-      onContinue={() => setStage(STAGES[stageIdx + 1])}
-      blocked={gateBlocked}
+      gate={gate}
       asideOpen={specAsideOpen}
+      onToggleAside={toggleSpecAside}
+      onRead={() => setZen(true)}
+      saving={saving}
+      savedAt={savedAt}
+      lead={docKey === 'tasks' ? buildToggle : null}
+      onFindQuestions={docKey === 'plan' ? () => void findQuestions() : undefined}
+      surfacing={surfacing}
+      note={surfaceNote}
     />
   ) : null;
 
   return (
     <div className="h-full flex flex-col bg-ink-950">
-      {/* Zen — the full-window reading mode for the document on screen. It takes
+      {/* Read — the full-window reading mode for the document on screen. It takes
           the whole viewport (fixed), so the rest of the flow stays mounted
           underneath and comes back exactly as it was on Esc. */}
       {zenOpen && docKey && (
@@ -388,14 +556,14 @@ export function SpecFlow({ specId }: { specId: string }) {
           meta={meta}
           file={docKey}
           fileName={DOC_FILE_NAMES[docKey]}
-          content={files[docKey] ?? ''}
+          content={docContent}
           files={files}
           gate={
-            stageIdx === phaseIdx && (stage === 'define' || stage === 'plan')
+            gate && gate.atGate
               ? {
-                  label: `Approve ${labels[stageIdx].toLowerCase()}`,
-                  next: labels[stageIdx + 1],
-                  blocked: gateBlocked,
+                  label: `${t('Approve', 'Aprobar')} ${gate.label.toLowerCase()}`,
+                  next: gate.next,
+                  blocked: gate.blocked,
                   onApprove: approve,
                 }
               : null
@@ -404,65 +572,62 @@ export function SpecFlow({ specId }: { specId: string }) {
         />
       )}
 
-      {/* Row 1 — doc tools. The stage documents themselves (requirements.md /
-          plan.md / tasks.md) are tabs in the shell's strip (`shell/EditorTabs`),
-          next to the files you have open — one row of tabs, not two. */}
-      <div className="flex items-end gap-0.5 px-4 pt-1.5 shrink-0 border-b border-ink-50/[0.05]">
-        <div className="ml-auto flex items-center gap-2 pb-1.5 shrink-0">
-          <SaveStatus saving={saving} savedAt={savedAt} />
-          {onDocument && <ViewSwitcher view={view} onView={setView} file={docKey} />}
-          {onDocument && (
-            <button
-              onClick={() => setZen(true)}
-              title="Zen — read this document full screen  (⌘⇧Z)"
-              className="w-8 h-8 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-ink-800 transition"
-            >
-              <Maximize2 size={14} />
-            </button>
-          )}
-          {onDocument && (
-            <button
-              onClick={toggleSpecAside}
-              title={specAsideOpen ? 'Hide who writes this' : 'Show who writes this'}
-              className={cn(
-                'w-8 h-8 grid place-items-center rounded-lg transition',
-                specAsideOpen
-                  ? 'text-accent bg-accent/12'
-                  : 'text-ink-300 hover:text-ink-50 hover:bg-ink-800'
-              )}
-            >
-              <PanelRight size={14} />
-            </button>
-          )}
-          <div className="relative">
-            <button
-              onClick={() => setMenuOpen((o) => !o)}
-              title="More actions"
-              className="w-8 h-8 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-ink-800 transition"
-            >
-              <MoreHorizontal size={15} />
-            </button>
-            {menuOpen && (
-              <div
-                className="absolute right-0 top-9 z-30 w-[240px] rounded-xl bg-elev ring-1 ring-ink-50/[0.07] shadow-card p-1.5"
-                onMouseLeave={() => setMenuOpen(false)}
-              >
+      {/* The one header: which spec this is, and where you are in it. */}
+      <div className="flex items-center gap-3 px-5 py-2 shrink-0 min-w-0 border-b border-ink-50/[0.05]">
+        <FileText size={14} className="text-accent shrink-0" />
+        <span
+          className="text-[13.5px] font-semibold text-ink-50 truncate min-w-[6ch]"
+          title={`${meta.name} · ${meta.id}`}
+        >
+          {meta.name}
+        </span>
+        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-ink-50/[0.06] text-faint shrink-0">
+          {meta.kind}
+        </span>
+        <div className="ml-auto shrink-0 max-w-full overflow-x-auto">
+          <StepRow steps={steps} current={step} onNavigate={goStep} />
+        </div>
+        <div className="relative shrink-0">
+          <button
+            onClick={() => setMenuOpen((o) => !o)}
+            title={t('More actions', 'Más acciones')}
+            aria-label={t('More actions', 'Más acciones')}
+            aria-expanded={menuOpen}
+            className="w-8 h-8 grid place-items-center rounded-lg text-ink-300 hover:text-ink-50 hover:bg-ink-800 transition"
+          >
+            <MoreHorizontal size={15} />
+          </button>
+          {menuOpen && (
+            <>
+              <button
+                aria-hidden
+                tabIndex={-1}
+                className="fixed inset-0 z-20 cursor-default"
+                onClick={() => setMenuOpen(false)}
+              />
+              <div className="absolute right-0 top-9 z-30 w-[280px] rounded-xl bg-elev ring-1 ring-ink-50/[0.07] shadow-card p-1.5">
                 <MenuItem
                   icon={<Stethoscope size={13} />}
-                  label="Audit for drift"
-                  hint="spec-doctor, read-only"
+                  label={t('Check spec against the code', 'Revisar el spec contra el código')}
+                  hint={t(
+                    'Read-only. Claude reports where they disagree, in the Assistant.',
+                    'Solo lectura. Claude informa dónde no coinciden, en el Assistant.'
+                  )}
                   onClick={() => {
                     setMenuOpen(false);
                     audit();
                   }}
                 />
-                {(stage === 'define' || stage === 'plan') && (
+                {stage === 'define' && (
                   <MenuItem
                     icon={
                       surfacing ? <Loader2 size={13} className="animate-spin" /> : <HelpCircle size={13} />
                     }
-                    label="Find open decisions"
-                    hint="clarify before the plan"
+                    label={t('Find open decisions', 'Buscar decisiones abiertas')}
+                    hint={t(
+                      'Claude lists what to settle before the plan. Starts one run.',
+                      'Claude lista qué cerrar antes del plan. Inicia una corrida.'
+                    )}
                     onClick={() => {
                       setMenuOpen(false);
                       void findQuestions();
@@ -472,8 +637,11 @@ export function SpecFlow({ specId }: { specId: string }) {
                 {meta.phase === 'done' && (
                   <MenuItem
                     icon={<RotateCcw size={13} />}
-                    label="Reopen tasks (re-sync)"
-                    hint="spec drifted from code"
+                    label={t('Reopen Build', 'Reabrir Build')}
+                    hint={t(
+                      'Back to the task board, to change or re-run tasks.',
+                      'Vuelve al tablero de tareas, para cambiar o volver a ejecutar tareas.'
+                    )}
                     onClick={() => {
                       setMenuOpen(false);
                       void reopenTasks();
@@ -482,8 +650,8 @@ export function SpecFlow({ specId }: { specId: string }) {
                 )}
                 <MenuItem
                   icon={<Trash2 size={13} />}
-                  label="Delete spec"
-                  hint="folder + history"
+                  label={t('Delete spec…', 'Borrar spec…')}
+                  hint={t('The folder on disk and its run history.', 'La carpeta en disco y su historial de corridas.')}
                   danger
                   onClick={() => {
                     setMenuOpen(false);
@@ -491,124 +659,72 @@ export function SpecFlow({ specId }: { specId: string }) {
                   }}
                 />
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Row 2 — spec strip: name + breadcrumb, with the phase chips on the right.
-          One row instead of two: vertical space is the document's. */}
-      <div className="flex items-center gap-4 px-5 py-2 shrink-0 min-w-0">
-        <span className="flex items-center gap-2 text-[13.5px] font-semibold text-ink-50 shrink-0">
-          <FileText size={14} className="text-accent" />
-          Spec: {meta.name}
-        </span>
-        <span className="hidden lg:flex items-center gap-1.5 font-mono text-[11px] text-faint min-w-0">
-          <ChevronRight size={11} className="text-ink-600 shrink-0" />
-          <span className="truncate max-w-[200px]">{meta.id}</span>
-          <ChevronRight size={11} className="text-ink-600 shrink-0" />
-          <span className="text-dim truncate">
-            {showingShip
-              ? 'summary.md'
-              : showingClarify
-                ? `${fileNames[0]} · open questions`
-                : fileNames[stageIdx]}
-          </span>
-        </span>
-        <div className="ml-auto shrink-0">
-          <Stepper
-            labels={labels}
-            phaseIdx={phaseIdx}
-            stageIdx={stageIdx}
-            onNavigate={(i) => setStage(STAGES[i])}
-          />
-        </div>
-      </div>
-
-      {/* Stage body */}
+      {/* Step body */}
       <div className="flex-1 min-h-0 flex flex-col">
-        {stage === 'build' ? (
-          stageIdx <= phaseIdx ? (
-            <div className="flex-1 min-h-0 flex flex-col">
-              <div className="flex items-center gap-1 px-5 pt-2 shrink-0">
-                <SubTab active={buildTab === 'tasks'} onClick={() => setBuildTab('tasks')}>
-                  Task list
-                </SubTab>
-                <SubTab active={buildTab === 'doc'} onClick={() => setBuildTab('doc')}>
-                  tasks.md
-                </SubTab>
-                {shipReady && (
-                  <SubTab active={buildTab === 'ship'} onClick={() => setBuildTab('ship')}>
-                    Ship
-                  </SubTab>
-                )}
-              </div>
-              {showingShip ? (
-                <ShipView meta={meta} onReopen={reopenTasks} />
-              ) : buildTab === 'doc' ? (
-                // tasks.md as a document: the Build stage used to be the one
-                // place where the markdown couldn't be read or hand-edited.
-                <div className="flex-1 min-h-0">
-                  <DocBody
-                    meta={meta}
-                    files={files}
-                    file="tasks"
-                    content={content}
-                    view={view}
-                    onChange={onChange}
-                    onEdit={() => setView('edit')}
-                  />
-                </div>
-              ) : (
-                <TaskRunner
-                  meta={meta}
-                  tasksMd={files.tasks ?? ''}
-                  planMd={files.plan ?? ''}
-                  requirementsMd={files.requirements ?? files.bugfix ?? ''}
-                  onReload={load}
-                  onShip={() => setBuildTab('ship')}
-                />
-              )}
-            </div>
+        {!stageReached ? (
+          <LockedStage
+            label={stage === 'build' ? 'Build' : 'Plan'}
+            hint={
+              phaseIdx === 0
+                ? approveFirst
+                : t('Approve the Plan to unlock Build', 'Aprobá el Plan para habilitar Build')
+            }
+          />
+        ) : step === 'ship' ? (
+          <ShipView meta={meta} onReopen={reopenTasks} />
+        ) : step === 'build' ? (
+          buildTab === 'doc' ? (
+            docStage
           ) : (
-            <LockedStage
-              label="Tasks"
-              hint={`Approve ${labels[phaseIdx].toLowerCase()} first — each gate writes the next document's template.`}
+            <TaskRunner
+              meta={meta}
+              tasksMd={files.tasks ?? ''}
+              planMd={files.plan ?? ''}
+              requirementsMd={files.requirements ?? files.bugfix ?? ''}
+              onReload={load}
+              onShip={() => setBuildTab('ship')}
+              headerExtra={buildToggle}
             />
           )
-        ) : stageIdx > phaseIdx ? (
-          <LockedStage
-            label={labels[stageIdx]}
-            hint={`Approve ${labels[phaseIdx].toLowerCase()} first — each gate writes the next document's template.`}
-          />
-        ) : stage === 'plan' ? (
-          <div className="flex-1 min-h-0 flex flex-col">
-            <div className="flex items-center gap-1 px-5 pt-2 shrink-0">
-              <SubTab active={planTab === 'clarify'} onClick={() => setPlanTab('clarify')}>
-                Clarify
-                {openQuestionCount > 0 && (
-                  <span className="ml-1.5 px-1.5 py-px rounded-full bg-agent/20 text-agent-text text-[10px] tabular-nums">
-                    {openQuestionCount}
-                  </span>
-                )}
-              </SubTab>
-              <SubTab active={planTab === 'doc'} onClick={() => setPlanTab('doc')}>
-                plan.md
-              </SubTab>
-            </div>
-            {showingClarify ? (
-              <div className="flex-1 min-h-0">
-                <QuestionsView
-                  specId={meta.id}
-                  variant="stage"
-                  onSkip={() => setPlanTab('doc')}
-                  onDone={() => void clarifyDone()}
-                />
+        ) : step === 'clarify' ? (
+          <>
+            {clarifyNote !== null && (
+              <div className="flex items-center gap-2.5 px-5 py-2 bg-agent/10 text-agent-text text-[12px] shrink-0">
+                <HelpCircle size={14} className="shrink-0" />
+                <span className="flex-1">
+                  {clarifyNote === 1
+                    ? t(
+                        'Claude stopped before planning to ask 1 question. Answer it here and the plan gets drafted.',
+                        'Claude se detuvo antes de planificar para hacer 1 pregunta. Respondela acá y se redacta el plan.'
+                      )
+                    : t(
+                        `Claude stopped before planning to ask ${clarifyNote} questions. Answer them here and the plan gets drafted.`,
+                        `Claude se detuvo antes de planificar para hacer ${clarifyNote} preguntas. Respondelas acá y se redacta el plan.`
+                      )}
+                </span>
+                <button
+                  onClick={() => setClarifyNote(null)}
+                  aria-label={t('Dismiss', 'Descartar')}
+                  className="shrink-0 text-dim hover:text-ink-100"
+                >
+                  <X size={13} />
+                </button>
               </div>
-            ) : (
-              docStage
             )}
-          </div>
+            <div className="flex-1 min-h-0">
+              <QuestionsView
+                specId={meta.id}
+                variant="stage"
+                onSkip={() => goStep('plan')}
+                onDone={() => void clarifyDone()}
+              />
+            </div>
+          </>
         ) : (
           docStage
         )}
@@ -620,25 +736,33 @@ export function SpecFlow({ specId }: { specId: string }) {
           onClick={() => setConfirmDelete(false)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
             className="w-[400px] rounded-xl bg-ink-900 ring-1 ring-ink-50/[0.08] p-5"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-sm font-semibold text-ink-50 mb-1.5">Delete “{meta.name}”?</h3>
+            <h3 className="text-sm font-semibold text-ink-50 mb-1.5">
+              {t(`Delete “${meta.name}”?`, `¿Borrar “${meta.name}”?`)}
+            </h3>
             <p className="text-[12px] text-ink-400 mb-4">
-              Removes the spec folder on disk and its run history. This can't be undone.
+              {t(
+                `Removes .octo/specs/${meta.id} from disk and its run history. This can't be undone.`,
+                `Borra .octo/specs/${meta.id} del disco y su historial de corridas. No se puede deshacer.`
+              )}
             </p>
             <div className="flex justify-end gap-2">
               <button
+                autoFocus
                 onClick={() => setConfirmDelete(false)}
                 className="text-xs px-3 py-1.5 rounded-md text-ink-300 hover:bg-ink-800"
               >
-                Cancel
+                {t('Cancel', 'Cancelar')}
               </button>
               <button
                 onClick={removeSpec}
                 className="text-xs px-3 py-1.5 rounded-md bg-bad/20 text-bad hover:bg-bad/30"
               >
-                Delete spec
+                {t('Delete spec', 'Borrar spec')}
               </button>
             </div>
           </div>
@@ -650,159 +774,116 @@ export function SpecFlow({ specId }: { specId: string }) {
 
 // ---------------------------------------------------------------------------
 
-/** Sub-tab inside a stage: Clarify / plan.md, or the task list / Ship. */
-function SubTab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'px-3 py-1.5 text-[12px] rounded-md transition',
-        active ? 'bg-ink-50/[0.06] text-ink-50' : 'text-faint hover:text-ink-100'
-      )}
-    >
-      {children}
-    </button>
-  );
+interface StepItem {
+  key: Step;
+  label: string;
+  done: boolean;
+  reachable: boolean;
+  /** what unlocks it, shown while it is not reachable */
+  locked?: string;
+  /** a count that waits on the user (open questions) */
+  badge?: number;
+  /** what the step is, for a name that does not explain itself */
+  hint?: string;
 }
 
 /**
- * How the document is being shown — **Source / Cards / Edit**.
- *
- * These used to be three unlabelled 12px icons in the corner, which is exactly
- * how you lose the way into editing. They are now a labelled segmented control:
- * the mode you are in reads as a pressed pill, Edit carries its ⌘E hint, and
- * the group only renders when a document is actually on screen.
+ * The spec's steps as one ordered row: a done step shows ✓ and can be revisited,
+ * the current one reads as a raised pill, and a step not reached yet is disabled
+ * with a tooltip saying what unlocks it.
  */
-function ViewSwitcher({
-  view,
-  onView,
-  file,
-}: {
-  view: DocView;
-  onView: (v: DocView) => void;
-  file: SpecDocFile | null;
-}) {
-  const items: { key: DocView; icon: React.ReactNode; label: string; title: string }[] = [
-    {
-      key: 'source',
-      icon: <Code2 size={12.5} />,
-      label: 'Source',
-      title: 'Source — the raw markdown, line-numbered',
-    },
-    {
-      key: 'cards',
-      icon: <BookOpen size={12.5} />,
-      label: 'Cards',
-      title: 'Cards — one card per section, easier to scan',
-    },
-    // Review exists where a document has to hold against another: the plan
-    // against the criteria, the criteria against the stories that ask for them.
-    // `tasks.md` has no counterpart — the task board is its review.
-    ...(file === 'tasks'
-      ? []
-      : [
-          {
-            key: 'review' as DocView,
-            icon: <Link2 size={12.5} />,
-            label: 'Review',
-            title:
-              file === 'plan'
-                ? 'Review — each acceptance criterion beside the plan that satisfies it'
-                : 'Review — each criterion under the user story it answers, and whether it can be tested',
-          },
-        ]),
-    {
-      key: 'edit',
-      icon: <Pencil size={12.5} />,
-      label: 'Edit',
-      title: 'Edit the markdown by hand  (⌘E)',
-    },
-  ];
-  return (
-    <div className="flex items-center rounded-lg bg-ink-50/[0.04] p-0.5">
-      {items.map((v) => {
-        const active = view === v.key;
-        return (
-          <button
-            key={v.key}
-            onClick={() => onView(v.key)}
-            title={v.title}
-            aria-pressed={active}
-            className={cn(
-              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[12px] transition',
-              active
-                ? v.key === 'edit'
-                  ? 'bg-accent/15 text-accent-text ring-1 ring-inset ring-accent/25'
-                  : 'bg-elev text-ink-50'
-                : 'text-faint hover:text-ink-100'
-            )}
-          >
-            {v.icon}
-            <span className="hidden sm:inline">{v.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Kiro-style numbered phase chips — the active one reads as a raised pill. */
-function Stepper({
-  labels,
-  phaseIdx,
-  stageIdx,
+function StepRow({
+  steps,
+  current,
   onNavigate,
 }: {
-  labels: string[];
-  phaseIdx: number;
-  stageIdx: number;
-  onNavigate: (i: number) => void;
+  steps: StepItem[];
+  current: Step;
+  onNavigate: (s: Step) => void;
 }) {
+  const t = useT();
   return (
-    <div className="flex items-center gap-1.5 min-w-0">
-      {labels.map((s, i) => {
-        // `done` is phase 3 but there is no fourth stage — every chip is complete.
-        const complete = i < phaseIdx || phaseIdx === PHASE_ORDER.length - 1;
-        const viewing = i === stageIdx;
-        const reachable = i <= phaseIdx;
+    <nav aria-label={t('Spec steps', 'Pasos del spec')} className="flex items-center gap-1 min-w-0">
+      {steps.map((s, i) => {
+        const viewing = s.key === current;
+        const title = s.reachable ? (s.hint ?? `${t('Open', 'Abrir')} ${s.label}`) : s.locked;
         return (
-          <button
-            key={s}
-            type="button"
-            disabled={!reachable}
-            onClick={() => reachable && onNavigate(i)}
-            title={reachable ? `Open ${s}` : `${s} — locked until the previous gate is approved`}
-            className={cn(
-              'flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-lg transition shrink-0',
-              viewing
-                ? 'bg-elev text-ink-50 ring-1 ring-ink-50/[0.08]'
-                : reachable
-                  ? 'text-dim hover:bg-ink-50/[0.05] hover:text-ink-100'
-                  : 'text-ink-600 cursor-default'
-            )}
-          >
-            <span
+          // The tooltip lives on a wrapper: a disabled button swallows hover.
+          <span key={s.key} title={title} className="shrink-0">
+            <button
+              type="button"
+              disabled={!s.reachable}
+              aria-current={viewing ? 'step' : undefined}
+              onClick={() => onNavigate(s.key)}
               className={cn(
-                'w-[19px] h-[19px] grid place-items-center rounded-full text-[10.5px] font-semibold shrink-0',
-                complete
-                  ? 'bg-ok/15 text-ok'
-                  : viewing
-                    ? 'bg-accent text-accent-fg'
-                    : 'bg-ink-50/[0.07] text-faint'
+                'flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-lg transition',
+                viewing
+                  ? 'bg-elev text-ink-50 ring-1 ring-ink-50/[0.08]'
+                  : s.reachable
+                    ? 'text-dim hover:bg-ink-50/[0.05] hover:text-ink-100'
+                    : 'text-ink-600 cursor-not-allowed'
               )}
             >
-              {complete ? <Check size={11} /> : i + 1}
-            </span>
-            <span className="text-[12.5px] font-medium whitespace-nowrap">{s}</span>
+              <span
+                className={cn(
+                  'w-[19px] h-[19px] grid place-items-center rounded-full text-[10.5px] font-semibold shrink-0',
+                  viewing
+                    ? 'bg-accent text-accent-fg'
+                    : s.done
+                      ? 'bg-ok/15 text-ok'
+                      : 'bg-ink-50/[0.07] text-faint'
+                )}
+              >
+                {s.done ? <Check size={11} /> : i + 1}
+              </span>
+              <span className="text-[12.5px] font-medium whitespace-nowrap">{s.label}</span>
+              {!!s.badge && (
+                <span
+                  title={
+                    s.badge === 1
+                      ? t('1 open question waits on you', '1 pregunta abierta te espera')
+                      : t(`${s.badge} open questions wait on you`, `${s.badge} preguntas abiertas te esperan`)
+                  }
+                  className="px-1.5 py-px rounded-full bg-agent/20 text-agent-text text-[10px] tabular-nums"
+                >
+                  {s.badge}
+                </span>
+              )}
+            </button>
+          </span>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** A two- or three-way labelled switch; the pressed one reads as a raised pill. */
+function Segmented<K extends string>({
+  value,
+  onChange,
+  items,
+}: {
+  value: K;
+  onChange: (k: K) => void;
+  items: { key: K; label: string; title: string }[];
+}) {
+  return (
+    <div className="flex items-center rounded-lg bg-ink-50/[0.04] p-0.5 shrink-0">
+      {items.map((it) => {
+        const active = value === it.key;
+        return (
+          <button
+            key={it.key}
+            type="button"
+            onClick={() => onChange(it.key)}
+            title={it.title}
+            aria-pressed={active}
+            className={cn(
+              'px-2.5 py-1 rounded-md text-[12px] transition whitespace-nowrap',
+              active ? 'bg-elev text-ink-50' : 'text-faint hover:text-ink-100'
+            )}
+          >
+            {it.label}
           </button>
         );
       })}
@@ -810,92 +891,298 @@ function Stepper({
   );
 }
 
+interface Gate {
+  /** the step this document belongs to, as the header names it */
+  label: string;
+  /** the step approving it opens */
+  next: string;
+  /** true while this is the document the spec is waiting on */
+  atGate: boolean;
+  /** why it can't be approved yet, or null */
+  blocked: string | null;
+  onApprove: () => Promise<void>;
+  onContinue: () => void;
+}
+
+/**
+ * One document of the spec: its toolbar, the document, and the gate bar.
+ *
+ * `gate` is null for `tasks.md`, which is edited from Build and has no gate of
+ * its own — the task board is where that document is acted on.
+ */
 function DocStage({
   meta,
   files,
   file,
   content,
   view,
+  onView,
   onChange,
-  onEdit,
-  stageIdx,
-  phaseIdx,
-  stageLabel,
-  nextLabel,
-  onApprove,
-  onContinue,
-  blocked,
+  gate,
   asideOpen,
+  onToggleAside,
+  onRead,
+  saving,
+  savedAt,
+  lead,
+  onFindQuestions,
+  surfacing,
+  note,
 }: {
   meta: SpecMeta;
   files: Record<string, string>;
   file: SpecDocFile;
   content: string;
   view: DocView;
+  onView: (v: DocView) => void;
   onChange: (v: string) => void;
-  onEdit: () => void;
-  stageIdx: number;
-  phaseIdx: number;
-  stageLabel: string;
-  nextLabel: string;
-  onApprove: () => Promise<void>;
-  onContinue: () => void;
-  /** why this gate can't be approved yet, or null */
-  blocked?: string | null;
+  gate: Gate | null;
   /** show the briefing aside — who writes this document and how */
   asideOpen: boolean;
+  onToggleAside: () => void;
+  onRead: () => void;
+  saving: boolean;
+  savedAt: number | null;
+  /** replaces the view switch (Build's Tasks | Edit tasks.md) */
+  lead?: React.ReactNode;
+  /** plan only: run the question finder before drafting */
+  onFindQuestions?: () => void;
+  surfacing: boolean;
+  /** a one-line result to show in the status line (e.g. "no open decision found") */
+  note: string | null;
 }) {
+  const t = useT();
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [approving, setApproving] = useState(false);
+  const [formatOpen, setFormatOpen] = useState(false);
 
-  // Live drafting state: any spec-drafting run for this file, no matter where
-  // it was started (Home composer, Quick Plan, the gate bar).
-  const drafting = useOrchestrator((s) =>
-    Object.values(s.runs).some(
-      (r) =>
-        r.specId === meta.id &&
-        r.source === `spec:${file}` &&
-        (r.status === 'running' || r.status === 'queued')
-    )
+  // The run drafting this file, no matter where it was started (Home composer,
+  // Quick Plan, the gate bar) — and the last one that *failed*. A failed draft
+  // used to be reported only in the Assistant, which is usually closed: the
+  // banner vanished and the document simply never changed.
+  const draftRun = useOrchestrator(
+    (s) =>
+      Object.values(s.runs).find(
+        (r) =>
+          r.specId === meta.id &&
+          r.source === `spec:${file}` &&
+          (r.status === 'running' || r.status === 'queued')
+      ) ?? null
   );
+  const drafting = draftRun !== null;
+  const draftError = useOrchestrator((s) => {
+    const last = s.log.find((r) => r.specId === meta.id && r.source === `spec:${file}`);
+    return last && last.status === 'error' ? last : null;
+  });
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const setAssistantOpen = useUi((s) => s.setAssistantOpen);
+  const openLibrary = useUi((s) => s.openLibrary);
 
-  // "Has content" isn't "has been written": creating a spec seeds a template.
-  // A stub gets Draft as its primary action; Approve stays reachable anyway.
+  // "Has content" isn't "has been written": specs created before Octo stopped
+  // writing templates still carry placeholders. A stub gets Draft as its action.
   const stub = isStubDoc(content);
   const empty = !content.trim();
-  const atGate = stageIdx === phaseIdx;
+  const fileName = DOC_FILE_NAMES[file];
+  const stepLabel = (gate?.label ?? 'tasks').toLowerCase();
+
+  // What a draft of this document carries: the two base skills every spec run
+  // injects, plus — on the plan, the document whose quality turns on domain
+  // knowledge — the skills this particular work matches. Detection is a
+  // suggestion: the scoring is substring-based, so a chip can be switched off.
+  const skills = useWorkspace((s) => s.skills);
+  const baseSkills = useMemo(() => skillsFor(meta, file, skills), [meta, file, skills]);
+  const detected = useMemo(
+    () => (file === 'plan' ? matchingSkills(groundingText(meta, files), skills) : []),
+    [file, meta, files, skills]
+  );
+  const [dropped, setDropped] = useState<string[]>([]);
+  const domainSkills = detected.filter((s) => !dropped.includes(s.name)).map((s) => s.name);
+
+  // Format check — computed from the same parsers the app reads these documents
+  // with, so it costs nothing and can't invent a violation. A stub is not
+  // checked: flagging an unwritten document would be noise on every new spec.
+  const report = useMemo(
+    () => checkDocument(file, content, { planMd: files.plan, tasksMd: files.tasks }),
+    [file, content, files.plan, files.tasks]
+  );
+  const findings = stub ? [] : report.findings;
+  const fixable = stub ? 0 : report.fixable;
 
   const draft = () => {
     // The composer text that created this spec grounds the very first draft.
     const isFirst = file === firstStageFile(meta.kind);
-    void draftSpecDoc({ meta, files, file, brief: isFirst ? meta.brief : undefined });
+    void draftSpecDoc({ meta, files, file, brief: isFirst ? meta.brief : undefined, domainSkills });
   };
+  const selfReview = () => void draftSpecDoc({ meta, files, file, improve: true, domainSkills });
+  const fixFormat = () =>
+    void draftSpecDoc({ meta, files, file, feedback: fixInstructions(report), domainSkills });
 
   const submitRevision = () => {
     const fb = feedback.trim();
     if (!fb) return;
     setRevising(false);
     setFeedback('');
-    void draftSpecDoc({ meta, files, file, feedback: fb });
+    void draftSpecDoc({ meta, files, file, feedback: fb, domainSkills });
   };
 
   const approveClick = async () => {
+    if (!gate) return;
     setApproving(true);
     try {
-      await onApprove();
+      await gate.onApprove();
     } finally {
       setApproving(false);
     }
   };
 
+  const draftLabel = `${t('Draft', 'Redactar')} ${stepLabel} ${t('with Claude', 'con Claude')}`;
+  // Review needs acceptance criteria to group; a document without any (one just
+  // imported from a ticket, say) is shown as rendered section cards instead.
+  const reviewable = /\bSHALL\b/.test(files.requirements ?? files.bugfix ?? '');
+  const showBar = gate !== null || revising || findings.length > 0;
+
   return (
     <>
+      {/* The one toolbar — it exists only because a document is on screen. */}
+      <div className="flex items-center gap-2 px-5 py-1.5 shrink-0 border-b border-ink-50/[0.05]">
+        {lead ?? (
+          <Segmented
+            value={view}
+            onChange={onView}
+            items={[
+              {
+                key: 'edit',
+                label: t('Edit', 'Editar'),
+                title: t('Edit the markdown by hand  (⌘E)', 'Editá el markdown a mano  (⌘E)'),
+              },
+              {
+                key: 'review',
+                label: reviewable ? 'Review' : t('Preview', 'Vista previa'),
+                title: !reviewable
+                  ? t(
+                      'The document rendered as section cards. Review appears once it has acceptance criteria.  (⌘E)',
+                      'El documento renderizado en tarjetas por sección. Review aparece cuando tiene criterios de aceptación.  (⌘E)'
+                    )
+                  : file === 'plan'
+                    ? t(
+                        'Review — each acceptance criterion beside the plan that satisfies it  (⌘E)',
+                        'Review — cada criterio de aceptación al lado del plan que lo cumple  (⌘E)'
+                      )
+                    : t(
+                        'Review — each criterion under the user story it answers, and whether it can be tested  (⌘E)',
+                        'Review — cada criterio bajo la user story que responde, y si se puede verificar  (⌘E)'
+                      ),
+              },
+            ]}
+          />
+        )}
+        <button
+          onClick={onRead}
+          disabled={empty}
+          title={t(
+            'Read — this document full screen, nothing else  (⌘⇧Z)',
+            'Leer — este documento a pantalla completa, sin nada más  (⌘⇧Z)'
+          )}
+          className="flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-[12px] text-ink-300 hover:text-ink-50 hover:bg-ink-800 transition disabled:opacity-40 disabled:hover:bg-transparent"
+        >
+          <BookOpen size={13} /> {t('Read', 'Leer')}
+        </button>
+        <SaveStatus saving={saving} savedAt={savedAt} />
+        <div className="flex-1" />
+        <ImproveMenu
+          stub={stub}
+          drafting={drafting}
+          draftLabel={draftLabel}
+          fixable={fixable}
+          baseSkills={baseSkills}
+          detected={detected}
+          dropped={dropped}
+          onToggleSkill={(name) =>
+            setDropped((d) => (d.includes(name) ? d.filter((n) => n !== name) : [...d, name]))
+          }
+          onDraft={draft}
+          onSelfReview={selfReview}
+          onFeedback={() => setRevising(true)}
+          onFixFormat={fixFormat}
+        />
+        {gate && (
+          <button
+            onClick={onToggleAside}
+            title={
+              asideOpen
+                ? t('Hide who writes this', 'Ocultar quién escribe esto')
+                : t(
+                    'Show who writes this — the agent and skills a draft would use',
+                    'Mostrar quién escribe esto — el agent y los skills que usaría un borrador'
+                  )
+            }
+            aria-label={t('Toggle the briefing aside', 'Mostrar u ocultar el panel de contexto')}
+            aria-pressed={asideOpen}
+            className={cn(
+              'w-8 h-8 grid place-items-center rounded-lg transition',
+              asideOpen ? 'text-accent bg-accent/12' : 'text-ink-300 hover:text-ink-50 hover:bg-ink-800'
+            )}
+          >
+            <PanelRight size={14} />
+          </button>
+        )}
+      </div>
+
       {drafting && (
         <div className="flex items-center gap-2.5 px-6 py-2 bg-accent/[0.07] text-accent text-[12px] shrink-0">
           <OctoMark animated className="w-[18px]" />
-          Claude is drafting {file}.md — the document refreshes when it finishes. Watch progress in
-          the Assistant (⌘J).
+          <span className="flex-1">
+            {t(
+              `Claude is writing ${fileName} — the document refreshes when it finishes. Watch progress in the Assistant (⌘J).`,
+              `Claude está escribiendo ${fileName} — el documento se actualiza cuando termina. Seguí el progreso en el Assistant (⌘J).`
+            )}
+          </span>
+          {draftRun && (
+            <button
+              onClick={() => {
+                void window.octo.claude.cancel(draftRun.requestId);
+                useOrchestrator.getState().finishRun(draftRun.requestId, 'cancelled');
+              }}
+              className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] text-dim hover:text-bad hover:bg-bad/10 transition"
+            >
+              <Square size={10} /> {t('Stop', 'Detener')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!drafting && draftError && draftError.requestId !== dismissedError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 px-6 py-2 bg-bad/10 text-bad text-[12px] shrink-0"
+        >
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+          <span className="flex-1 min-w-0 break-words">
+            <b className="font-semibold">
+              {t(`Claude could not write ${fileName}.`, `Claude no pudo escribir ${fileName}.`)}
+            </b>{' '}
+            {(draftError.error ?? t('The run failed.', 'La corrida falló.')).split('\n')[0].slice(0, 300)}
+          </span>
+          <button
+            onClick={() => setAssistantOpen(true)}
+            className="shrink-0 underline underline-offset-2 hover:text-ink-100"
+          >
+            {t('See the run', 'Ver la corrida')}
+          </button>
+          <button
+            onClick={() => openLibrary('settings')}
+            className="shrink-0 underline underline-offset-2 hover:text-ink-100"
+          >
+            {t('Open Settings', 'Abrir Settings')}
+          </button>
+          <button
+            onClick={() => setDismissedError(draftError.requestId)}
+            aria-label={t('Dismiss', 'Descartar')}
+            className="shrink-0 text-dim hover:text-ink-100"
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
 
@@ -907,319 +1194,364 @@ function DocStage({
             file={file}
             content={content}
             view={view}
+            reviewable={reviewable}
             onChange={onChange}
-            onEdit={onEdit}
+            onEdit={() => onView('edit')}
+            draftLabel={gate ? draftLabel : null}
           />
         </div>
         {/* Hidden below 1180px, the same breakpoint `.k-split` uses to decide a
             window is wide enough for a primary column plus an aside. */}
-        {asideOpen && (
+        {gate && asideOpen && (
           <div className="hidden [@media(min-width:1180px)]:block shrink-0">
             <StageBriefing meta={meta} files={files} file={file} content={content} drafting={drafting} />
           </div>
         )}
       </div>
 
-      {/* Which skills a draft of this document would carry, and the one action
-          that runs it with all of them. Only on the plan: it is the document
-          whose quality actually turns on domain knowledge. */}
-      {file === 'plan' && (
-        <PlanSkillsBar meta={meta} files={files} file={file} drafting={drafting} />
+      {/* What the format check found, opened from its line in the bar below. */}
+      {formatOpen && findings.length > 0 && (
+        <div className="shrink-0 border-t border-ink-50/[0.06] bg-ink-900/40 max-h-[32vh] overflow-y-auto">
+          <ul className="px-6 py-3 space-y-1.5">
+            {findings.map((f) => (
+              <li key={f.code} className="flex gap-2 text-[11.5px] leading-snug">
+                <span
+                  title={
+                    f.fixable
+                      ? t(
+                          'Fixable — mechanical, with one correct answer. Improve with Claude ▾ › Fix format hands it to Claude.',
+                          'Arreglable — mecánico, con una sola respuesta correcta. Mejorar con Claude ▾ › Arreglar formato se lo pasa a Claude.'
+                        )
+                      : t(
+                          'Judgement — there is no single right fix; it needs a decision from you.',
+                          'Criterio — no hay un único arreglo correcto; necesita una decisión tuya.'
+                        )
+                  }
+                  className={cn(
+                    'shrink-0 mt-[3px] px-1.5 py-px rounded text-[10px] font-medium cursor-help',
+                    f.fixable ? 'bg-accent/15 text-accent' : 'bg-agent/15 text-agent-text'
+                  )}
+                >
+                  {f.fixable ? t('fixable', 'arreglable') : t('judgement', 'criterio')}
+                </span>
+                <span className="text-dim">{f.message}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
-      {/* Format check — computed from the same parsers the app reads these
-          documents with, so it costs nothing and can't invent a violation. */}
-      <FormatStrip meta={meta} files={files} file={file} content={content} drafting={drafting} />
-
-      {/* Gate bar — the one CTA that moves the spec forward */}
-      <div className="shrink-0 flex items-center gap-3 px-6 py-3 bg-ink-900/50">
-        {revising ? (
-          <div className="flex-1 flex items-center gap-2">
-            <PencilLine size={14} className="text-accent shrink-0" />
-            <input
-              autoFocus
-              value={feedback}
-              onChange={(e) => setFeedback(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') submitRevision();
-                if (e.key === 'Escape') setRevising(false);
-              }}
-              placeholder={`What should change in ${stageLabel.toLowerCase()}? e.g. "split the export flow into its own story"`}
-              className="flex-1 text-[13px] px-3 py-2 rounded-lg bg-bg focus:ring-1 focus:ring-accent outline-none"
-            />
-            <button
-              onClick={() => setRevising(false)}
-              className="text-[12px] px-2.5 py-2 rounded-lg text-dim hover:bg-elev"
-            >
-              <X size={13} className="inline -mt-0.5" /> Cancel
-            </button>
-            <button
-              onClick={submitRevision}
-              disabled={!feedback.trim() || drafting}
-              className="text-[12px] flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 disabled:opacity-40 shadow-glow"
-            >
-              <Sparkles size={12} /> Revise
-            </button>
-          </div>
-        ) : (
-          <>
-            {!stub && (
-              <>
-                <button
-                  onClick={() => setRevising(true)}
-                  disabled={drafting}
-                  className="flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50"
-                >
-                  <PencilLine size={13} /> Revise with feedback…
-                </button>
-                <button
-                  onClick={() => void draftSpecDoc({ meta, files, file, improve: true })}
-                  disabled={drafting}
-                  title={`Claude critically reviews ${stageLabel.toLowerCase()} — gaps, ambiguities, contradictions — and refines it in place`}
-                  className="flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-accent/12 text-accent hover:bg-accent/20 transition disabled:opacity-50"
-                >
-                  {drafting ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
-                  Improve with Claude
-                </button>
-              </>
-            )}
-            {blocked && (
-              <span className="text-[11.5px] text-warn/90 leading-snug max-w-[46ch]">{blocked}</span>
-            )}
-            <div className="flex-1" />
-            {stub ? (
-              <>
-                {!empty && atGate && (
+      {/* Gate bar — on the left what waits on you, on the right the one button
+          that moves the spec forward. */}
+      {showBar && (
+        <div className="shrink-0 flex items-center gap-3 px-6 py-2.5 bg-ink-900/50 border-t border-ink-50/[0.05]">
+          {revising ? (
+            <div className="flex-1 flex items-center gap-2">
+              <PencilLine size={14} className="text-accent shrink-0" />
+              <input
+                autoFocus
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submitRevision();
+                  if (e.key === 'Escape') setRevising(false);
+                }}
+                placeholder={t(
+                  `What should change in ${fileName}? e.g. "split the export flow into its own story"`,
+                  `¿Qué debería cambiar en ${fileName}? ej. "separá el flujo de exportación en su propia story"`
+                )}
+                className="flex-1 text-[13px] px-3 py-2 rounded-lg bg-bg focus:ring-1 focus:ring-accent outline-none"
+              />
+              <button
+                onClick={() => setRevising(false)}
+                className="text-[12px] px-2.5 py-2 rounded-lg text-dim hover:bg-elev"
+              >
+                <X size={13} className="inline -mt-0.5" /> {t('Cancel', 'Cancelar')}
+              </button>
+              <button
+                onClick={submitRevision}
+                disabled={!feedback.trim() || drafting}
+                className="text-[12px] flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 disabled:opacity-40 shadow-glow"
+              >
+                <Sparkles size={12} /> {t('Revise', 'Revisar')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex-1 min-w-0 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12px] leading-snug">
+                {gate?.blocked ? (
+                  <span className="text-warn/90 max-w-[72ch]">{gate.blocked}</span>
+                ) : note && empty ? (
+                  <span className="text-dim">{note}</span>
+                ) : (
+                  <span className="text-dim">
+                    {statusLine(t, { gate, empty, stub, drafting, fileName })}
+                  </span>
+                )}
+                {findings.length > 0 && (
                   <button
-                    onClick={approveClick}
-                    disabled={approving || drafting || !!blocked}
-                    title={blocked ?? `Approve ${stageLabel.toLowerCase()} as written`}
-                    className="flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50"
+                    onClick={() => setFormatOpen((v) => !v)}
+                    aria-expanded={formatOpen}
+                    title={t(
+                      'Things in this document Octo cannot parse — found by the same parsers the app reads it with',
+                      'Cosas de este documento que Octo no puede leer — detectadas por los mismos parsers con los que la app lo lee'
+                    )}
+                    className="flex items-center gap-1.5 text-warn/90 hover:text-warn transition"
                   >
-                    {approving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                    Approve as written
+                    <AlertTriangle size={12} className="shrink-0" />
+                    {findings.length === 1
+                      ? t('1 format issue', '1 problema de formato')
+                      : t(`${findings.length} format issues`, `${findings.length} problemas de formato`)}
+                    <span className="underline underline-offset-2">
+                      {formatOpen ? t('hide', 'ocultar') : t('show', 'mostrar')}
+                    </span>
                   </button>
                 )}
+              </div>
+              {gate && stub && !empty && gate.atGate && (
                 <button
-                  onClick={draft}
-                  disabled={drafting}
-                  className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+                  onClick={approveClick}
+                  disabled={approving || drafting || !!gate.blocked}
+                  title={t(
+                    'This document still has template placeholders. Approve it anyway, as it is.',
+                    'Este documento todavía tiene placeholders de la plantilla. Aprobalo igual, como está.'
+                  )}
+                  className="shrink-0 text-[12px] px-3 py-2 rounded-lg text-dim hover:bg-elev hover:text-ink-100 transition disabled:opacity-50"
                 >
-                  {drafting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                  Draft {stageLabel.toLowerCase()} with Claude
+                  {t('Approve as written', 'Aprobar como está')}
                 </button>
-              </>
-            ) : atGate ? (
-              <button
-                onClick={approveClick}
-                disabled={approving || drafting || !!blocked}
-                title={blocked ?? `Marks ${stageLabel.toLowerCase()} approved and opens ${nextLabel}`}
-                className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
-              >
-                {approving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                Approve {stageLabel.toLowerCase()} <ArrowRight size={12} /> {nextLabel}
-              </button>
-            ) : (
-              <button
-                onClick={onContinue}
-                className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
-              >
-                Continue <ArrowRight size={12} /> {nextLabel}
-              </button>
-            )}
-          </>
-        )}
-      </div>
+              )}
+              {gate && stub && onFindQuestions && (
+                <button
+                  onClick={onFindQuestions}
+                  disabled={surfacing || drafting}
+                  title={t(
+                    'Starts one Claude run that lists the decisions worth settling before the plan, then opens Clarify to answer them.',
+                    'Inicia una corrida de Claude que lista las decisiones a cerrar antes del plan y después abre Clarify para responderlas.'
+                  )}
+                  className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50"
+                >
+                  {surfacing ? <Loader2 size={13} className="animate-spin" /> : <HelpCircle size={13} />}
+                  {t('Find open decisions first', 'Buscar decisiones abiertas primero')}
+                </button>
+              )}
+              {gate &&
+                (stub ? (
+                  <button
+                    onClick={draft}
+                    disabled={drafting}
+                    title={t(
+                      `Starts one Claude run that writes ${fileName}`,
+                      `Inicia una corrida de Claude que escribe ${fileName}`
+                    )}
+                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+                  >
+                    {drafting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                    {draftLabel}
+                  </button>
+                ) : gate.atGate ? (
+                  <button
+                    onClick={approveClick}
+                    disabled={approving || drafting || !!gate.blocked}
+                    title={
+                      gate.blocked ??
+                      t(
+                        `Marks ${stepLabel} approved and opens ${gate.next}. No run is started.`,
+                        `Marca ${stepLabel} como aprobado y abre ${gate.next}. No inicia ninguna corrida.`
+                      )
+                    }
+                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+                  >
+                    {approving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                    {t('Approve', 'Aprobar')} {stepLabel} <ArrowRight size={12} /> {gate.next}
+                  </button>
+                ) : (
+                  <button
+                    onClick={gate.onContinue}
+                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 transition"
+                  >
+                    {t('Continue', 'Continuar')} <ArrowRight size={12} /> {gate.next}
+                  </button>
+                ))}
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }
 
-/**
- * The instructions a plan draft would carry, and a one-press way to run it with
- * all of them.
- *
- * Spec drafting has always injected the two base skills — the SDD skill for the
- * stages and gates, the format skill for the document's shape. What it never
- * did was notice that *this* plan is about a database migration and a React
- * form, and pull in the skills that know about those; `bestSkillByText` existed
- * but only task runs ever called it.
- *
- * The detected skills are shown before the run, not after: a plan drafted with
- * a skill you did not expect is worse than one drafted without it.
- */
-function PlanSkillsBar({
-  meta,
-  files,
-  file,
-  drafting,
-}: {
-  meta: SpecMeta;
-  files: Record<string, string>;
-  file: SpecDocFile;
-  drafting: boolean;
-}) {
-  const skills = useWorkspace((s) => s.skills);
-  const base = useMemo(() => skillsFor(meta, file, skills), [meta, file, skills]);
-  const detected = useMemo(
-    () => matchingSkills(groundingText(meta, files), skills),
-    [meta, files, skills]
-  );
-  // Detection is a suggestion. Clicking a chip drops it from this run — the
-  // scoring is substring-based, so it will occasionally offer a skill that
-  // matched a word rather than the work.
-  const [dropped, setDropped] = useState<string[]>([]);
-  const chosen = detected.filter((s) => !dropped.includes(s.name));
-
-  if (!base.length && !detected.length) return null;
-  const hasPlan = Boolean(files.plan?.trim());
-
-  return (
-    <div className="shrink-0 border-t border-ink-700/60 bg-ink-900/40">
-      <div className="flex items-center gap-2.5 px-6 py-2 flex-wrap">
-        <Sparkles size={12} className="text-accent shrink-0" />
-        <span className="text-[11px] text-faint">Drafts with</span>
-        {base.map((s) => (
-          <span
-            key={s.name}
-            title="Injected into every spec run"
-            className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-300"
-          >
-            {s.name}
-          </span>
-        ))}
-        {detected.length > 0 ? (
-          <>
-            <span className="text-[11px] text-faint">+ detected</span>
-            {detected.map((s) => {
-              const on = !dropped.includes(s.name);
-              return (
-                <button
-                  key={s.name}
-                  onClick={() =>
-                    setDropped((d) => (on ? [...d, s.name] : d.filter((n) => n !== s.name)))
-                  }
-                  title={`${s.description}\n\nClick to ${on ? 'leave it out of' : 'include it in'} the draft.`}
-                  className={cn(
-                    'text-[10.5px] font-mono px-1.5 py-0.5 rounded transition',
-                    on
-                      ? 'bg-accent/15 text-accent hover:bg-accent/25'
-                      : 'bg-ink-800 text-ink-600 line-through hover:text-ink-400'
-                  )}
-                >
-                  {s.name}
-                </button>
-              );
-            })}
-          </>
-        ) : (
-          <span className="text-[11px] text-faint">
-            · no domain skill matches this work
-          </span>
-        )}
-        <div className="flex-1" />
-        <button
-          onClick={() =>
-            void draftSpecDoc({
-              meta,
-              files,
-              file,
-              domainSkills: chosen.map((s) => s.name),
-              improve: hasPlan,
-            })
-          }
-          disabled={drafting}
-          title={
-            hasPlan
-              ? 'Re-draft the plan with every skill above, including the detected ones'
-              : 'Draft the plan with every skill above, including the detected ones'
-          }
-          className="flex items-center gap-1.5 text-[11.5px] px-3 py-1.5 rounded-lg bg-accent/12 text-accent hover:bg-accent/20 transition disabled:opacity-50"
-        >
-          {drafting ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
-          {hasPlan ? 'Redraft with these skills' : 'Generate plan with these skills'}
-          {chosen.length > 0 && (
-            <span className="text-[10px] opacity-70">+{chosen.length}</span>
-          )}
-        </button>
-      </div>
-    </div>
-  );
+/** The gate bar's left side: what, if anything, this document is waiting on. */
+function statusLine(
+  t: (en: string, es: string) => string,
+  s: { gate: Gate | null; empty: boolean; stub: boolean; drafting: boolean; fileName: string }
+): string {
+  if (!s.gate) return '';
+  if (s.drafting) return t('Claude is writing — nothing to do yet.', 'Claude está escribiendo — todavía no hay nada que hacer.');
+  if (s.empty) return t(`${s.fileName} is empty. Draft it with Claude, or write it yourself above.`, `${s.fileName} está vacío. Redactalo con Claude, o escribilo vos arriba.`);
+  if (s.stub) return t('Still has template placeholders — draft it, or approve it as written.', 'Todavía tiene placeholders de la plantilla — redactalo, o aprobalo como está.');
+  if (s.gate.atGate)
+    return t(
+      `Waiting on you: read it, change what is wrong, then approve to open ${s.gate.next}.`,
+      `Te espera: leelo, cambiá lo que esté mal y aprobá para abrir ${s.gate.next}.`
+    );
+  return t('Approved. Editing it does not reopen the step.', 'Aprobado. Editarlo no reabre el paso.');
 }
 
 /**
- * What in this document the app cannot parse.
+ * Every Claude action on a document, in one menu.
  *
- * Deliberately not a hook: every finding comes from the parsers the rest of the
- * app already runs on this text, so it is instant and free, and *Fix with
- * Claude* hands the concrete list to a normal improve run rather than asking
- * the model to go looking.
+ * They used to be four buttons in three places — *Improve with Claude* and
+ * *Revise with feedback…* in the gate bar, *Fix with Claude* on the format
+ * strip, *Redraft with these skills* on a bar of its own (which sent the same
+ * self-review as Improve). The skills a run would carry are the menu's footer,
+ * shown before the run, not after: a plan drafted with a skill you did not
+ * expect is worse than one drafted without it.
  */
-function FormatStrip({
-  meta,
-  files,
-  file,
-  content,
+function ImproveMenu({
+  stub,
   drafting,
+  draftLabel,
+  fixable,
+  baseSkills,
+  detected,
+  dropped,
+  onToggleSkill,
+  onDraft,
+  onSelfReview,
+  onFeedback,
+  onFixFormat,
 }: {
-  meta: SpecMeta;
-  files: Record<string, string>;
-  file: SpecDocFile;
-  content: string;
+  stub: boolean;
   drafting: boolean;
+  draftLabel: string;
+  fixable: number;
+  baseSkills: SkillMeta[];
+  detected: SkillMeta[];
+  dropped: string[];
+  onToggleSkill: (name: string) => void;
+  onDraft: () => void;
+  onSelfReview: () => void;
+  onFeedback: () => void;
+  onFixFormat: () => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
-  const report = useMemo(
-    () => checkDocument(file, content, { planMd: files.plan, tasksMd: files.tasks }),
-    [file, content, files.plan, files.tasks]
-  );
-
-  // A stub is the template Octo just wrote; flagging its placeholders as the
-  // user's mistake would be noise on every freshly created spec.
-  if (!report.findings.length || isStubDoc(content)) return null;
-
-  const n = report.findings.length;
+  const pick = (fn: () => void) => () => {
+    setOpen(false);
+    fn();
+  };
   return (
-    <div className="shrink-0 border-t border-ink-700/60 bg-warn/[0.06]">
-      <div className="flex items-center gap-2.5 px-6 py-2">
-        <AlertTriangle size={13} className="text-warn shrink-0" />
-        <button
-          onClick={() => setOpen((v) => !v)}
-          className="text-[12px] text-ink-200 hover:text-ink-50 transition text-left"
-        >
-          {n} formatting {n === 1 ? 'issue' : 'issues'} Octo can't parse
-          <span className="text-faint"> · {open ? 'hide' : 'show'}</span>
-        </button>
-        <div className="flex-1" />
-        {report.fixable > 0 && (
-          <button
-            onClick={() =>
-              void draftSpecDoc({ meta, files, file, feedback: fixInstructions(report) })
-            }
-            disabled={drafting}
-            title="Hands the list below to Claude as a targeted revision"
-            className="flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-lg bg-accent/12 text-accent hover:bg-accent/20 transition disabled:opacity-50"
-          >
-            {drafting ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
-            Fix with Claude
-          </button>
-        )}
-      </div>
+    <div className="relative shrink-0">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        disabled={drafting}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex items-center gap-1.5 text-[12px] px-3 h-8 rounded-lg bg-accent/12 text-accent hover:bg-accent/20 transition disabled:opacity-50"
+      >
+        {drafting ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+        {t('Improve with Claude', 'Mejorar con Claude')}
+        <ChevronDown size={12} />
+      </button>
       {open && (
-        <ul className="px-6 pb-3 space-y-1.5">
-          {report.findings.map((f) => (
-            <li key={f.code} className="flex gap-2 text-[11.5px] leading-snug">
-              <span
-                className={cn(
-                  'shrink-0 mt-[3px] px-1.5 py-px rounded text-[10px] font-medium',
-                  f.fixable ? 'bg-accent/15 text-accent' : 'bg-agent/15 text-agent-text'
+        <>
+          <button
+            aria-hidden
+            tabIndex={-1}
+            className="fixed inset-0 z-20 cursor-default"
+            onClick={() => setOpen(false)}
+          />
+          <div
+            role="menu"
+            className="absolute right-0 top-9 z-30 w-[320px] rounded-xl bg-elev ring-1 ring-ink-50/[0.07] shadow-card p-1.5"
+          >
+            {stub ? (
+              <MenuItem
+                icon={<Sparkles size={13} />}
+                label={draftLabel}
+                hint={t('Nothing is written yet — this writes the first draft.', 'Todavía no hay nada escrito — esto escribe el primer borrador.')}
+                onClick={pick(onDraft)}
+              />
+            ) : (
+              <>
+                <MenuItem
+                  icon={<Wand2 size={13} />}
+                  label={t('Self-review', 'Auto-revisión')}
+                  hint={t(
+                    'Claude looks for gaps, ambiguities and contradictions, and fixes them in place.',
+                    'Claude busca huecos, ambigüedades y contradicciones, y los corrige en el lugar.'
+                  )}
+                  onClick={pick(onSelfReview)}
+                />
+                <MenuItem
+                  icon={<PencilLine size={13} />}
+                  label={t('With my feedback…', 'Con mi feedback…')}
+                  hint={t(
+                    'Say what should change; Claude changes only that.',
+                    'Decí qué debería cambiar; Claude cambia solo eso.'
+                  )}
+                  onClick={pick(onFeedback)}
+                />
+                {fixable > 0 && (
+                  <MenuItem
+                    icon={<AlertTriangle size={13} />}
+                    label={`${t('Fix format', 'Arreglar formato')} (${fixable})`}
+                    hint={t(
+                      'Hands the fixable format issues to Claude as a targeted revision.',
+                      'Le pasa a Claude los problemas de formato arreglables como una revisión puntual.'
+                    )}
+                    onClick={pick(onFixFormat)}
+                  />
                 )}
-              >
-                {f.fixable ? 'fixable' : 'judgement'}
-              </span>
-              <span className="text-dim">{f.message}</span>
-            </li>
-          ))}
-        </ul>
+              </>
+            )}
+            {(baseSkills.length > 0 || detected.length > 0) && (
+              <div className="mt-1.5 pt-2 px-2.5 pb-1.5 border-t border-ink-50/[0.06]">
+                <div className="text-[10.5px] text-faint mb-1.5">
+                  {t('Every run above carries these skills', 'Cada corrida de arriba lleva estos skills')}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {baseSkills.map((s) => (
+                    <span
+                      key={s.name}
+                      title={t('Injected into every spec run', 'Se inyecta en todas las corridas del spec')}
+                      className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-300"
+                    >
+                      {s.name}
+                    </span>
+                  ))}
+                  {detected.map((s) => {
+                    const on = !dropped.includes(s.name);
+                    return (
+                      <button
+                        key={s.name}
+                        onClick={() => onToggleSkill(s.name)}
+                        aria-pressed={on}
+                        title={`${s.description}\n\n${
+                          on
+                            ? t(
+                                'Detected from what this spec is about. Click to leave it out.',
+                                'Detectado por el tema de este spec. Clic para dejarlo afuera.'
+                              )
+                            : t('Left out. Click to include it again.', 'Quedó afuera. Clic para volver a incluirlo.')
+                        }`}
+                        className={cn(
+                          'text-[10.5px] font-mono px-1.5 py-0.5 rounded transition',
+                          on
+                            ? 'bg-accent/15 text-accent hover:bg-accent/25'
+                            : 'bg-ink-800 text-ink-600 line-through hover:text-ink-400'
+                        )}
+                      >
+                        {s.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );
@@ -1232,97 +1564,93 @@ function DocBody({
   file,
   content,
   view,
+  reviewable,
   onChange,
   onEdit,
+  draftLabel,
 }: {
   meta: SpecMeta;
   files: Record<string, string>;
   file: SpecDocFile;
   content: string;
   view: DocView;
+  /** false while the requirements have no criteria for Review to group */
+  reviewable: boolean;
   onChange: (v: string) => void;
   onEdit: () => void;
+  /** the gate's Draft button, named in the empty card; null where there is no gate */
+  draftLabel: string | null;
 }) {
-  if (view === 'edit') {
-    return <MarkdownEditor value={content} onChange={onChange} placeholder="Start writing…" />;
-  }
-  // An empty document has no sections to lay out as source, so it falls back to
-  // the Cards view's empty state — which now also shows what a draft would be
-  // grounded in. Only for the first document: the plan is drafted from the
-  // approved requirements, which are already on screen a tab away.
-  const draftSource =
-    (file === 'requirements' || file === 'bugfix') && meta.brief?.trim()
-      ? {
-          label: meta.ticket?.key ? `From ${meta.ticket.key}` : 'What you asked for',
-          text: meta.brief.trim(),
-        }
-      : null;
-  if (!content.trim())
-    return <SpecDocument md={content} onEdit={onEdit} source={draftSource} />;
-  if (view === 'review') {
-    // Same segment, two questions: on the plan "is every criterion covered?",
-    // on the requirements "can this be planned?".
-    return file === 'plan' ? (
-      <SpecReview
-        requirementsMd={files.requirements ?? files.bugfix ?? ''}
-        planMd={content}
-        tasksMd={files.tasks ?? ''}
-        reqLabel={meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md'}
-      />
-    ) : (
-      <RequirementsReview
-        meta={meta}
-        requirementsMd={content}
-        planMd={files.plan ?? ''}
-        tasksMd={files.tasks ?? ''}
-      />
+  const t = useT();
+  const empty = !content.trim();
+  if (view === 'edit' || empty) {
+    // What a draft would be written from. Only the first document has a brief:
+    // the plan is drafted from the approved requirements, a step away.
+    const source =
+      (file === 'requirements' || file === 'bugfix') && meta.brief?.trim()
+        ? {
+            label: meta.ticket?.key
+              ? `${t('From', 'De')} ${meta.ticket.key}`
+              : t('What you asked for', 'Lo que pediste'),
+            text: meta.brief.trim(),
+          }
+        : null;
+    // The card is a conditional *sibling* so the editor keeps its place in the
+    // tree — and its focus — when the first keystroke makes the card go away.
+    return (
+      <div className="h-full flex flex-col">
+        {empty && draftLabel && (
+          <EmptyDocCard
+            source={source}
+            draftLabel={draftLabel}
+            from={
+              file === 'plan'
+                ? t('from the approved requirements', 'a partir de los requirements aprobados')
+                : undefined
+            }
+          />
+        )}
+        <div className="flex-1 min-h-0">
+          <MarkdownEditor
+            value={content}
+            onChange={onChange}
+            placeholder={t('Start writing…', 'Empezá a escribir…')}
+          />
+        </div>
+      </div>
     );
   }
-  if (view === 'cards') return <SpecDocument md={content} onEdit={onEdit} />;
-  return <SourceDoc md={content} onEdit={onEdit} />;
-}
-
-/**
- * The Kiro-style reading view: the document as line-numbered, markdown-
- * highlighted source. Markdown is line-oriented, so per-line highlighting
- * keeps headings / lists / emphasis colored without multi-line token state.
- */
-function SourceDoc({ md, onEdit }: { md: string; onEdit?: () => void }) {
-  const lines = useMemo(() => md.replace(/\n$/, '').split('\n'), [md]);
-  return (
-    <div className="h-full overflow-auto">
-      <div
-        className="k-full py-5 octo-editor text-[13px]"
-        // Clicking into text to type is the reflex; honour it rather than
-        // making the user find the Edit segment first.
-        onDoubleClick={onEdit}
-        title={onEdit ? 'Double-click to edit  (⌘E)' : undefined}
-      >
-        {lines.map((l, i) => (
-          <div key={i} className="code-line">
-            <span className="code-ln" style={{ minWidth: '4ch' }}>
-              {i + 1}
-            </span>
-            <span
-              className="code-lc language-markdown"
-              style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-              dangerouslySetInnerHTML={{ __html: highlight(l || ' ', 'markdown') }}
-            />
-          </div>
-        ))}
-      </div>
-    </div>
+  if (!reviewable) return <SpecDocument md={content} onEdit={onEdit} />;
+  // Same mode, two questions: on the plan "is every criterion covered?", on
+  // the requirements "can this be planned?".
+  return file === 'plan' ? (
+    <SpecReview
+      requirementsMd={files.requirements ?? files.bugfix ?? ''}
+      planMd={content}
+      tasksMd={files.tasks ?? ''}
+      reqLabel={meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md'}
+    />
+  ) : (
+    <RequirementsReview
+      meta={meta}
+      requirementsMd={content}
+      planMd={files.plan ?? ''}
+      tasksMd={files.tasks ?? ''}
+    />
   );
 }
 
 function LockedStage({ label, hint }: { label: string; hint: string }) {
+  const t = useT();
   return (
     <div className="h-full grid place-items-center px-6">
       <div className="max-w-sm text-center">
         <div className="w-12 h-12 mx-auto grid place-items-center rounded-2xl bg-ink-800 text-ink-500 mb-4">
           <Check size={20} />
         </div>
-        <h3 className="text-sm font-semibold text-ink-100 mb-1">{label} is locked</h3>
+        <h3 className="text-sm font-semibold text-ink-100 mb-1">
+          {t(`${label} is locked`, `${label} está bloqueado`)}
+        </h3>
         <p className="text-[12px] text-ink-400 leading-relaxed">{hint}</p>
       </div>
     </div>
@@ -1344,31 +1672,35 @@ function MenuItem({
 }) {
   return (
     <button
+      role="menuitem"
       onClick={onClick}
       className={cn(
-        'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition',
+        'w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition',
         danger ? 'text-bad hover:bg-bad/10' : 'text-ink-100 hover:bg-ink-50/[0.06]'
       )}
     >
-      <span className={danger ? 'text-bad' : 'text-faint'}>{icon}</span>
-      <span className="flex-1 text-[12.5px]">{label}</span>
-      {hint && <span className="font-mono text-[10px] text-faint">{hint}</span>}
+      <span className={cn('mt-0.5', danger ? 'text-bad' : 'text-faint')}>{icon}</span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-[12.5px]">{label}</span>
+        {hint && <span className="block text-[11px] text-faint leading-snug mt-0.5">{hint}</span>}
+      </span>
     </button>
   );
 }
 
 function SaveStatus({ saving, savedAt }: { saving: boolean; savedAt: number | null }) {
+  const t = useT();
   if (saving) {
     return (
       <span className="flex items-center gap-1 text-[11px] text-ink-400">
-        <Loader2 size={11} className="animate-spin" /> Saving…
+        <Loader2 size={11} className="animate-spin" /> {t('Saving…', 'Guardando…')}
       </span>
     );
   }
   if (savedAt) {
     return (
       <span className="flex items-center gap-1 text-[11px] text-ink-500">
-        <Check size={11} className="text-ok" /> Saved
+        <Check size={11} className="text-ok" /> {t('Saved', 'Guardado')}
       </span>
     );
   }
@@ -1425,7 +1757,7 @@ Be specific — cite file:line. Do not edit anything; this is a read-only audit.
       agent: routed.name ?? 'spec-doctor',
       source: 'audit',
       kind: 'audit',
-      title: `Audit ${meta.name}`,
+      title: `${tr('Check', 'Revisar')} ${meta.name}`,
       specId: meta.id,
       startedAt: Date.now(),
       status: 'running',

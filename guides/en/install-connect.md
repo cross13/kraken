@@ -19,7 +19,8 @@ You get a running copy of Octo that can talk to Claude. There are no signed inst
 4. Open **Library › Settings**. Under **Backend**, pick one of the two cards:
    - **Local Claude** (the default, marked **Best**) runs your installed `claude` CLI with the open folder as its working directory. The panel below should say **Claude CLI detected**. If it says **Claude CLI not found**, install it and press **Re-detect**.
    - **Anthropic API** is pay-per-use. Paste your `sk-ant-…` key into **Anthropic API key** and press **Save**. It is encrypted with your OS keychain and only sent to `api.anthropic.com`.
-5. On **Local Claude**, check **Permissions**: **Edit & write files** must be on for Claude to write spec documents. **Run shell commands** adds Bash and is off by default.
+5. If you came here from Quick Start's **Open Settings**, press the **Back to Quick Start** pill at the bottom of the window when you are done; the *Connect Claude* row is re-checked against what is really configured.
+6. On **Local Claude**, check **Permissions**: **Edit & write files** must be on for Claude to write spec documents. **Run shell commands** adds Bash and is off by default.
 
 ## Why it matters
 

@@ -3,18 +3,26 @@ import { CheckCircle2, AlertCircle, CircleSlash, Loader2, RefreshCw, Filter } fr
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { useT, type Translate } from '../../lib/i18n';
 import type { RunRow } from '../../../electron/shared/types';
 
 type FilterStatus = 'all' | 'error' | 'done' | 'cancelled';
 
 /**
- * Activity › History — every recorded Claude invocation. Rendered as a table
+ * Panel › History — every recorded Claude invocation. Rendered as a table
  * so the columns the run actually has (backend, agent, model, duration, when)
  * are readable instead of crushed into a two-line truncated list.
  */
 export function HistoryView() {
   const root = useWorkspace((s) => s.root);
   const openOverlay = useUi((s) => s.openOverlay);
+  const t = useT();
+  const statusLabel: Record<FilterStatus, string> = {
+    all: t('all', 'todos'),
+    done: t('done', 'terminados'),
+    error: t('error', 'con error'),
+    cancelled: t('cancelled', 'cancelados'),
+  };
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [stats, setStats] = useState<{
     total: number;
@@ -47,10 +55,10 @@ export function HistoryView() {
         {stats && (
           <div className="k-cards mb-4" style={{ ['--k-card' as string]: '150px' }}>
             <Stat label="runs" value={stats.total} />
-            <Stat label="errors" value={stats.errors} tone={stats.errors > 0 ? 'bad' : undefined} />
-            <Stat label="cancelled" value={stats.cancelled} />
+            <Stat label={t('errors', 'errores')} value={stats.errors} tone={stats.errors > 0 ? 'bad' : undefined} />
+            <Stat label={t('cancelled', 'cancelados')} value={stats.cancelled} />
             <Stat
-              label="avg duration"
+              label={t('avg duration', 'duración promedio')}
               value={stats.avgDurationMs ? `${(stats.avgDurationMs / 1000).toFixed(1)}s` : '—'}
             />
           </div>
@@ -69,7 +77,7 @@ export function HistoryView() {
                   : 'text-dim hover:bg-elev hover:text-ink-50'
               )}
             >
-              {s}
+              {statusLabel[s]}
             </button>
           ))}
           <div className="flex-1" />
@@ -78,7 +86,8 @@ export function HistoryView() {
           </span>
           <button
             onClick={refresh}
-            title="Refresh"
+            title={t('Refresh', 'Actualizar')}
+            aria-label={t('Refresh', 'Actualizar')}
             className="p-1.5 rounded-md text-faint hover:text-ink-100 hover:bg-elev transition"
           >
             <RefreshCw size={13} />
@@ -90,7 +99,12 @@ export function HistoryView() {
         <div className="k-wide pb-8">
           {filtered.length === 0 ? (
             <p className="text-[12.5px] text-faint leading-relaxed py-6">
-              No runs recorded yet. Every chat, spec draft, task, and hook run lands here.
+              {status === 'all'
+                ? t(
+                    'No runs recorded yet. Every chat, spec draft, task, and hook run lands here.',
+                    'Todavía no hay runs registrados. Cada chat, redacción de spec, tarea y hook queda acá.'
+                  )
+                : t('No runs with this status.', 'No hay runs con este estado.')}
             </p>
           ) : (
             /* Table scrolls inside its own container so the surface never
@@ -103,8 +117,8 @@ export function HistoryView() {
                     <Th>Prompt</Th>
                     <Th className="w-[130px]">Agent</Th>
                     <Th className="w-[110px]">Backend</Th>
-                    <Th className="w-[90px] text-right">Duration</Th>
-                    <Th className="w-[110px] text-right">When</Th>
+                    <Th className="w-[90px] text-right">{t('Duration', 'Duración')}</Th>
+                    <Th className="w-[110px] text-right">{t('When', 'Cuándo')}</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -119,7 +133,7 @@ export function HistoryView() {
                       </Td>
                       <Td>
                         <span className="block truncate text-[12.5px] text-ink-100">
-                          {r.prompt?.slice(0, 200) ?? '(empty prompt)'}
+                          {r.prompt?.slice(0, 200) ?? t('(empty prompt)', '(prompt vacío)')}
                         </span>
                       </Td>
                       <Td>
@@ -137,7 +151,7 @@ export function HistoryView() {
                       </Td>
                       <Td className="text-right">
                         <span className="text-[11.5px] text-faint whitespace-nowrap">
-                          {formatRelative(r.started_at)}
+                          {formatRelative(r.started_at, t)}
                         </span>
                       </Td>
                     </tr>
@@ -193,10 +207,11 @@ function formatDuration(ms: number | null) {
   return `${(ms / 60_000).toFixed(1)}m`;
 }
 
-function formatRelative(iso: string) {
+function formatRelative(iso: string, t: Translate) {
   const diff = Date.now() - Date.parse(iso);
-  if (diff < 60_000) return 'just now';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  return `${Math.floor(diff / 86_400_000)}d ago`;
+  const ago = (n: string) => t(`${n} ago`, `hace ${n}`);
+  if (diff < 60_000) return t('just now', 'recién');
+  if (diff < 3_600_000) return ago(`${Math.floor(diff / 60_000)}m`);
+  if (diff < 86_400_000) return ago(`${Math.floor(diff / 3_600_000)}h`);
+  return ago(`${Math.floor(diff / 86_400_000)}d`);
 }

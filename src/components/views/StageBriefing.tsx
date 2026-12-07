@@ -4,6 +4,7 @@ import { cn } from '../../lib/cn';
 import { useWorkspace } from '../../stores/workspace';
 import { useChat } from '../../stores/chat';
 import { useUi } from '../../stores/ui';
+import { useT, type Translate } from '../../lib/i18n';
 import { explainRoute, type SpecDocFile } from '../../lib/agentRouter';
 import { REASON_LABEL } from '../../lib/library';
 import { resolveAgent, resolveSkill } from '../../lib/verifyLibrary';
@@ -33,41 +34,91 @@ interface StepCopy {
   steps: string[];
 }
 
-const HOW: Record<SpecDocFile, StepCopy> = {
+// A function, not a constant: resolved at module load it would freeze the
+// language the app happened to start in.
+const how = (t: Translate): Record<SpecDocFile, StepCopy> => ({
   requirements: {
-    summary: 'Turns your brief into user stories and criteria something can be checked against.',
+    summary: t(
+      'Turns your brief into user stories and criteria something can be checked against.',
+      'Convierte tu brief en historias de usuario y criterios contra los que se puede verificar algo.'
+    ),
     steps: [
-      'Reads your brief plus the project steering docs that apply.',
-      'Writes requirements.md — stories numbered US-n, acceptance criteria numbered AC-n in EARS form, each naming the story it answers.',
-      'Stops at the gate. Approving opens Clarify, where the decisions the plan needs get settled first.',
+      t(
+        'Reads your brief plus the project steering docs that apply.',
+        'Lee tu brief y los documentos de steering del proyecto que correspondan.'
+      ),
+      t(
+        'Writes requirements.md — stories numbered US-n, acceptance criteria numbered AC-n in EARS form, each naming the story it answers.',
+        'Escribe requirements.md — historias numeradas US-n, criterios de aceptación numerados AC-n en forma EARS, cada uno nombrando la historia que responde.'
+      ),
+      t(
+        'Stops at the gate. Approving opens Clarify, where the decisions the plan needs get settled first.',
+        'Se detiene en el gate. Al aprobar se abre Clarify, donde primero se resuelven las decisiones que el plan necesita.'
+      ),
     ],
   },
   bugfix: {
-    summary: 'Turns the report into a reproduction, a defect, and the guards that keep it fixed.',
+    summary: t(
+      'Turns the report into a reproduction, a defect, and the guards that keep it fixed.',
+      'Convierte el reporte en una reproducción, un defecto y las protecciones que lo mantienen arreglado.'
+    ),
     steps: [
-      'Reads your report and greps the code around it.',
-      'Writes bugfix.md — reproduction steps, the current behavior, the corrected behavior as AC-n, and Unchanged Behavior guards.',
-      'Stops at the gate. Approving opens Clarify.',
+      t(
+        'Reads your report and greps the code around it.',
+        'Lee tu reporte y busca en el código que lo rodea.'
+      ),
+      t(
+        'Writes bugfix.md — reproduction steps, the current behavior, the corrected behavior as AC-n, and Unchanged Behavior guards.',
+        'Escribe bugfix.md — pasos de reproducción, el comportamiento actual, el comportamiento corregido como AC-n, y las protecciones de Unchanged Behavior.'
+      ),
+      t('Stops at the gate. Approving opens Clarify.', 'Se detiene en el gate. Al aprobar se abre Clarify.'),
     ],
   },
   plan: {
-    summary: 'Turns approved criteria into an approach, literal contracts, and the task waves.',
+    summary: t(
+      'Turns approved criteria into an approach, literal contracts, and the task waves.',
+      'Convierte los criterios aprobados en un enfoque, contratos literales y las waves de tareas.'
+    ),
     steps: [
-      'Reads the approved criteria and any Resolved Decisions, then greps for the real file paths.',
-      'If a decision would change the plan and nothing settled it, writes questions into Open Questions and stops — once. Revise, Improve and Quick Plan never stop.',
-      'Otherwise writes plan.md: approach diagram, affected files, contracts as code, risks, verification and the waves, citing each AC-n.',
-      'Approving derives tasks.md from the plan’s ## Tasks section, and refuses if there isn’t one.',
+      t(
+        'Reads the approved criteria and any Resolved Decisions, then greps for the real file paths.',
+        'Lee los criterios aprobados y las Resolved Decisions que haya, y después busca las rutas reales de los archivos.'
+      ),
+      t(
+        'If a decision would change the plan and nothing settled it, writes questions into Open Questions and stops — once. Revise, Improve and Quick Plan never stop.',
+        'Si una decisión cambiaría el plan y nada la resolvió, escribe preguntas en Open Questions y se detiene — una sola vez. Revise, Improve y Quick Plan nunca se detienen.'
+      ),
+      t(
+        'Otherwise writes plan.md: approach diagram, affected files, contracts as code, risks, verification and the waves, citing each AC-n.',
+        'Si no, escribe plan.md: diagrama del enfoque, archivos afectados, contratos como código, riesgos, verificación y las waves, citando cada AC-n.'
+      ),
+      t(
+        'Approving derives tasks.md from the plan’s ## Tasks section, and refuses if there isn’t one.',
+        'Al aprobar se deriva tasks.md de la sección ## Tasks del plan, y se rechaza si no existe.'
+      ),
     ],
   },
   tasks: {
-    summary: 'The list Build executes — one run per task, parallel within a wave.',
+    summary: t(
+      'The list Build executes — one run per task, parallel within a wave.',
+      'La lista que ejecuta Build — una corrida por tarea, en paralelo dentro de una wave.'
+    ),
     steps: [
-      'Each task is routed on its own text, so a frontend task and a migration get different specialists.',
-      'Pin one yourself by writing @agent-name right after the id on a task line.',
-      'A run that has to deviate records it under the plan’s ## Critical Decisions, so the plan never drifts from the code.',
+      t(
+        'Each task is routed on its own text, so a frontend task and a migration get different specialists.',
+        'Cada tarea se enruta según su propio texto, así que una tarea de frontend y una migración reciben especialistas distintos.'
+      ),
+      t(
+        'Pin one yourself by writing @agent-name right after the id on a task line.',
+        'Fijá uno vos escribiendo @agent-name justo después del id en la línea de la tarea.'
+      ),
+      t(
+        'A run that has to deviate records it under the plan’s ## Critical Decisions, so the plan never drifts from the code.',
+        'Una corrida que tiene que desviarse lo registra en ## Critical Decisions del plan, así el plan nunca se aleja del código.'
+      ),
     ],
   },
-};
+});
 
 export function StageBriefing({
   meta,
@@ -83,6 +134,7 @@ export function StageBriefing({
   content: string;
   drafting: boolean;
 }) {
+  const t = useT();
   const agents = useWorkspace((s) => s.agents);
   const skills = useWorkspace((s) => s.skills);
   const selectedAgent = useChat((s) => s.selectedAgent);
@@ -108,15 +160,15 @@ export function StageBriefing({
 
   // The same three states the colony uses: cutting, deciding, resting.
   const state: MascotState = drafting ? 'work' : openQuestions > 0 ? 'think' : 'sleep';
-  const how = HOW[file];
+  const copy = how(t)[file];
   const agentMeta = route.agent.name
     ? agents.find((a) => a.name === route.agent.name) ?? null
     : null;
 
   const injected = [
-    route.governingSkill && { skill: route.governingSkill, role: 'Stages and gates' },
-    route.formatSkill && { skill: route.formatSkill, role: 'Document shape' },
-    route.domainSkill && { skill: route.domainSkill, role: 'Domain match' },
+    route.governingSkill && { skill: route.governingSkill, role: t('Stages and gates', 'Etapas y gates') },
+    route.formatSkill && { skill: route.formatSkill, role: t('Document shape', 'Forma del documento') },
+    route.domainSkill && { skill: route.domainSkill, role: t('Domain match', 'Coincidencia de dominio') },
   ].filter(Boolean) as { skill: { name: string }; role: string }[];
 
   return (
@@ -131,10 +183,15 @@ export function StageBriefing({
           </div>
           <div className="mt-2 text-[11px] text-faint text-center leading-snug">
             {drafting
-              ? `Writing ${file}.md now`
+              ? t(`Writing ${file}.md now`, `Escribiendo ${file}.md ahora`)
               : openQuestions > 0
-                ? `${openQuestions} open question${openQuestions === 1 ? '' : 's'} to settle first`
-                : 'Waiting on you'}
+                ? openQuestions === 1
+                  ? t('1 open question to settle first', '1 pregunta abierta para resolver antes')
+                  : t(
+                      `${openQuestions} open questions to settle first`,
+                      `${openQuestions} preguntas abiertas para resolver antes`
+                    )
+                : t('Waiting on you', 'Esperándote')}
           </div>
         </div>
 
@@ -148,7 +205,7 @@ export function StageBriefing({
         />
 
         {/* Who runs it */}
-        <Section title="Who writes this">
+        <Section title={t('Who writes this', 'Quién escribe esto')}>
           {agentMeta ? (
             <button
               onClick={() =>
@@ -182,15 +239,17 @@ export function StageBriefing({
             </button>
           ) : (
             <p className="text-[11.5px] text-dim leading-snug">
-              No specialized agent is installed for this step, so Claude runs with the generic
-              prompt. Seeding Octo&rsquo;s defaults from Library&nbsp;› Agents installs one.
+              {t(
+                'No specialized agent is installed for this step, so Claude runs with the generic prompt. Seeding Octo’s defaults from Library\u00a0› Agents installs one.',
+                'No hay un agent especializado instalado para este paso, así que Claude corre con el prompt genérico. Instalá los predeterminados de Octo desde Library\u00a0› Agents para tener uno.'
+              )}
             </p>
           )}
         </Section>
 
         {/* What gets injected on top */}
         {injected.length > 0 && (
-          <Section title="Instructions it carries">
+          <Section title={t('Instructions it carries', 'Instrucciones que lleva')}>
             <ul className="space-y-1.5">
               {injected.map(({ skill, role }) => (
                 <li key={skill.name}>
@@ -216,10 +275,10 @@ export function StageBriefing({
         )}
 
         {/* How the step actually runs */}
-        <Section title="How it works">
-          <p className="text-[11.5px] text-dim leading-relaxed mb-2.5">{how.summary}</p>
+        <Section title={t('How it works', 'Cómo funciona')}>
+          <p className="text-[11.5px] text-dim leading-relaxed mb-2.5">{copy.summary}</p>
           <ol className="space-y-2">
-            {how.steps.map((s, i) => (
+            {copy.steps.map((s, i) => (
               <li key={i} className="flex gap-2.5">
                 <span className="shrink-0 w-[17px] h-[17px] grid place-items-center rounded-full bg-elev text-[10px] font-mono text-faint tabular-nums">
                   {i + 1}
@@ -234,7 +293,10 @@ export function StageBriefing({
           onClick={() => openLibrary('routing')}
           className="w-full text-[11px] text-faint hover:text-ink-200 transition text-left"
         >
-          Change who runs each step in Library&nbsp;› Routing →
+          {t(
+            'Change who runs each step in Library\u00a0› Routing →',
+            'Cambiá quién corre cada paso en Library\u00a0› Routing →'
+          )}
         </button>
       </div>
     </aside>

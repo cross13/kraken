@@ -1,7 +1,7 @@
 ---
 id: routing
 title: See which agent will run a step, and why
-summary: Library › Routing runs the real router on any step or task text, shows every candidate's score, and lets you pin an agent.
+summary: Library › Routing shows the automatic choice for any step or task text, every candidate's score, and is where an agent is pinned.
 track: howto
 order: 5
 area: library
@@ -9,15 +9,15 @@ minutes: 4
 goto: library:routing
 ---
 
-Library › Routing is a preview of the routing decision, not a settings page. It runs the same logic a real run uses, with no side effects, so you can find out who would get a task before you spend a run on it.
+Library › Routing sits under **Advanced** in the Library's list because you do not need it to use the app: agents and skills are picked automatically. It is a preview of that decision — the same logic a real run uses, with nothing run and nothing changed — for the day you want to know who would get a task, or why the wrong agent keeps getting it.
 
-1. Open **Library › Routing**. Under **Simulate a step**, pick a **Step**: **Requirements**, **Bug analysis**, **Plan**, **Task execution**, **Task refine**, **Polish**, **Audit** or **Code review**, and a **Spec kind**.
-2. For **Task execution** and **Task refine**, type a real task line into **Task description**. The router scores agents against that text.
-3. Read **Resolved routing**: the agent that would run, with a badge saying why (**Best specialist**, **Bundled default**, **Pinned**, **Generic Claude**, …), and the **skills injected**: the SDD skill, the format skill for that document, and a domain skill if one matched.
-4. Read **Candidate scoring**: the keywords taken from the step, then every installed agent that matched any of them, with the words it hit, its `project` or `global` scope chip, and its score. Project agents carry a 0.5 bonus. If the wrong agent wins, its hit words tell you which word in its description to remove.
-5. If scoring still picks wrong for a step, open **Advanced** and set an agent under **Agent pins** instead of **Auto-route**. A pin beats everything except a per-task `@agent` and an agent you picked for chat with **Use in chat**. You can also pin from an agent's own page, under **Pin to steps**.
-6. **Auto-inject matching skills** in the same section turns all automatic skill injection on or off. Skills you switched off one by one are listed under it.
+1. Open **Library › Routing**. Under **Try a step**, pick a **Step**: **Requirements**, **Bug analysis**, **Plan**, **Running a task**, **Adjusting a task**, **Polish**, **Audit** or **Code review**, and a **Kind of spec**.
+2. For **Running a task** and **Adjusting a task**, type a real task line into **Task description**. Agents are compared with that text.
+3. Read **What would run**: the agent, with a badge saying why (**Best match**, **Octo's default**, **Pinned**, **Plain Claude**, …), and the **skills added to the prompt**: the one describing the spec workflow, the one with that document's format, and one more if it clearly fits the task.
+4. Read **How each agent scored**: the words taken from the step, then every installed agent that matched any of them, with the words it hit, its `project` or `global` chip, and its score. Project agents carry a 0.5 bonus. If the wrong agent wins, its hit words tell you which word in its description to remove.
+5. If a step still gets the wrong agent, open **Advanced** and choose an agent under **Agent pins** instead of **Automatic**. A pin beats everything except an `@agent` written on the task and an agent you chose with **Use in the Assistant**. This is the only place pins are set; an agent's own page shows what it is pinned to and links here.
+6. **Add skills to runs automatically** in the same section turns all automatic skills on or off. Skills you turned off one by one are listed under it.
 
 ## Tip
 
-**Reset** in **Advanced** puts the whole routing config back to defaults: pins, the injection switch and the per-skill list, not just the pins.
+**Reset routing settings**, at the bottom of **Advanced**, puts all of it back to how it started — pins, the automatic-skills switch and the list of skills you turned off — and tells you so before it does.

@@ -11,7 +11,7 @@ goto: activity:runs
 
 A wide, glanceable monitor of everything running, meant for a secondary display such as an ultrawide bar screen. It mirrors the main window and never drives it, apart from cancelling.
 
-1. Click the Travel Display icon in the command bar, or pick **Open Travel Display** from ⌘K. It opens on a non-primary display (preferring a very wide one), or as a compact bar on your main screen if there is only one. The same command closes it.
+1. Press ⌘K and pick **Open Travel Display**. It opens on a non-primary display (preferring a very wide one), or as a compact bar on your main screen if there is only one. While it is open the same entry reads **Close Travel Display**.
 2. Read the colony. Every run in flight is a Mochi, and each signal is literal:
    - **Zone** — the spec it belongs to. Chat and anything without a spec live in **Assistant & system**.
    - **Position** — live work roams the upper part of its zone; queued and blocked work sleeps in the lower right.

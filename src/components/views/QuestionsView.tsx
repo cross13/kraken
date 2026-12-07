@@ -12,11 +12,13 @@ import {
   Sparkles,
   Trash2,
   ArrowRight,
-  SkipForward,
 } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { cn } from '../../lib/cn';
+import { isEditable } from '../../lib/shortcut';
+import { useT } from '../../lib/i18n';
+import { isStubDoc } from '../../lib/specDoc';
 import {
   parseOpenQuestions,
   updateQuestionLine,
@@ -41,8 +43,12 @@ const keyOf = (text: string) => text;
  * `## Open Questions`, and applying them writes `## Resolved Decisions` — the
  * section the plan prompt treats as settled.
  *
- * Two variants: `stage` (a panel inside the Plan stage, with the footer that
- * continues to the plan) and `overlay` (the slide-over opened from the menu).
+ * Two variants: `stage` (the spec's Clarify step, whose footer holds the one
+ * way forward) and `overlay` (the slide-over opened from the menu).
+ *
+ * Each action appears **once**: *Find open decisions* sits in the empty state
+ * until there are questions and in the header after; the footer has a single
+ * forward button that says what it will do — including that it starts a run.
  */
 export function QuestionsView({
   specId,
@@ -58,6 +64,7 @@ export function QuestionsView({
   onDone?: () => void;
 }) {
   const root = useWorkspace((s) => s.root)!;
+  const t = useT();
   const startRun = useOrchestrator((s) => s.startRun);
   const finishRun = useOrchestrator((s) => s.finishRun);
 
@@ -162,8 +169,13 @@ export function QuestionsView({
       await load();
       setGenNote(
         added > 0
-          ? `${added} question${added === 1 ? '' : 's'} added`
-          : 'Nothing material left open — you can go straight to the plan.'
+          ? added === 1
+            ? t('1 question added', '1 pregunta agregada')
+            : t(`${added} questions added`, `${added} preguntas agregadas`)
+          : t(
+              'Nothing material left open — you can go straight to the plan.',
+              'No queda nada importante por decidir — podés ir directo al plan.'
+            )
       );
     } finally {
       setGenerating(false);
@@ -198,7 +210,7 @@ export function QuestionsView({
       agent: null,
       source: 'open-questions',
       kind: 'spec',
-      title: `Answer · ${q.text.slice(0, 48)}`,
+      title: `${t('Answer', 'Respuesta')} · ${q.text.slice(0, 48)}`,
       specId,
       startedAt: Date.now(),
       status: 'running',
@@ -254,8 +266,7 @@ export function QuestionsView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (isEditable(e.target)) return;
       const n = Number(e.key);
       if (!n || n < 1 || n > 9) return;
       const q = open[0];
@@ -271,10 +282,14 @@ export function QuestionsView({
   }, [reqMd, variant]);
 
   if (loading) {
-    return <div className="p-6 text-sm text-faint">Loading questions…</div>;
+    return <div className="p-6 text-sm text-faint">{t('Loading questions…', 'Cargando preguntas…')}</div>;
   }
 
   const stage = variant === 'stage';
+  // Applying decisions drafts the plan only while there is no plan yet, and the
+  // button has to say so before it spends a run.
+  const planEmpty = isStubDoc(filesMd.plan ?? '');
+  const n = resolved.length;
 
   return (
     <div className="h-full min-h-0 flex flex-col bg-ink-950">
@@ -286,10 +301,10 @@ export function QuestionsView({
           </div>
           <div className="min-w-0">
             <div className="text-[13px] font-semibold text-ink-50 leading-tight">
-              {stage ? 'Clarify before planning' : 'Open Questions'}
+              {stage ? t('Clarify before planning', 'Clarify antes de planificar') : t('Open questions', 'Preguntas abiertas')}
             </div>
             <div className="text-[11px] text-faint truncate">
-              Decisions that change the plan · written to{' '}
+              {t('Decisions that change the plan · written to', 'Decisiones que cambian el plan · se escriben en')}{' '}
               <code className="font-mono text-dim">{reqLabel}</code>
             </div>
           </div>
@@ -305,7 +320,7 @@ export function QuestionsView({
                 />
               </div>
               <span className="text-[11px] text-faint tabular-nums whitespace-nowrap">
-                {resolved.length}/{questions.length} answered
+                {resolved.length}/{questions.length} {t('answered', 'respondidas')}
               </span>
             </>
           )}
@@ -313,26 +328,31 @@ export function QuestionsView({
 
         <div className="ml-auto flex items-center gap-2 shrink-0">
           {genNote && <span className="text-[11px] text-faint hidden lg:inline">{genNote}</span>}
-          <button
-            onClick={generate}
-            disabled={generating || !reqExists}
-            title="Ask Claude which decisions must be settled before planning — with options"
-            className="text-[12px] font-medium flex items-center gap-1.5 px-3 h-8 rounded-lg bg-agent/15 text-agent-text ring-1 ring-inset ring-agent/25 hover:bg-agent/25 transition disabled:opacity-40"
-          >
-            {generating ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : (
-              <MessageSquarePlus size={13} />
-            )}
-            {questions.length ? 'Find more' : 'Find open decisions'}
-          </button>
+          {questions.length > 0 && (
+            <button
+              onClick={generate}
+              disabled={generating || !reqExists}
+              title={t(
+                'Ask Claude which other decisions must be settled before planning — with options. Starts one run.',
+                'Pedile a Claude qué otras decisiones hay que cerrar antes de planificar — con opciones. Inicia una corrida.'
+              )}
+              className="text-[12px] flex items-center gap-1.5 px-3 h-8 rounded-lg bg-elev text-dim hover:text-ink-50 transition disabled:opacity-40"
+            >
+              {generating ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <MessageSquarePlus size={13} />
+              )}
+              {t('Find more', 'Buscar más')}
+            </button>
+          )}
           {open.length > 0 && (
             <button
               onClick={suggestAllOpen}
-              title="Have Claude recommend an answer for every open question"
+              title={t('Have Claude recommend an answer for every open question', 'Que Claude recomiende una respuesta para cada pregunta abierta')}
               className="text-[12px] flex items-center gap-1.5 px-3 h-8 rounded-lg bg-elev text-dim hover:text-ink-50 transition"
             >
-              <Sparkles size={13} /> Suggest all
+              <Sparkles size={13} /> {t('Suggest all', 'Sugerir todas')}
             </button>
           )}
         </div>
@@ -343,10 +363,11 @@ export function QuestionsView({
         <div className={cn(stage ? 'k-wide' : 'px-5', 'py-5')}>
           {!reqExists ? (
             <div className="text-sm text-faint">
-              This spec has no <code className="text-dim">{reqLabel}</code> yet.
+              {t('This spec has no', 'Este spec todavía no tiene')}{' '}
+              <code className="text-dim">{reqLabel}</code>{t(' yet.', '.')}
             </div>
           ) : questions.length === 0 ? (
-            <EmptyState generating={generating} onGenerate={generate} onSkip={onSkip} note={genNote} />
+            <EmptyState generating={generating} onGenerate={generate} note={genNote} />
           ) : (
             <div className="space-y-3">
               {questions.map((q) => (
@@ -374,7 +395,7 @@ export function QuestionsView({
                 value={newQ}
                 onChange={(e) => setNewQ(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && addQ()}
-                placeholder={`Add a decision to settle before planning…`}
+                placeholder={t('Add a decision to settle before planning…', 'Agregá una decisión a cerrar antes de planificar…')}
                 className="flex-1 text-[12.5px] px-3 py-2 rounded-lg bg-ink-900 ring-1 ring-inset ring-ink-50/[0.06] focus:ring-accent outline-none"
               />
               <button
@@ -382,7 +403,7 @@ export function QuestionsView({
                 disabled={!newQ.trim()}
                 className="text-[12px] flex items-center gap-1 px-3 py-2 rounded-lg bg-elev text-dim hover:text-ink-50 disabled:opacity-40"
               >
-                <Plus size={12} /> Add
+                <Plus size={12} /> {t('Add', 'Agregar')}
               </button>
             </div>
           )}
@@ -393,51 +414,77 @@ export function QuestionsView({
       <div className="shrink-0 flex items-center gap-3 px-5 py-3 bg-ink-900/50">
         <span className="text-[11.5px] text-faint leading-snug">
           {questions.length === 0
-            ? 'No decisions pending — the plan can be drafted straight away.'
+            ? t(
+                'No decisions pending — the plan can be drafted straight away.',
+                'No hay decisiones pendientes — el plan se puede redactar ya.'
+              )
             : allResolved
-              ? 'All answered. Applying writes them into the requirements as Resolved Decisions.'
-              : `${open.length} question${open.length === 1 ? '' : 's'} still open — answering them makes the plan concrete.`}
+              ? t(
+                  'All answered. Applying writes them into the requirements as Resolved Decisions.',
+                  'Todas respondidas. Al aplicar se escriben en los requirements como Resolved Decisions.'
+                )
+              : open.length === 1
+                ? t(
+                    '1 question still open — answering it makes the plan concrete.',
+                    'Queda 1 pregunta abierta — responderla hace el plan concreto.'
+                  )
+                : t(
+                    `${open.length} questions still open — answering them makes the plan concrete.`,
+                    `Quedan ${open.length} preguntas abiertas — responderlas hace el plan concreto.`
+                  )}
           {decisionsSynced && (
             <span className="ml-2 text-ok inline-flex items-center gap-1">
-              <Check size={11} /> Decisions written
+              <Check size={11} /> {t('Decisions written', 'Decisiones escritas')}
             </span>
           )}
         </span>
         <div className="flex-1" />
         {stage ? (
-          <>
+          n > 0 ? (
+            // The one way forward, named for what it does: it writes the
+            // answers and — while there is no plan — starts the run that drafts it.
+            <button
+              onClick={() => void apply(onDone)}
+              disabled={applying}
+              title={
+                planEmpty
+                  ? t(
+                      'Writes the answers into the requirements, then starts one Claude run that drafts plan.md',
+                      'Escribe las respuestas en los requirements y después inicia una corrida de Claude que redacta plan.md'
+                    )
+                  : t(
+                      'Writes the answers into the requirements and opens the plan. No run is started — the plan already exists.',
+                      'Escribe las respuestas en los requirements y abre el plan. No inicia ninguna corrida — el plan ya existe.'
+                    )
+              }
+              className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-40"
+            >
+              {applying ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+              {planEmpty
+                ? n === 1
+                  ? t('Apply 1 decision and draft the plan', 'Aplicar 1 decisión y redactar el plan')
+                  : t(`Apply ${n} decisions and draft the plan`, `Aplicar ${n} decisiones y redactar el plan`)
+                : n === 1
+                  ? t('Apply 1 decision and open the plan', 'Aplicar 1 decisión y abrir el plan')
+                  : t(`Apply ${n} decisions and open the plan`, `Aplicar ${n} decisiones y abrir el plan`)}
+            </button>
+          ) : (
             <button
               onClick={onSkip}
-              className="flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg text-dim hover:bg-elev hover:text-ink-100 transition"
+              title={t(
+                'Opens the Plan step without answering. Nothing is run until you press Draft there.',
+                'Abre el paso Plan sin responder. No se ejecuta nada hasta que apretés Redactar ahí.'
+              )}
+              className="flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
             >
-              <SkipForward size={13} /> Skip to plan
+              {t('Go to Plan', 'Ir a Plan')} <ArrowRight size={12} />
             </button>
-            {questions.length === 0 ? (
-              // Nothing to settle — the forward action is simply the plan.
-              <button
-                onClick={onDone}
-                className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition"
-              >
-                <Check size={13} /> Continue <ArrowRight size={12} /> Plan
-              </button>
-            ) : (
-              <button
-                onClick={() => void apply(onDone)}
-                disabled={!resolved.length || applying}
-                title="Write the answers into the requirements, then continue to the plan"
-                className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-40"
-              >
-                {applying ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                Apply {resolved.length || ''} decision{resolved.length === 1 ? '' : 's'}
-                <ArrowRight size={12} /> Plan
-              </button>
-            )}
-          </>
+          )
         ) : (
           <button
             onClick={() => void apply()}
             disabled={!resolved.length || applying}
-            title={`Write resolved answers into ${reqLabel} as a Resolved Decisions section`}
+            title={t(`Write resolved answers into ${reqLabel} as a Resolved Decisions section`, `Escribe las respuestas en ${reqLabel} como sección Resolved Decisions`)}
             className={cn(
               'flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg transition disabled:opacity-40',
               allResolved
@@ -446,7 +493,7 @@ export function QuestionsView({
             )}
           >
             {applying ? <Loader2 size={13} className="animate-spin" /> : <ArrowRight size={13} />}
-            {decisionsSynced ? 'Update requirements' : 'Apply to requirements'}
+            {decisionsSynced ? t('Update requirements', 'Actualizar requirements') : t('Apply to requirements', 'Aplicar a requirements')}
           </button>
         )}
       </div>
@@ -459,48 +506,40 @@ export function QuestionsView({
 function EmptyState({
   generating,
   onGenerate,
-  onSkip,
   note,
 }: {
   generating: boolean;
   onGenerate: () => void;
-  onSkip?: () => void;
   note: string | null;
 }) {
+  const t = useT();
   return (
     <div className="rounded-2xl bg-card px-6 py-8 text-center">
       <div className="w-11 h-11 mx-auto grid place-items-center rounded-2xl bg-agent/12 text-agent-text mb-3">
         <HelpCircle size={20} />
       </div>
       <h3 className="font-display text-[15px] font-semibold text-ink-50 mb-1">
-        Nothing to clarify yet
+        {t('Nothing to clarify yet', 'Nada para aclarar todavía')}
       </h3>
       <p className="text-[12.5px] text-dim leading-relaxed max-w-[52ch] mx-auto mb-4">
         {note ??
-          'Let Claude read the requirements and surface the decisions that would change the plan — each one with concrete options to pick from.'}
-      </p>
-      <div className="flex items-center justify-center gap-2">
-        <button
-          onClick={onGenerate}
-          disabled={generating}
-          className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
-        >
-          {generating ? (
-            <Loader2 size={13} className="animate-spin" />
-          ) : (
-            <MessageSquarePlus size={13} />
+          t(
+            'Claude can read the requirements and surface the decisions that would change the plan — each one with concrete options to pick from. This starts one run.',
+            'Claude puede leer los requirements y sacar a la luz las decisiones que cambiarían el plan — cada una con opciones concretas para elegir. Esto inicia una corrida.'
           )}
-          Find open decisions
-        </button>
-        {onSkip && (
-          <button
-            onClick={onSkip}
-            className="text-[12.5px] px-3.5 py-2 rounded-lg text-dim hover:bg-elev hover:text-ink-100 transition"
-          >
-            Skip to plan
-          </button>
+      </p>
+      <button
+        onClick={onGenerate}
+        disabled={generating}
+        className="inline-flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+      >
+        {generating ? (
+          <Loader2 size={13} className="animate-spin" />
+        ) : (
+          <MessageSquarePlus size={13} />
         )}
-      </div>
+        {t('Find open decisions', 'Buscar decisiones abiertas')}
+      </button>
     </div>
   );
 }
@@ -529,6 +568,7 @@ function QuestionCard({
   onReopen: () => void;
   onRemove: () => void;
 }) {
+  const t = useT();
   const [custom, setCustom] = useState(false);
   const answerValue = draft ?? q.answer ?? '';
   const hasDraft = draft !== undefined;
@@ -554,7 +594,8 @@ function QuestionCard({
         <p className="flex-1 text-[14.5px] font-medium text-ink-50 leading-snug">{q.text}</p>
         <button
           onClick={onRemove}
-          title="Delete question"
+          title={t('Delete question', 'Borrar pregunta')}
+          aria-label={t('Delete question', 'Borrar pregunta')}
           className="text-ink-600 hover:text-bad shrink-0"
         >
           <Trash2 size={13} />
@@ -605,7 +646,7 @@ function QuestionCard({
             onChange={(e) => onDraft(e.target.value)}
             rows={3}
             autoFocus={custom}
-            placeholder="Your answer…"
+            placeholder={t('Your answer…', 'Tu respuesta…')}
             className="w-full text-[12.5px] px-3 py-2 rounded-xl bg-ink-950 ring-1 ring-inset ring-ink-50/[0.07] focus:ring-accent outline-none resize-y font-mono text-ink-200"
           />
         </div>
@@ -617,7 +658,7 @@ function QuestionCard({
             onClick={() => setCustom(true)}
             className="text-[11.5px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-dim hover:bg-elev hover:text-ink-100"
           >
-            <Pencil size={11} /> Other…
+            <Pencil size={11} /> {t('Other…', 'Otra…')}
           </button>
         )}
         <button
@@ -626,12 +667,12 @@ function QuestionCard({
           className="text-[11.5px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-agent-text hover:bg-agent/10 disabled:opacity-50"
           title={
             q.options.length
-              ? 'Have Claude pick the best option and say why'
-              : 'Suggest an answer with Claude'
+              ? t('Have Claude pick the best option and say why', 'Que Claude elija la mejor opción y diga por qué')
+              : t('Suggest an answer with Claude', 'Sugerir una respuesta con Claude')
           }
         >
           {busy ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
-          {busy ? 'Thinking…' : q.answer || hasDraft ? 'Re-suggest' : 'Ask Claude'}
+          {busy ? t('Thinking…', 'Pensando…') : q.answer || hasDraft ? t('Re-suggest', 'Volver a sugerir') : t('Ask Claude', 'Preguntarle a Claude')}
         </button>
 
         {showBox && !q.resolved && (
@@ -640,7 +681,7 @@ function QuestionCard({
             disabled={!answerValue.trim() || busy || writing}
             className="text-[11.5px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-ok/15 text-ok hover:bg-ok/25 disabled:opacity-40"
           >
-            <Check size={11} /> Use this answer
+            <Check size={11} /> {t('Use this answer', 'Usar esta respuesta')}
           </button>
         )}
 
@@ -652,7 +693,7 @@ function QuestionCard({
                 disabled={!answerValue.trim() || answerValue.trim() === (q.answer ?? '')}
                 className="text-[11.5px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-dim hover:bg-elev disabled:opacity-40"
               >
-                <Check size={11} /> Save answer
+                <Check size={11} /> {t('Save answer', 'Guardar respuesta')}
               </button>
             )}
             <button
@@ -661,16 +702,16 @@ function QuestionCard({
                 onReopen();
               }}
               className="text-[11.5px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-dim hover:bg-elev hover:text-ink-100"
-              title="Reopen this question"
+              title={t('Reopen this question', 'Reabrir esta pregunta')}
             >
-              <RotateCcw size={11} /> Change
+              <RotateCcw size={11} /> {t('Change', 'Cambiar')}
             </button>
           </>
         )}
 
         {hotkeys && !q.resolved && q.options.length > 0 && (
           <span className="ml-auto text-[10.5px] text-ink-600 hidden md:inline">
-            press 1–{Math.min(q.options.length, 9)} to answer
+            {t('press', 'apretá')} 1–{Math.min(q.options.length, 9)} {t('to answer', 'para responder')}
           </span>
         )}
       </div>

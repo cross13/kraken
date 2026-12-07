@@ -32,6 +32,7 @@ export function SidebarButton({
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
       className={cn(
         'p-1 rounded-md text-ink-400 hover:text-ink-100 hover:bg-ink-800/60 transition',
         className

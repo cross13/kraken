@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { cn } from '../lib/cn';
+import { useT } from '../lib/i18n';
 
 interface Props {
   /** current width of the panel being resized */
@@ -18,6 +19,7 @@ interface Props {
  * store setter the parent passes into `onResize`.
  */
 export function ResizeHandle({ width, side, onResize, className }: Props) {
+  const t = useT();
   const drag = useRef<{ startX: number; startW: number } | null>(null);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -52,6 +54,7 @@ export function ResizeHandle({ width, side, onResize, className }: Props) {
   return (
     <div
       role="separator"
+      aria-label={t('Resize', 'Redimensionar')}
       aria-orientation={side === 'top' ? 'horizontal' : 'vertical'}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

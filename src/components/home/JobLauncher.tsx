@@ -1,0 +1,1132 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import gsap from 'gsap';
+import {
+  ArrowUpRight,
+  Check,
+  ExternalLink,
+  ListChecks,
+  Loader2,
+  Play,
+  Search,
+  Ticket,
+  X,
+  Zap,
+} from 'lucide-react';
+import { useWorkspace } from '../../stores/workspace';
+import { useUi } from '../../stores/ui';
+import { useChat } from '../../stores/chat';
+import { useOrchestrator } from '../../stores/orchestrator';
+import {
+  draftSpecDoc,
+  firstStageFile,
+  hotfixBranchName,
+  makePlan,
+  makePlanFromTicket,
+  planSpec,
+  planSpecFromTicket,
+  quickPlanSpec,
+  specKindFromText,
+  startFix,
+} from '../../lib/specActions';
+import { draftTicket, type DraftedTicket } from '../../lib/ticketDraft';
+import { parseTasks, summarize } from '../../lib/tasks';
+import { useT } from '../../lib/i18n';
+import { isMod } from '../../lib/shortcut';
+import { cn } from '../../lib/cn';
+import { TrackerMark } from '../../lib/trackerBrand';
+import { JobScene, prefersStill, type JobId } from './JobScenes';
+import type { TicketGroup } from '../views/TicketInbox';
+import type {
+  SpecKind,
+  SpecMeta,
+  TicketAction,
+  TicketProviderConfig,
+  TicketSummary,
+} from '../../../electron/shared/types';
+
+const JOB_KEY = 'octo.homeJob';
+const JOBS: JobId[] = ['ticket', 'plan', 'run', 'hotfix'];
+const MOD_KEY =
+  typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
+
+const label = 'block text-[12px] font-medium text-faint mb-1.5';
+const field =
+  'w-full rounded-[10px] border border-ink-800 bg-ink-950 px-3 py-2.5 text-[13.5px] text-ink-50 placeholder:text-faint outline-none resize-none focus:border-accent/60 transition';
+const primary =
+  'w-full h-11 rounded-xl bg-accent text-accent-fg text-[14px] font-semibold flex items-center justify-center gap-2 hover:opacity-90 transition disabled:opacity-40 disabled:cursor-not-allowed';
+const quiet =
+  'text-[12.5px] font-semibold text-dim hover:text-ink-50 transition disabled:opacity-40 disabled:hover:text-dim';
+
+function Seg<T extends string | number>({
+  value,
+  onChange,
+  options,
+  ariaLabel,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: React.ReactNode }[];
+  ariaLabel: string;
+}) {
+  return (
+    <div role="group" aria-label={ariaLabel} className="inline-flex flex-wrap rounded-[9px] bg-elev p-[3px] gap-0.5">
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          aria-pressed={o.value === value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            'h-[30px] px-3 rounded-[7px] text-[12.5px] flex items-center gap-1.5 transition',
+            o.value === value
+              ? 'bg-card text-ink-50 font-semibold shadow-sm'
+              : 'text-dim font-medium hover:text-ink-50'
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+interface Props {
+  /** Home's ticket read — shared with the inbox so the trackers are asked once. */
+  tickets: { groups: TicketGroup[]; loading: boolean; reload: () => void | Promise<void> };
+  onError: (message: string) => void;
+}
+
+/**
+ * Home's four jobs — **Create a ticket · Make a plan · Run a plan · Bugfix /
+ * Hotfix** — as one stage. The tabs pick the job; the stage shows that job
+ * alone: its story on the dark side, its one action on the other. The board
+ * under it is where the work then lives.
+ */
+export function JobLauncher({ tickets, onError }: Props) {
+  const t = useT();
+  const root = useWorkspace((s) => s.root);
+  const specs = useWorkspace((s) => s.specs);
+  const composerNonce = useUi((s) => s.composerNonce);
+
+  const [job, setJobState] = useState<JobId>(() => {
+    const saved = localStorage.getItem(JOB_KEY) as JobId | null;
+    return saved && JOBS.includes(saved) ? saved : 'plan';
+  });
+  const setJob = (j: JobId) => {
+    localStorage.setItem(JOB_KEY, j);
+    setJobState(j);
+  };
+
+  const [providers, setProviders] = useState<TicketProviderConfig[]>([]);
+  useEffect(() => {
+    if (!root) return;
+    let live = true;
+    window.octo.tickets
+      .listProviders(root)
+      .then((list) => live && setProviders(list.filter((p) => p.enabled)))
+      .catch(() => live && setProviders([]));
+    return () => {
+      live = false;
+    };
+  }, [root]);
+
+  // ⌘K "New spec…" and Learn's examples land on the Plan job's requirement box.
+  const [handoff, setHandoff] = useState<{ n: number; text: string | null }>({ n: 0, text: null });
+  useEffect(() => {
+    if (composerNonce === 0) return;
+    setJob('plan');
+    setHandoff({ n: composerNonce, text: useUi.getState().takeComposerDraft() });
+  }, [composerNonce]);
+
+  // The stage scales its 560×320 drawing to the room it has, and steps aside
+  // entirely when the window is too narrow to show both it and the form.
+  const hero = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(true);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const el = hero.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      setWide(w >= 780);
+      const room = stage.current?.clientWidth ?? 0;
+      if (room) setScale(Math.max(0.6, Math.min(1.12, (room - 40) / 560)));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Changing job is the one transition on the page: the form's rows step in.
+  useLayoutEffect(() => {
+    if (!form.current || prefersStill()) return;
+    const tween = gsap.fromTo(
+      form.current.children,
+      { opacity: 0, x: 14 },
+      { opacity: 1, x: 0, duration: 0.36, ease: 'power2.out', stagger: 0.05, clearProps: 'transform,opacity' }
+    );
+    return () => {
+      tween.kill();
+    };
+  }, [job]);
+
+  const tabs: { id: JobId; name: string; sub: string; icon: React.ReactNode }[] = [
+    { id: 'ticket', name: t('Create a ticket', 'Crear un ticket'), sub: t('Jira or Tracker', 'Jira o Tracker'), icon: <Ticket size={17} /> },
+    { id: 'plan', name: t('Make a plan', 'Hacer un plan'), sub: t('from a ticket', 'desde un ticket'), icon: <ListChecks size={17} /> },
+    { id: 'run', name: t('Run a plan', 'Ejecutar un plan'), sub: t('already approved', 'ya aprobado'), icon: <Play size={17} /> },
+    { id: 'hotfix', name: 'Bugfix / Hotfix', sub: t('the short path', 'el camino corto'), icon: <Zap size={17} /> },
+  ];
+
+  const caption: Record<JobId, [string, string]> = {
+    ticket: [
+      t('The ticket writes itself', 'El ticket se escribe solo'),
+      t('and shows up in the tracker with its criteria.', 'y aparece en el tracker con sus criterios.'),
+    ],
+    plan: [
+      t('The plan comes out of the ticket', 'Del ticket sale el plan'),
+      t('and goes back to it once you approve.', 'y vuelve a él cuando lo aprobás.'),
+    ],
+    run: [t('Wave by wave,', 'Wave por wave,'), t('with several agents at once.', 'con varios agentes a la vez.')],
+    hotfix: [
+      t('The short path:', 'El camino corto:'),
+      t('analysis and plan with no stops, straight to Build.', 'análisis y plan sin paradas, directo a Build.'),
+    ],
+  };
+
+  if (!root) return null;
+
+  return (
+    <div className="shrink-0 mb-5">
+      <div role="group" aria-label={t('Pick a job', 'Elegí un trabajo')} className="grid grid-cols-4 max-[1080px]:grid-cols-2 gap-2.5 mb-3">
+        {tabs.map((tab, i) => {
+          const on = tab.id === job;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setJob(tab.id)}
+              className={cn(
+                'flex items-center gap-3 min-h-[58px] px-3.5 py-2.5 rounded-[14px] border text-left transition',
+                on
+                  ? 'bg-[rgb(var(--actbar))] border-[rgb(var(--actbar))]'
+                  : 'bg-card border-ink-800 hover:border-ink-600 hover:-translate-y-px'
+              )}
+            >
+              <span
+                className={cn(
+                  'shrink-0 w-[34px] h-[34px] rounded-[10px] grid place-items-center transition',
+                  on ? 'bg-[rgb(var(--actbar-mark))] text-white' : 'bg-elev text-ink-50'
+                )}
+              >
+                {tab.icon}
+              </span>
+              <span className="min-w-0">
+                <span className={cn('block text-[14px] font-semibold truncate', on ? 'text-[rgb(var(--actbar-ink-strong))]' : 'text-ink-50')}>
+                  {tab.name}
+                </span>
+                <span className={cn('block text-[11.5px] truncate', on ? 'text-[rgb(var(--actbar-ink))]' : 'text-faint')}>
+                  {tab.sub}
+                </span>
+              </span>
+              <span className={cn('ml-auto font-mono text-[10.5px]', on ? 'text-[rgb(var(--actbar-ink))]' : 'text-ink-600')}>
+                0{i + 1}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        ref={hero}
+        className={cn(
+          'grid rounded-[18px] overflow-hidden border border-ink-800 bg-card',
+          wide ? 'grid-cols-[minmax(0,1.3fr)_minmax(340px,1fr)]' : 'grid-cols-1'
+        )}
+      >
+        {wide && (
+          <div
+            ref={stage}
+            className="relative min-h-[440px] overflow-hidden grid place-items-center bg-[rgb(var(--actbar))]"
+          >
+            <span
+              aria-hidden
+              className="absolute -left-28 -top-44 w-[520px] h-[520px] rounded-full pointer-events-none"
+              style={{ background: 'radial-gradient(closest-side, rgb(var(--actbar-mark) / 0.2), rgb(var(--actbar-mark) / 0))' }}
+            />
+            <div style={{ transform: `scale(${scale})` }}>
+              <JobScene
+                key={job}
+                job={job}
+                tracker={providers[0]?.label ?? 'Tracker'}
+              />
+            </div>
+            <p className="absolute left-6 right-6 bottom-4 m-0 text-[12.5px] text-[rgb(var(--actbar-ink))]">
+              <b className="font-semibold text-[rgb(var(--actbar-ink-strong))]">{caption[job][0]}</b>{' '}
+              {caption[job][1]}
+            </p>
+          </div>
+        )}
+
+        <div ref={form} key={job} className="min-w-0 p-6 flex flex-col gap-3.5 min-h-[440px]">
+          {job === 'ticket' && (
+            <TicketForm root={root} providers={providers} reloadTickets={tickets.reload} onError={onError} />
+          )}
+          {job === 'plan' && (
+            <PlanForm
+              root={root}
+              groups={tickets.groups}
+              loading={tickets.loading}
+              hasProviders={providers.length > 0}
+              specs={specs}
+              handoff={handoff}
+              onError={onError}
+            />
+          )}
+          {job === 'run' && <RunForm specs={specs} goPlan={() => setJob('plan')} />}
+          {job === 'hotfix' && <HotfixForm onError={onError} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Heading({ title, text }: { title: string; text: string }) {
+  return (
+    <div>
+      <h2 className="m-0 font-display text-[20px] font-semibold tracking-[-0.015em] text-ink-50">{title}</h2>
+      <p className="m-0 mt-1 text-[13px] leading-relaxed text-dim">{text}</p>
+    </div>
+  );
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// ───────────────────────────── 01 · Create a ticket ─────────────────────────────
+
+function TicketForm({
+  root,
+  providers,
+  reloadTickets,
+  onError,
+}: {
+  root: string;
+  providers: TicketProviderConfig[];
+  reloadTickets: () => void | Promise<void>;
+  onError: (m: string) => void;
+}) {
+  const t = useT();
+  const openLibrary = useUi((s) => s.openLibrary);
+  const [brief, setBrief] = useState('');
+  const [providerId, setProviderId] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState<string | null>(null);
+  const [draft, setDraft] = useState<DraftedTicket | null>(null);
+  const [action, setAction] = useState<TicketAction | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [filed, setFiled] = useState<{ ticket: TicketSummary } | null>(null);
+  const [planning, setPlanning] = useState(false);
+
+  const provider = providers.find((p) => p.id === providerId) ?? providers[0];
+
+  // The call is rebuilt from what is on screen, so what is shown is what is sent.
+  useEffect(() => {
+    setAction(null);
+    setBlocked(null);
+    if (!draft || !provider || !draft.title.trim()) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      window.octo.tickets
+        .planCreate({ root, providerId: provider.id, draft })
+        .then((res) => {
+          if (!live) return;
+          setAction(res.action ?? null);
+          setBlocked(res.action ? null : (res.error ?? null));
+        })
+        .catch((e) => live && setBlocked(message(e)));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [draft, provider, root]);
+
+  const write = async () => {
+    const text = brief.trim();
+    if (!text || drafting) return;
+    const run = draftTicket(text, root);
+    setDrafting(run.requestId);
+    try {
+      setDraft(await run.done);
+    } catch (e) {
+      onError(`${t('The ticket could not be drafted', 'No se pudo redactar el ticket')}: ${message(e)}`);
+    } finally {
+      setDrafting(null);
+    }
+  };
+
+  const send = async () => {
+    if (!action || !provider || !draft || sending) return;
+    setSending(true);
+    try {
+      const res = await window.octo.tickets.create({ root, providerId: provider.id, action });
+      if (!res.ok) throw new Error(res.error ?? t('The tracker refused the call', 'El tracker rechazó la llamada'));
+      setFiled({
+        ticket: {
+          key: res.key ?? draft.title,
+          title: draft.title,
+          description: draft.description,
+          url: res.url ?? undefined,
+          provider: provider.id,
+          providerLabel: provider.label,
+        },
+      });
+      void reloadTickets();
+    } catch (e) {
+      onError(`${t('The ticket was not created', 'No se creó el ticket')}: ${message(e)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const reset = () => {
+    setBrief('');
+    setDraft(null);
+    setFiled(null);
+  };
+
+  if (providers.length === 0)
+    return (
+      <>
+        <Heading
+          title={t('Create a ticket', 'Crear un ticket')}
+          text={t(
+            'Tell it the request the way it was told to you. Claude writes the title, the description and the acceptance criteria, and files it in your tracker.',
+            'Contá el pedido como te lo contaron. Claude arma título, descripción y criterios de aceptación, y lo carga en tu tracker.'
+          )}
+        />
+        <p className="m-0 text-[13px] text-dim leading-relaxed">
+          {t(
+            'No tracker is connected in this workspace yet, so there is nowhere to send a ticket.',
+            'Todavía no hay ningún tracker conectado en este workspace, así que no hay dónde mandar un ticket.'
+          )}
+        </p>
+        <button className={cn(primary, 'mt-auto')} onClick={() => openLibrary('tickets')}>
+          {t('Connect Jira or Tracker', 'Conectar Jira o Tracker')}
+        </button>
+      </>
+    );
+
+  if (filed)
+    return (
+      <>
+        <Heading
+          title={t('Ticket created', 'Ticket creado')}
+          text={t('It is in the tracker and in the inbox below.', 'Ya está en el tracker y en la bandeja de abajo.')}
+        />
+        <div className="flex items-center gap-2.5 rounded-[10px] border border-ink-800 px-3 py-2.5">
+          <span className="w-5 h-5 rounded-full bg-good grid place-items-center shrink-0">
+            <Check size={12} className="text-white" />
+          </span>
+          <span className="font-mono text-[12px] text-dim shrink-0">{filed.ticket.key}</span>
+          <span className="text-[13.5px] text-ink-50 truncate">{filed.ticket.title}</span>
+          {filed.ticket.url && (
+            <button
+              className={cn(quiet, 'ml-auto flex items-center gap-1 shrink-0')}
+              onClick={() => void window.octo.shell.openUrl(filed.ticket.url!)}
+            >
+              {t('Open', 'Abrir')} <ExternalLink size={12} />
+            </button>
+          )}
+        </div>
+        <button
+          className={cn(primary, 'mt-auto')}
+          disabled={planning}
+          onClick={() => {
+            setPlanning(true);
+            void makePlanFromTicket(filed.ticket)
+              .catch((e) => onError(`${filed.ticket.key}: ${message(e)}`))
+              .finally(() => setPlanning(false));
+          }}
+        >
+          {planning && <Loader2 size={15} className="animate-spin" />}
+          {t(`Make the plan for ${filed.ticket.key}`, `Hacer el plan de ${filed.ticket.key}`)}
+        </button>
+        <button className={cn(quiet, 'self-center')} onClick={reset}>
+          {t('Create another ticket', 'Crear otro ticket')}
+        </button>
+      </>
+    );
+
+  if (draft)
+    return (
+      <>
+        <Heading
+          title={t('Review the ticket', 'Revisá el ticket')}
+          text={t('Edit anything. What you see is what gets sent.', 'Editá lo que quieras. Lo que ves es lo que se envía.')}
+        />
+        <div>
+          <label className={label} htmlFor="tk-title">{t('Title', 'Título')}</label>
+          <input
+            id="tk-title"
+            className={field}
+            value={draft.title}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          />
+        </div>
+        <div>
+          <label className={label} htmlFor="tk-body">{t('Description and criteria', 'Descripción y criterios')}</label>
+          <textarea
+            id="tk-body"
+            rows={7}
+            className={cn(field, 'font-mono text-[12px] leading-relaxed')}
+            value={draft.description}
+            onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Seg
+            ariaLabel={t('Type', 'Tipo')}
+            value={draft.kind}
+            onChange={(kind: SpecKind) => setDraft({ ...draft, kind })}
+            options={[
+              { value: 'feature', label: t('Task', 'Tarea') },
+              { value: 'bugfix', label: 'Bug' },
+            ]}
+          />
+          {providers.length > 1 && (
+            <Seg
+              ariaLabel={t('Goes to', 'Va a')}
+              value={provider.id}
+              onChange={setProviderId}
+              options={providers.map((p) => ({ value: p.id, label: p.label }))}
+            />
+          )}
+        </div>
+        {action && (
+          <details className="text-[12px] text-dim">
+            <summary className="cursor-pointer select-none">
+              {action.summary} · <span className="font-mono">{action.tool}</span>
+            </summary>
+            <pre className="mt-1.5 max-h-32 overflow-auto rounded-lg bg-ink-950 border border-ink-800 p-2 font-mono text-[11px] whitespace-pre-wrap break-words">
+              {JSON.stringify(action.args, null, 2)}
+            </pre>
+          </details>
+        )}
+        {blocked && (
+          <p role="alert" className="m-0 text-[12px] text-bad">
+            {blocked}
+          </p>
+        )}
+        <button className={cn(primary, 'mt-auto')} disabled={!action || sending} onClick={() => void send()}>
+          {sending && <Loader2 size={15} className="animate-spin" />}
+          {t(`Create in ${provider.label}`, `Crear en ${provider.label}`)}
+        </button>
+        <button className={cn(quiet, 'self-center')} onClick={() => setDraft(null)}>
+          {t('Back to the request', 'Volver al pedido')}
+        </button>
+      </>
+    );
+
+  return (
+    <>
+      <Heading
+        title={t('Create a ticket', 'Crear un ticket')}
+        text={t(
+          'Tell it the request the way it was told to you. Claude writes the title, the description and the acceptance criteria.',
+          'Contá el pedido como te lo contaron. Claude arma título, descripción y criterios de aceptación.'
+        )}
+      />
+      <div>
+        <label className={label} htmlFor="tk-brief">{t('The request', 'El pedido')}</label>
+        <textarea
+          id="tk-brief"
+          rows={4}
+          autoFocus
+          className={field}
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && isMod(e.nativeEvent)) void write();
+          }}
+          placeholder={t(
+            'Buyers want to export their orders to CSV from “My orders”, filtered by date.',
+            'Los compradores piden exportar sus pedidos a CSV desde «Mis pedidos», con filtro por fecha.'
+          )}
+        />
+      </div>
+      {providers.length > 1 && (
+        <div>
+          <span className={label}>{t('Goes to', 'Va a')}</span>
+          <Seg
+            ariaLabel={t('Goes to', 'Va a')}
+            value={provider.id}
+            onChange={setProviderId}
+            options={providers.map((p) => ({
+              value: p.id,
+              label: (
+                <>
+                  <TrackerMark provider={p} size={12} /> {p.label}
+                </>
+              ),
+            }))}
+          />
+        </div>
+      )}
+      <button className={cn(primary, 'mt-auto')} disabled={!brief.trim() || !!drafting} onClick={() => void write()}>
+        {drafting && <Loader2 size={15} className="animate-spin" />}
+        {drafting ? t('Claude is writing…', 'Claude está escribiendo…') : t('Draft the ticket', 'Redactar ticket')}
+      </button>
+      {drafting ? (
+        <button className={cn(quiet, 'self-center')} onClick={() => void window.octo.claude.cancel(drafting)}>
+          {t('Stop', 'Detener')}
+        </button>
+      ) : (
+        <p className="m-0 text-center text-[12px] text-faint">
+          {t(
+            `You see the whole ticket before it is sent to ${provider.label}.`,
+            `Ves el ticket completo antes de enviarlo a ${provider.label}.`
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
+// ───────────────────────────── 02 · Make a plan ─────────────────────────────
+
+function PlanForm({
+  root,
+  groups,
+  loading,
+  hasProviders,
+  specs,
+  handoff,
+  onError,
+}: {
+  root: string;
+  groups: TicketGroup[];
+  loading: boolean;
+  hasProviders: boolean;
+  specs: SpecMeta[];
+  handoff: { n: number; text: string | null };
+  onError: (m: string) => void;
+}) {
+  const t = useT();
+  const agents = useWorkspace((s) => s.agents);
+  const setAssistantOpen = useUi((s) => s.setAssistantOpen);
+  const setPendingPrompt = useChat((s) => s.setPendingPrompt);
+  const selectedAgent = useChat((s) => s.selectedAgent);
+  const setSelectedAgent = useChat((s) => s.setSelectedAgent);
+
+  const [from, setFrom] = useState<'ticket' | 'text'>(hasProviders ? 'ticket' : 'text');
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [kindOverride, setKindOverride] = useState<SpecKind | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!hasProviders) setFrom('text');
+  }, [hasProviders]);
+
+  useEffect(() => {
+    if (handoff.n === 0) return;
+    setFrom('text');
+    if (handoff.text !== null) setText(handoff.text);
+    requestAnimationFrame(() => box.current?.focus());
+  }, [handoff]);
+
+  // Only tickets nobody has started on: one with a spec is on the board already.
+  const open = useMemo(() => {
+    const taken = new Set(specs.map((s) => s.ticket?.key).filter(Boolean));
+    const q = query.trim().toLowerCase();
+    return groups
+      .flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider })))
+      .filter(({ tk }) => !taken.has(tk.key))
+      .filter(({ tk }) => !q || `${tk.key} ${tk.title}`.toLowerCase().includes(q));
+  }, [groups, specs, query]);
+  const chosen = open.find(({ tk }) => tk.key === picked) ?? open[0];
+
+  const kind: SpecKind = kindOverride ?? specKindFromText(text);
+  const hasText = Boolean(text.trim());
+
+  const guard = async (what: string, fn: () => Promise<unknown>, clear = true) => {
+    if (busy) return;
+    setBusy(what);
+    try {
+      await fn();
+      if (clear) {
+        setText('');
+        setKindOverride(null);
+      }
+    } catch (e) {
+      onError(`${t('The spec could not be created', 'No se pudo crear el spec')}: ${message(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  /** A drafting chain runs for minutes: release the form once the spec exists. */
+  const launch = (what: string, fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(what);
+    void fn().catch((e) => onError(message(e)));
+    setTimeout(() => setBusy(null), 1200);
+    setText('');
+    setKindOverride(null);
+  };
+
+  const ask = () => {
+    if (!hasText) return;
+    setAssistantOpen(true);
+    setPendingPrompt(text.trim());
+    setText('');
+  };
+
+  const atMenu = from === 'text' && /(^|\s)@$/.test(text) && agents.length > 0;
+
+  return (
+    <>
+      <Heading
+        title={t('Make a plan', 'Hacer un plan')}
+        text={t(
+          'It always starts from a ticket or a written requirement. Claude drafts it and stops for your approval.',
+          'Siempre parte de un ticket o de un requerimiento escrito. Claude lo redacta y frena a esperar tu aprobación.'
+        )}
+      />
+      {hasProviders && (
+        <Seg
+          ariaLabel={t('Start from', 'Partir de')}
+          value={from}
+          onChange={setFrom}
+          options={[
+            { value: 'ticket', label: t('From a ticket', 'Desde un ticket') },
+            { value: 'text', label: t('Write a requirement', 'Escribir un requerimiento') },
+          ]}
+        />
+      )}
+
+      {from === 'ticket' ? (
+        <>
+          <div className="relative">
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+            <input
+              className={cn(field, 'pl-8 py-2')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label={t('Find a ticket', 'Buscar un ticket')}
+              placeholder={t('Find a ticket…', 'Buscar un ticket…')}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5 max-h-[164px] overflow-y-auto -mr-2 pr-2">
+            {open.slice(0, 40).map(({ tk, provider }) => {
+              const on = chosen?.tk.key === tk.key;
+              return (
+                <button
+                  key={`${provider.id}:${tk.key}`}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setPicked(tk.key)}
+                  className={cn(
+                    'flex items-center gap-2.5 px-3 py-2 rounded-[10px] border text-left transition',
+                    on ? 'border-accent bg-elev/60' : 'border-ink-800 hover:border-ink-600'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'w-3.5 h-3.5 rounded-full shrink-0',
+                      on ? 'border-[4.5px] border-accent' : 'border-[1.5px] border-ink-600'
+                    )}
+                  />
+                  <TrackerMark provider={provider} size={12} />
+                  <span className="font-mono text-[11.5px] text-dim shrink-0">{tk.key}</span>
+                  <span className="text-[13px] text-ink-50 truncate">{tk.title}</span>
+                </button>
+              );
+            })}
+            {open.length === 0 && (
+              <p className="m-0 py-3 text-[12.5px] text-faint">
+                {loading
+                  ? t('Reading the trackers…', 'Leyendo los trackers…')
+                  : query
+                    ? t('No open ticket matches.', 'Ningún ticket abierto coincide.')
+                    : t('No open tickets without a spec.', 'No hay tickets abiertos sin spec.')}
+              </p>
+            )}
+          </div>
+          <button
+            className={cn(primary, 'mt-auto')}
+            disabled={!chosen || !!busy}
+            onClick={() => chosen && launch('plan', () => makePlanFromTicket(chosen.tk))}
+          >
+            {busy === 'plan' && <Loader2 size={15} className="animate-spin" />}
+            {chosen
+              ? t(`Make the plan for ${chosen.tk.key}`, `Hacer el plan de ${chosen.tk.key}`)
+              : t('Make the plan', 'Hacer el plan')}
+          </button>
+          <div className="flex items-center justify-center gap-4">
+            <button
+              className={quiet}
+              disabled={!chosen || !!busy}
+              title={t(
+                'Creates the spec from the ticket and opens it. Nothing runs until you ask for a draft.',
+                'Crea el spec desde el ticket y lo abre. No corre nada hasta que pidas un borrador.'
+              )}
+              onClick={() => chosen && void guard('open', () => planSpecFromTicket(chosen.tk), false)}
+            >
+              {t('Open without drafting', 'Abrir sin redactar')}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="relative">
+            <textarea
+              ref={box}
+              rows={4}
+              className={field}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && isMod(e.nativeEvent)) {
+                  e.preventDefault();
+                  if (hasText) launch('plan', () => makePlan(text.trim(), kind));
+                }
+              }}
+              aria-label={t('The requirement', 'El requerimiento')}
+              placeholder={t('Describe a feature or paste a bug…', 'Describí una feature o pegá un bug…')}
+            />
+            {atMenu && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-20 rounded-lg border border-ink-800 bg-card shadow-lg p-1">
+                {agents.slice(0, 6).map((a) => (
+                  <button
+                    key={a.path}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setSelectedAgent(a.name);
+                      setText(text.replace(/@$/, ''));
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-md text-left hover:bg-elev"
+                  >
+                    <span className="block text-[12.5px] font-medium text-ink-50 truncate">{a.name}</span>
+                    <span className="block text-[11px] text-faint truncate">{a.description}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 min-h-[30px]">
+            {hasText && (
+              <Seg
+                ariaLabel={t('Kind of spec', 'Tipo de spec')}
+                value={kind}
+                onChange={setKindOverride}
+                options={[
+                  { value: 'feature', label: 'feature' },
+                  { value: 'bugfix', label: 'bugfix' },
+                ]}
+              />
+            )}
+            {selectedAgent && (
+              <span className="flex items-center gap-1 h-[30px] pl-2.5 pr-1.5 rounded-[7px] bg-elev text-[12px] font-medium text-ink-50">
+                @{selectedAgent}
+                <button
+                  onClick={() => setSelectedAgent(null)}
+                  aria-label={t(`Remove @${selectedAgent}`, `Quitar @${selectedAgent}`)}
+                  className="text-dim hover:text-ink-50"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {!hasText && !selectedAgent && (
+              <span className="text-[12px] text-faint">
+                {t('Type @ to pick the agent that drafts it.', 'Escribí @ para elegir el agent que lo redacta.')}
+              </span>
+            )}
+          </div>
+          <button
+            className={cn(primary, 'mt-auto')}
+            disabled={!hasText || !!busy}
+            title={t(
+              `Claude writes the requirements and then the plan, and stops for your approval of the plan  (${MOD_KEY}Enter)`,
+              `Claude escribe los requirements y después el plan, y frena a esperar tu aprobación del plan  (${MOD_KEY}Enter)`
+            )}
+            onClick={() => launch('plan', () => makePlan(text.trim(), kind))}
+          >
+            {busy === 'plan' ? <Loader2 size={15} className="animate-spin" /> : <ArrowUpRight size={15} />}
+            {t('Make the plan', 'Hacer el plan')}
+          </button>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+            <button
+              className={quiet}
+              disabled={!hasText || !!busy}
+              title={t(
+                'Creates the spec and has Claude write only the first document, then waits for your approval',
+                'Crea el spec y Claude escribe solo el primer documento; después espera tu aprobación'
+              )}
+              onClick={() =>
+                void guard('draft', async () => {
+                  const brief = text.trim();
+                  const spec = await planSpec(brief, kind);
+                  const { meta, files } = await window.octo.specs.read(root, spec.id);
+                  void draftSpecDoc({ meta, files, file: firstStageFile(meta.kind), brief }).catch((e) =>
+                    onError(message(e))
+                  );
+                })
+              }
+            >
+              {t('Create and draft', 'Crear y redactar')}
+            </button>
+            <button
+              className={quiet}
+              disabled={!hasText || !!busy}
+              title={t(
+                'Requirements and plan in one go with no stops, landing on Build',
+                'Requirements y plan de corrido, sin paradas, hasta Build'
+              )}
+              onClick={() => launch('quick', () => quickPlanSpec(text.trim(), kind))}
+            >
+              {t('Quick plan', 'Plan rápido')}
+            </button>
+            <button
+              className={quiet}
+              disabled={!hasText || !!busy}
+              title={t(
+                'Creates the spec and opens it empty. Claude does not run until you ask for a draft.',
+                'Crea el spec y lo abre vacío. Claude no corre hasta que pidas un borrador.'
+              )}
+              onClick={() => void guard('create', () => planSpec(text.trim(), kind))}
+            >
+              {t('Create spec', 'Crear spec')}
+            </button>
+            <button
+              className={quiet}
+              disabled={!hasText}
+              title={t(
+                'Send this to the Assistant as a question — no spec is created',
+                'Mandalo al Assistant como pregunta — no se crea ningún spec'
+              )}
+              onClick={ask}
+            >
+              {t('Ask', 'Preguntar')}
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+// ───────────────────────────── 03 · Run a plan ─────────────────────────────
+
+function RunForm({ specs, goPlan }: { specs: SpecMeta[]; goPlan: () => void }) {
+  const t = useT();
+  const openSpec = useUi((s) => s.openSpec);
+  const requestAutopilot = useUi((s) => s.requestAutopilot);
+  const maxConcurrency = useOrchestrator((s) => s.maxConcurrency);
+  const setMaxConcurrency = useOrchestrator((s) => s.setMaxConcurrency);
+  const settled = useOrchestrator((s) => s.log.length);
+  const [picked, setPicked] = useState<string | null>(null);
+
+  // A plan is runnable once it was approved: the spec is in Build.
+  const ready = useMemo(
+    () =>
+      specs
+        .filter((s) => s.phase === 'build')
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
+    [specs]
+  );
+  const [stats, setStats] = useState<Record<string, { total: number; done: number; waves: number }>>({});
+  useEffect(() => {
+    let live = true;
+    void Promise.all(
+      ready.map(async (s) => {
+        try {
+          const doc = parseTasks(await window.octo.fs.read(`${s.path}/tasks.md`));
+          const sum = summarize(doc);
+          return [s.id, { total: sum.total, done: sum.done, waves: new Set(doc.tasks.map((x) => x.waveNum)).size }] as const;
+        } catch {
+          return [s.id, { total: 0, done: 0, waves: 0 }] as const;
+        }
+      })
+    ).then((rows) => live && setStats(Object.fromEntries(rows)));
+    return () => {
+      live = false;
+    };
+  }, [ready, settled]);
+
+  const chosen = ready.find((s) => s.id === picked) ?? ready[0];
+  const left = chosen ? (stats[chosen.id]?.total ?? 0) - (stats[chosen.id]?.done ?? 0) : 0;
+
+  return (
+    <>
+      <Heading
+        title={t('Run a plan', 'Ejecutar un plan')}
+        text={t(
+          'Only plans you already approved are listed. Tasks run wave by wave.',
+          'Solo aparecen los planes que ya aprobaste. Las tareas corren wave por wave.'
+        )}
+      />
+      {ready.length === 0 ? (
+        <>
+          <p className="m-0 text-[13px] text-dim leading-relaxed">
+            {t(
+              'No plan is approved yet. Make one, approve it, and it shows up here.',
+              'Todavía no hay ningún plan aprobado. Hacé uno, aprobalo, y aparece acá.'
+            )}
+          </p>
+          <button className={cn(primary, 'mt-auto')} onClick={goPlan}>
+            {t('Make a plan', 'Hacer un plan')}
+          </button>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-col gap-1.5 max-h-[168px] overflow-y-auto -mr-2 pr-2">
+            {ready.map((s) => {
+              const on = chosen?.id === s.id;
+              const st = stats[s.id];
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setPicked(s.id)}
+                  className={cn(
+                    'flex items-center gap-2.5 px-3 py-2 rounded-[10px] border text-left transition',
+                    on ? 'border-accent bg-elev/60' : 'border-ink-800 hover:border-ink-600'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'w-3.5 h-3.5 rounded-full shrink-0',
+                      on ? 'border-[4.5px] border-accent' : 'border-[1.5px] border-ink-600'
+                    )}
+                  />
+                  {s.ticket?.key && <span className="font-mono text-[11.5px] text-dim shrink-0">{s.ticket.key}</span>}
+                  <span className="text-[13px] text-ink-50 truncate">{s.name}</span>
+                  {st && st.total > 0 && (
+                    <span className="ml-auto shrink-0 text-[11.5px] text-faint tabular-nums">
+                      {st.done}/{st.total} · {st.waves} {st.waves === 1 ? 'wave' : 'waves'}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <span className="text-[12px] font-medium text-faint">{t('Agents at once', 'Agentes a la vez')}</span>
+            <Seg
+              ariaLabel={t('Agents at once', 'Agentes a la vez')}
+              value={Math.min(maxConcurrency, 4)}
+              onChange={setMaxConcurrency}
+              options={[1, 2, 3, 4].map((n) => ({ value: n, label: String(n) }))}
+            />
+          </div>
+          <button
+            className={cn(primary, 'mt-auto')}
+            disabled={!chosen}
+            onClick={() => {
+              if (!chosen) return;
+              if (left > 0) requestAutopilot(chosen.id);
+              openSpec(chosen.id, 'build');
+            }}
+          >
+            <Play size={15} />
+            {left > 0
+              ? t(`Run ${chosen?.ticket?.key ?? chosen?.name}`, `Ejecutar ${chosen?.ticket?.key ?? chosen?.name}`)
+              : t('Open Build', 'Abrir Build')}
+          </button>
+          <p className="m-0 text-center text-[12px] text-faint">
+            {t(
+              'If a task fails, the run stops at that wave and tells you.',
+              'Si una tarea falla, se detiene en esa wave y te avisa.'
+            )}
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+// ───────────────────────────── 04 · Bugfix / Hotfix ─────────────────────────────
+
+function HotfixForm({ onError }: { onError: (m: string) => void }) {
+  const t = useT();
+  const [text, setText] = useState('');
+  const [hotfix, setHotfix] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const hasText = Boolean(text.trim());
+
+  const go = () => {
+    const brief = text.trim();
+    if (!brief || busy) return;
+    setBusy(true);
+    void startFix(brief, {
+      hotfix,
+      onBranchError: (m) =>
+        onError(`${t('The hotfix branch was not created', 'No se creó la rama del hotfix')}: ${m}`),
+    }).catch((e) => onError(message(e)));
+    setTimeout(() => setBusy(false), 1200);
+    setText('');
+  };
+
+  return (
+    <>
+      <Heading
+        title="Bugfix / Hotfix"
+        text={t(
+          'For what cannot wait. Claude writes the bug analysis and the fix plan back to back, with no stops, and leaves it on Build ready to run.',
+          'Para lo que no puede esperar. Claude escribe el análisis del bug y el plan del arreglo de corrido, sin paradas, y lo deja en Build listo para correr.'
+        )}
+      />
+      <div>
+        <label className={label} htmlFor="hf-brief">{t('What broke?', '¿Qué se rompió?')}</label>
+        <textarea
+          id="hf-brief"
+          rows={3}
+          autoFocus
+          className={field}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && isMod(e.nativeEvent)) go();
+          }}
+          placeholder={t(
+            'The cart total ignores quantity: 3 units at $10 show $10.',
+            'El total del carrito ignora la cantidad: 3 unidades de $10 muestran $10.'
+          )}
+        />
+      </div>
+      <div>
+        <span className={label}>{t('Urgency', 'Urgencia')}</span>
+        <Seg
+          ariaLabel={t('Urgency', 'Urgencia')}
+          value={hotfix ? 'hotfix' : 'bugfix'}
+          onChange={(v) => setHotfix(v === 'hotfix')}
+          options={[
+            { value: 'bugfix', label: 'Bugfix' },
+            { value: 'hotfix', label: t('Hotfix, on its own branch', 'Hotfix, en su propia rama') },
+          ]}
+        />
+      </div>
+      <button className={cn(primary, 'mt-auto')} disabled={!hasText || busy} onClick={go}>
+        {busy ? <Loader2 size={15} className="animate-spin" /> : <Zap size={15} />}
+        {hotfix ? t('Start the hotfix', 'Arrancar hotfix') : t('Start the bugfix', 'Arrancar bugfix')}
+      </button>
+      <p className="m-0 text-center text-[12px] text-faint">
+        {hotfix ? (
+          <>
+            {t('Branch', 'Rama')}{' '}
+            <span className="font-mono">{hasText ? hotfixBranchName(text) : 'hotfix/…'}</span>{' '}
+            {t('from', 'desde')} <span className="font-mono">main</span>.
+          </>
+        ) : (
+          t('It stays on the branch you are on.', 'Queda en la rama en la que estás.')
+        )}
+      </p>
+    </>
+  );
+}

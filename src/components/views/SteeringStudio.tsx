@@ -1,9 +1,8 @@
+import { ConfirmButton } from '../ConfirmButton';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Compass,
-  Wand2,
   Plus,
-  Search,
   Pin,
   PinOff,
   FileCode2,
@@ -20,41 +19,85 @@ import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { Markdown } from '../Markdown';
 import { cn } from '../../lib/cn';
+import { useT, type Translate } from '../../lib/i18n';
 import type {
   SteeringFile,
   SteeringInclusion,
   SteeringWriteInput,
 } from '../../../electron/shared/types';
-import { ModuleHeader, ModuleTabs, ModuleSection, Explainer, Callout, ScopeChip } from '../ModuleShell';
+import {
+  ModuleHeader,
+  ModuleTabs,
+  ModuleSection,
+  Explainer,
+  Callout,
+  ScopeChip,
+  ListSearch,
+  ListGroupLabel,
+  VERB_BTN_DANGER,
+  PRIMARY_BTN,
+} from '../ModuleShell';
 
-const EXPLAINER = [
+const explainer = (t: Translate) => [
   {
-    heading: 'What steering is',
-    body: 'Markdown docs in .octo/steering/ that carry project context — product, stack, conventions, domain knowledge. Octo prepends the resolved set to every run\'s system prompt (chat, spec drafting, tasks, hooks).',
+    heading: t('What steering is', 'Qué es steering'),
+    body: t(
+      'Markdown docs in .octo/steering/ that carry what Claude should know about the project — product, stack, conventions. Octo puts the ones that apply at the start of every run (Assistant, spec drafting, tasks, hooks).',
+      'Docs markdown en .octo/steering/ con lo que Claude tiene que saber del proyecto — producto, stack, convenciones. Octo pone los que corresponden al principio de cada run (Assistant, redacción del spec, tareas, hooks).'
+    ),
   },
   {
-    heading: 'Always in context',
-    body: 'Mode "always" injects the doc into every run. Best for the handful of facts every agent should never forget. Root CLAUDE.md / AGENTS.md are treated this way automatically.',
+    heading: t('Always included', 'Siempre incluido'),
+    body: t(
+      '"Always" puts the doc in every run. Keep it for the handful of facts no run should miss. CLAUDE.md and AGENTS.md at the project root are treated this way on their own.',
+      '"Siempre" pone el doc en todos los runs. Reservalo para el puñado de datos que ningún run puede saltearse. CLAUDE.md y AGENTS.md en la raíz del proyecto se tratan así solos.'
+    ),
   },
   {
-    heading: 'Looked up when relevant',
-    body: '"fileMatch" injects a doc only when the run touches files matching a glob. "auto" advertises the doc in a menu so the model can pull it in itself. Both keep the prompt lean until the doc is actually needed.',
+    heading: t('Included only when relevant', 'Incluido solo cuando viene al caso'),
+    body: t(
+      '"For matching files" includes a doc only when the run touches files that match a path pattern. "Claude decides" lists the doc by name and lets Claude read it if it helps. Both keep the prompt short until the doc is needed.',
+      '"Para archivos que coincidan" incluye un doc solo cuando el run toca archivos que coinciden con un patrón de ruta. "Claude decide" lista el doc por nombre y deja que Claude lo lea si le sirve. Los dos mantienen el prompt corto hasta que el doc hace falta.'
+    ),
   },
   {
-    heading: 'Pin to force-include',
-    body: 'Pin any doc (📌) to force it into every run right now — regardless of its mode. Use it to hand the agents a spec or reference for the task at hand, then unpin when done.',
+    heading: t('Pin to include it now', 'Fijalo para incluirlo ya'),
+    body: t(
+      'Pin any doc to put it in every run from now on, whatever its setting. Use it to hand Claude a reference for the work at hand, then unpin when done.',
+      'Fijá cualquier doc para ponerlo en todos los runs desde ahora, tenga el ajuste que tenga. Sirve para darle a Claude una referencia para el trabajo del momento; después lo desfijás.'
+    ),
   },
 ];
 
-const INCLUSION_META: Record<
-  SteeringInclusion,
-  { label: string; blurb: string }
-> = {
-  always: { label: 'Always', blurb: 'Injected into every run.' },
-  fileMatch: { label: 'On matching files', blurb: 'Injected when the run touches files matching the glob.' },
-  manual: { label: 'Manual', blurb: 'Only when pinned or referenced by #name.' },
-  auto: { label: 'Auto (menu)', blurb: 'Advertised to the model, which pulls it in if relevant.' },
-};
+const inclusionMeta = (
+  t: Translate
+): Record<SteeringInclusion, { label: string; blurb: string }> => ({
+  always: {
+    label: t('Always', 'Siempre'),
+    blurb: t('Included in every run.', 'Incluido en todos los runs.'),
+  },
+  fileMatch: {
+    label: t('For matching files', 'Para archivos que coincidan'),
+    blurb: t(
+      'Included when the run touches files that match the pattern.',
+      'Incluido cuando el run toca archivos que coinciden con el patrón.'
+    ),
+  },
+  manual: {
+    label: t('Only when asked', 'Solo si se pide'),
+    blurb: t(
+      'Only when pinned, or named with #name in the Assistant.',
+      'Solo si está fijado, o nombrado con #name en el Assistant.'
+    ),
+  },
+  auto: {
+    label: t('Claude decides', 'Claude decide'),
+    blurb: t(
+      'Listed by name; Claude reads it if it looks relevant.',
+      'Listado por nombre; Claude lo lee si le parece relevante.'
+    ),
+  },
+});
 
 const BLANK: SteeringWriteInput = {
   name: '',
@@ -68,7 +111,7 @@ const BLANK: SteeringWriteInput = {
 export function SteeringStudio() {
   const root = useWorkspace((s) => s.root);
   const steering = useWorkspace((s) => s.steering);
-  const seedDefaults = useWorkspace((s) => s.seedDefaults);
+  const t = useT();
   const [tab, setTab] = useState<'library' | 'preview'>('library');
   const [query, setQuery] = useState('');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -93,38 +136,35 @@ export function SteeringStudio() {
       <ModuleHeader
         icon={<Compass size={18} />}
         title="Steering"
-        subtitle={`${steering.length} docs · project context injected into every agent run`}
+        subtitle={t(
+          `${steering.length} docs · what Claude knows about the project in every run`,
+          `${steering.length} docs · lo que Claude sabe del proyecto en cada run`
+        )}
         actions={
-          <>
+          root && (
             <button
               onClick={() => {
                 setCreating(true);
                 setTab('library');
               }}
-              className="flex items-center gap-1.5 text-[12px] font-medium px-3 h-8 rounded-lg bg-accent text-accent-fg hover:opacity-90"
+              className={PRIMARY_BTN}
             >
-              <Plus size={13} /> New doc
+              <Plus size={13} /> {t('New doc', 'Nuevo doc')}
             </button>
-            <button
-              onClick={seedDefaults}
-              className="flex items-center gap-1.5 text-[12px] px-3 h-8 rounded-lg bg-elev text-dim hover:text-ink-50"
-            >
-              <Wand2 size={13} /> Seed defaults
-            </button>
-          </>
+          )
         }
       />
 
       {!root ? (
         <div className="flex-1 grid place-items-center text-[13px] text-faint">
-          Open a folder to manage steering.
+          {t('Open a folder to manage steering.', 'Abrí una carpeta para administrar steering.')}
         </div>
       ) : (
         <>
           <ModuleTabs
             tabs={[
-              { key: 'library', label: 'Library', icon: <Library size={13} /> },
-              { key: 'preview', label: 'Injection preview', icon: <Eye size={13} /> },
+              { key: 'library', label: t('Docs', 'Docs'), icon: <Library size={13} /> },
+              { key: 'preview', label: t('What a run receives', 'Qué recibe un run'), icon: <Eye size={13} /> },
             ]}
             value={tab}
             onChange={setTab}
@@ -134,32 +174,23 @@ export function SteeringStudio() {
             <div className="flex-1 min-h-0 flex">
               {/* list */}
               <div className="k-listpane border-r border-ink-800/40 flex flex-col min-h-0">
-                <div className="p-3">
-                  <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-elev">
-                    <Search size={13} className="text-faint" />
-                    <input
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search steering…"
-                      className="flex-1 bg-transparent text-[12.5px] text-ink-50 outline-none placeholder:text-faint"
-                    />
-                  </div>
-                </div>
+                <ListSearch
+                  value={query}
+                  onChange={setQuery}
+                  placeholder={t('Search steering…', 'Buscar steering…')}
+                />
                 <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-3">
                   {steering.length === 0 ? (
-                    <div className="px-2 py-8 text-center">
-                      <p className="text-[12px] text-faint mb-3">No steering docs yet.</p>
-                      <button
-                        onClick={seedDefaults}
-                        className="text-[12px] px-3 py-1.5 rounded-lg bg-accent text-accent-fg font-semibold"
-                      >
-                        Seed defaults
-                      </button>
-                    </div>
+                    <p className="px-2 py-8 text-center text-[12px] text-faint leading-relaxed">
+                      {t(
+                        "No steering docs yet. Install Octo's defaults from the strip above, or create one with New doc.",
+                        'Todavía no hay docs de steering. Instalá los defaults de Octo desde la franja de arriba, o creá uno con Nuevo doc.'
+                      )}
+                    </p>
                   ) : (
                     <>
                       <DocGroup
-                        label="Project"
+                        label={t('Project', 'Proyecto')}
                         docs={workspaceDocs}
                         selected={selected}
                         creating={creating}
@@ -186,7 +217,7 @@ export function SteeringStudio() {
               {/* detail / editor */}
               <div className="flex-1 min-w-0 overflow-y-auto">
                 <div className="k-wide py-6">
-                  <Explainer points={EXPLAINER} />
+                  <Explainer points={explainer(t)} />
                   {creating ? (
                     <SteeringEditor
                       key="new"
@@ -217,7 +248,9 @@ export function SteeringStudio() {
                       />
                     )
                   ) : (
-                    <div className="text-[13px] text-faint">Select a doc, or create a new one.</div>
+                    <div className="text-[13px] text-faint">
+                      {t('Select a doc, or create a new one.', 'Elegí un doc, o creá uno nuevo.')}
+                    </div>
                   )}
                 </div>
               </div>
@@ -228,7 +261,6 @@ export function SteeringStudio() {
         </>
       )}
 
-      {/* mobile/quick create is inline in the detail pane; no modal needed */}
     </div>
   );
 }
@@ -247,12 +279,14 @@ function DocGroup({
   onSelect: (s: SteeringFile) => void;
 }) {
   const pins = useWorkspace((s) => s.steeringPins);
+  const t = useT();
+  const meta = inclusionMeta(t);
   if (docs.length === 0) return null;
   return (
     <div>
-      <div className="font-mono text-[9.5px] tracking-[0.16em] text-ink-600 px-2 mb-1.5 uppercase">
+      <ListGroupLabel>
         {label} · {docs.length}
-      </div>
+      </ListGroupLabel>
       <div className="space-y-0.5">
         {docs.map((s) => {
           const active = !creating && selected?.path === s.path;
@@ -278,7 +312,7 @@ function DocGroup({
                 </div>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded uppercase tracking-wide bg-ink-800/70 text-ink-300">
-                    {INCLUSION_META[s.inclusion].label}
+                    {meta[s.inclusion].label}
                   </span>
                   {s.description && (
                     <span className="text-[11px] text-faint leading-snug line-clamp-1">
@@ -297,7 +331,8 @@ function DocGroup({
 
 /** Read-only detail for the implicit root CLAUDE.md / AGENTS.md. */
 function RootDocDetail({ doc }: { doc: SteeringFile }) {
-  const openOverlay = useUi((s) => s.openOverlay);
+  const openFile = useUi((s) => s.openFile);
+  const t = useT();
   return (
     <div>
       <div className="flex items-start gap-3 mb-4">
@@ -309,23 +344,28 @@ function RootDocDetail({ doc }: { doc: SteeringFile }) {
             <h2 className="font-display text-[19px] font-bold text-ink-50 truncate">{doc.name}</h2>
             <ScopeChip scope={doc.scope} />
             <span className="flex items-center gap-1 text-[10px] font-mono text-faint px-1.5 py-0.5 rounded bg-ink-800/70 uppercase">
-              <Lock size={10} /> read-only
+              <Lock size={10} /> {t('not managed here', 'no se administra acá')}
             </span>
           </div>
           <p className="text-[13px] text-dim mt-0.5 leading-relaxed">{doc.description}</p>
         </div>
       </div>
       <Callout>
-        This is a root project file, always injected into every run. Edit it directly — it isn't
-        managed as a steering doc.{' '}
+        {t(
+          'This file sits at the project root and is included in every run. It is not a steering doc, so it has no settings here — edit the file itself.',
+          'Este archivo está en la raíz del proyecto y se incluye en todos los runs. No es un doc de steering, así que acá no tiene ajustes — editá el archivo.'
+        )}{' '}
         <button
-          onClick={() => openOverlay({ kind: 'file', path: doc.path })}
+          onClick={() => openFile(doc.path)}
           className="text-accent hover:underline inline-flex items-center gap-1"
         >
-          Open file <ExternalLink size={10} />
+          {t('Edit file', 'Editar archivo')} <ExternalLink size={10} />
         </button>
       </Callout>
-      <ModuleSection title="Content" desc="Injected verbatim into every run's system prompt.">
+      <ModuleSection
+        title={t('Content', 'Contenido')}
+        desc={t('Included word for word in every run.', 'Incluido palabra por palabra en todos los runs.')}
+      >
         <div className="rounded-xl bg-ink-950 ring-1 ring-ink-800/40 px-5 py-4">
           <Markdown source={doc.body} />
         </div>
@@ -350,6 +390,8 @@ function SteeringEditor({
   const togglePin = useWorkspace((s) => s.togglePin);
   const pins = useWorkspace((s) => s.steeringPins);
   const steering = useWorkspace((s) => s.steering);
+  const t = useT();
+  const meta = inclusionMeta(t);
 
   const [draft, setDraft] = useState<SteeringWriteInput>(initial);
   const [busy, setBusy] = useState(false);
@@ -389,7 +431,6 @@ function SteeringEditor({
 
   const remove = async () => {
     if (!initial.prevPath) return;
-    if (!window.confirm(`Delete steering doc "${initial.name}"? This removes the file.`)) return;
     setBusy(true);
     try {
       await deleteSteering(initial.prevPath);
@@ -405,51 +446,71 @@ function SteeringEditor({
     <div>
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-display text-[19px] font-bold text-ink-50">
-          {isNew ? 'New steering doc' : trimmedName || 'Untitled'}
+          {isNew ? t('New steering doc', 'Nuevo doc de steering') : trimmedName || t('Untitled', 'Sin título')}
         </h2>
         <div className="flex items-center gap-2">
           {!isNew && draft.inclusion !== 'always' && (
             <button
               onClick={() => togglePin(initial.name)}
+              aria-pressed={pinned}
               className={cn(
                 'flex items-center gap-1.5 text-[11.5px] px-2.5 h-8 rounded-lg font-medium transition',
-                pinned ? 'bg-accent text-accent-fg' : 'bg-elev text-dim hover:text-ink-50'
+                pinned ? 'bg-accent/12 text-accent ring-1 ring-accent/30' : 'bg-elev text-dim hover:text-ink-50'
               )}
-              title="Force-include this doc in every run"
+              title={t(
+                'Include this doc in every run from now on, whatever its setting',
+                'Incluir este doc en todos los runs desde ahora, tenga el ajuste que tenga'
+              )}
             >
               {pinned ? <PinOff size={12} /> : <Pin size={12} />}
-              {pinned ? 'Unpin' : 'Pin to runs'}
+              {pinned ? t('Unpin', 'Desfijar') : t('Pin to every run', 'Fijar a todos los runs')}
             </button>
           )}
           {!isNew && (
-            <button
-              onClick={remove}
+            <ConfirmButton
+              onConfirm={remove}
               disabled={busy}
-              className="flex items-center gap-1.5 text-[11.5px] px-2.5 h-8 rounded-lg bg-elev text-dim hover:text-bad disabled:opacity-40"
+              detail={t(
+                `Delete ${initial.prevPath}? The file is removed and no run gets this context again.`,
+                `¿Borrar ${initial.prevPath}? El archivo se elimina y ningún run vuelve a recibir este contexto.`
+              )}
+              confirmLabel={t('Yes, delete', 'Sí, borrar')}
+              className={VERB_BTN_DANGER}
+              stack
             >
-              <Trash2 size={12} /> Delete
-            </button>
+              <Trash2 size={12} /> {t('Delete', 'Borrar')}
+            </ConfirmButton>
           )}
         </div>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-4 mb-4">
-        <Field label="Name">
+        <Field label={t('Name', 'Nombre')}>
           <input
             autoFocus={isNew}
             value={draft.name}
             onChange={(e) => set({ name: e.target.value })}
-            placeholder="e.g. api-conventions"
+            placeholder={t('e.g. api-conventions', 'ej. api-conventions')}
             className="lib-input"
           />
-          {nameConflict && <p className="text-[11px] text-bad mt-1">A doc with this name exists.</p>}
+          {nameConflict && (
+            <p className="text-[11px] text-bad mt-1">
+              {t('A doc with this name exists.', 'Ya existe un doc con este nombre.')}
+            </p>
+          )}
         </Field>
-        <Field label="Scope">
+        <Field label={t('Where it lives', 'Dónde vive')} group>
           <div className="flex gap-1.5">
             {(['workspace', 'global'] as const).map((sc) => (
               <button
                 key={sc}
                 onClick={() => set({ scope: sc })}
+                aria-pressed={draft.scope === sc}
+                title={
+                  sc === 'workspace'
+                    ? t('.octo/steering/ in this project', '.octo/steering/ en este proyecto')
+                    : t('~/.octo/steering/ — every project gets it', '~/.octo/steering/ — lo reciben todos los proyectos')
+                }
                 className={cn(
                   'flex-1 flex items-center justify-center gap-1.5 h-9 rounded-lg text-[12px] font-medium transition',
                   draft.scope === sc
@@ -458,30 +519,31 @@ function SteeringEditor({
                 )}
               >
                 {sc === 'workspace' ? <Briefcase size={13} /> : <Globe size={13} />}
-                {sc === 'workspace' ? 'Project' : 'Global'}
+                {sc === 'workspace' ? t('This project', 'Este proyecto') : t('All my projects', 'Todos mis proyectos')}
               </button>
             ))}
           </div>
         </Field>
       </div>
 
-      <Field label="Description">
+      <Field label={t('Description', 'Descripción')}>
         <input
           value={draft.description ?? ''}
           onChange={(e) => set({ description: e.target.value })}
-          placeholder="One line — what this doc covers"
+          placeholder={t('One line — what this doc covers', 'Una línea — qué cubre este doc')}
           className="lib-input"
         />
       </Field>
 
-      <Field label="When it's injected">
+      <Field label={t('When a run gets it', 'Cuándo lo recibe un run')} group>
         <div className="grid sm:grid-cols-2 gap-1.5">
-          {(Object.keys(INCLUSION_META) as SteeringInclusion[]).map((mode) => {
+          {(Object.keys(meta) as SteeringInclusion[]).map((mode) => {
             const active = draft.inclusion === mode;
             return (
               <button
                 key={mode}
                 onClick={() => set({ inclusion: mode })}
+                aria-pressed={active}
                 className={cn(
                   'flex flex-col items-start gap-0.5 px-3 py-2 rounded-lg text-left transition',
                   active ? 'bg-accent/12 ring-1 ring-accent/30' : 'bg-elev/60 hover:bg-elev'
@@ -493,10 +555,10 @@ function SteeringEditor({
                     active ? 'text-accent' : 'text-ink-100'
                   )}
                 >
-                  {INCLUSION_META[mode].label}
+                  {meta[mode].label}
                 </span>
                 <span className="text-[10.5px] text-faint leading-snug">
-                  {INCLUSION_META[mode].blurb}
+                  {meta[mode].blurb}
                 </span>
               </button>
             );
@@ -505,26 +567,27 @@ function SteeringEditor({
       </Field>
 
       {draft.inclusion === 'fileMatch' && (
-        <Field label="File glob">
+        <Field label={t('Path pattern', 'Patrón de ruta')}>
           <input
             value={draft.fileMatch ?? ''}
             onChange={(e) => set({ fileMatch: e.target.value })}
-            placeholder="e.g. src/**/*.tsx"
+            placeholder={t('e.g. src/**/*.tsx', 'ej. src/**/*.tsx')}
             className="lib-input font-mono"
           />
           <p className="text-[11px] text-faint mt-1">
-            Supports <span className="font-mono">*</span> and{' '}
-            <span className="font-mono">**</span>. The doc is injected when a run touches a matching
-            file.
+            {t(
+              '* matches within a folder, ** across folders. The doc is included when a run touches a file that matches.',
+              '* coincide dentro de una carpeta, ** a través de carpetas. El doc se incluye cuando un run toca un archivo que coincide.'
+            )}
           </p>
         </Field>
       )}
 
-      <Field label="Content (markdown)">
+      <Field label={t('Content (markdown)', 'Contenido (markdown)')}>
         <textarea
           value={draft.body}
           onChange={(e) => set({ body: e.target.value })}
-          placeholder={'# Title\n\nProject knowledge the agents should have…'}
+          placeholder={t('# Title\n\nWhat Claude should know about the project…', '# Título\n\nLo que Claude tiene que saber del proyecto…')}
           className="lib-input min-h-[280px] resize-y font-mono text-[12px] leading-relaxed"
         />
       </Field>
@@ -537,16 +600,22 @@ function SteeringEditor({
             onClick={onCancel}
             className="text-[12px] px-3 h-8 rounded-lg text-dim hover:text-ink-50"
           >
-            Cancel
+            {t('Cancel', 'Cancelar')}
           </button>
         )}
         <button
           onClick={save}
           disabled={!canSave || busy || (!isNew && !dirty)}
-          className="flex items-center gap-1.5 text-[12px] font-semibold px-4 h-8 rounded-lg bg-accent text-accent-fg disabled:opacity-40"
+          className={PRIMARY_BTN}
         >
           <Save size={13} />
-          {busy ? 'Saving…' : isNew ? 'Create doc' : dirty ? 'Save changes' : 'Saved'}
+          {busy
+            ? t('Saving…', 'Guardando…')
+            : isNew
+              ? t('Create doc', 'Crear doc')
+              : dirty
+                ? t('Save changes', 'Guardar cambios')
+                : t('Saved', 'Guardado')}
         </button>
       </div>
     </div>
@@ -560,6 +629,7 @@ function PreviewPane() {
   const [testPath, setTestPath] = useState('');
   const [preview, setPreview] = useState('');
   const [loading, setLoading] = useState(false);
+  const t = useT();
 
   const hasFileMatch = steering.some((s) => s.inclusion === 'fileMatch');
 
@@ -577,40 +647,53 @@ function PreviewPane() {
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="k-wide py-6">
         <ModuleSection
-          title="What gets injected"
-          desc="The exact steering block prepended to a run's system prompt, given the current always-docs, your pins, and any file the run touches."
+          title={t('What a run receives', 'Qué recibe un run')}
+          desc={t(
+            'The exact steering text placed at the start of a run, given the docs set to Always, your pins, and any file the run touches.',
+            'El texto exacto de steering que se pone al principio de un run, según los docs en Siempre, tus pins y cualquier archivo que el run toque.'
+          )}
         >
           {hasFileMatch && (
             <div className="mb-3">
-              <label className="block text-[11px] uppercase tracking-wide text-faint mb-1.5">
-                Simulate a run touching this file (tests fileMatch globs)
+              <label
+                htmlFor="steering-test-path"
+                className="block text-[11px] uppercase tracking-wide text-faint mb-1.5"
+              >
+                {t(
+                  'Pretend the run touches this file (tries your path patterns)',
+                  'Suponé que el run toca este archivo (prueba tus patrones de ruta)'
+                )}
               </label>
               <input
+                id="steering-test-path"
                 value={testPath}
                 onChange={(e) => setTestPath(e.target.value)}
-                placeholder="e.g. src/components/Button.tsx"
+                placeholder={t('e.g. src/components/Button.tsx', 'ej. src/components/Button.tsx')}
                 className="lib-input font-mono"
               />
             </div>
           )}
           {pins.length > 0 && (
             <Callout>
-              Pinned (force-included): {pins.map((p) => `#${p}`).join(', ')}
+              {t('Pinned — included in every run:', 'Fijados — incluidos en todos los runs:')}{' '}
+              {pins.map((p) => `#${p}`).join(', ')}
             </Callout>
           )}
         </ModuleSection>
 
         <div className="rounded-xl bg-ink-950 ring-1 ring-ink-800/40 px-5 py-4 min-h-[200px]">
           {loading ? (
-            <div className="text-[12px] text-faint">Composing…</div>
+            <div className="text-[12px] text-faint">{t('Working it out…', 'Calculando…')}</div>
           ) : preview ? (
             <pre className="text-[12px] text-dim whitespace-pre-wrap font-mono leading-relaxed">
               {preview}
             </pre>
           ) : (
             <div className="text-[12px] text-faint">
-              Nothing is injected for this scenario. Add an <span className="text-dim">always</span>{' '}
-              doc, pin a doc, or enter a matching file path above.
+              {t(
+                'A run gets no steering in this case. Set a doc to Always, pin one, or enter a file path that matches a pattern above.',
+                'En este caso un run no recibe steering. Poné un doc en Siempre, fijá uno, o ingresá arriba una ruta que coincida con un patrón.'
+              )}
             </div>
           )}
         </div>
@@ -619,10 +702,20 @@ function PreviewPane() {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** A labelled field. `group` = the children are buttons, so the caption must not be a <label>. */
+function Field({
+  label,
+  children,
+  group,
+}: {
+  label: string;
+  children: React.ReactNode;
+  group?: boolean;
+}) {
+  const Caption = group ? 'div' : 'label';
   return (
-    <div className="mb-4">
-      <label className="block text-[11px] uppercase tracking-wide text-faint mb-1.5">{label}</label>
+    <div className="mb-4" role={group ? 'group' : undefined} aria-label={group ? label : undefined}>
+      <Caption className="block text-[11px] uppercase tracking-wide text-faint mb-1.5">{label}</Caption>
       {children}
     </div>
   );

@@ -1,5 +1,6 @@
 import { GitBranch, PanelBottom } from 'lucide-react';
-import { useUi } from '../../stores/ui';
+import { useUi, SURFACE_LABEL } from '../../stores/ui';
+import { useT } from '../../lib/i18n';
 import { useGit } from '../../stores/git';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useWorkspace } from '../../stores/workspace';
@@ -8,14 +9,17 @@ import { cn } from '../../lib/cn';
 /**
  * The bottom edge: where you are in git, how much is uncommitted, what is
  * running, and what the editor area is showing. Every item is also the way to
- * the thing it names — the branch opens Changes, the run count opens the panel.
+ * the thing it names — the branch (the only branch control in the shell) opens
+ * the Repository panel, the change count opens Changes, the run count the panel.
  */
 export function StatusBar() {
   const branch = useGit((s) => s.branch);
   const changed = useGit((s) => s.files.length);
-  const showSide = useUi((s) => s.showSide);
-  const sideOpen = useUi((s) => s.sideOpen);
-  const sideView = useUi((s) => s.sideView);
+  const openSide = useUi((s) => s.openSide);
+  const openOverlay = useUi((s) => s.openOverlay);
+  const activeSpecId = useUi((s) => s.activeSpecId);
+  const specs = useWorkspace((s) => s.specs);
+  const t = useT();
   const panelOpen = useUi((s) => s.panelOpen);
   const togglePanel = useUi((s) => s.togglePanel);
   const tabs = useUi((s) => s.tabs);
@@ -34,19 +38,21 @@ export function StatusBar() {
       : root && tab.path.startsWith(`${root}/`)
         ? tab.path.slice(root.length + 1)
         : tab.path
-    : surface;
+    : surface === 'spec'
+      ? `${t(...SURFACE_LABEL.spec)} · ${specs.find((s) => s.id === activeSpecId)?.name ?? ''}`
+      : t(...SURFACE_LABEL[surface]);
 
-  // Don't close Changes when it is already the view on screen.
-  const openChanges = () => {
-    if (!(sideOpen && sideView === 'changes')) showSide('changes');
-  };
+  const openChanges = () => openSide('changes');
 
   return (
     <footer className="k-chrome flex items-center gap-4 h-7 px-3.5 shrink-0 text-[11.5px] text-faint">
       {branch && (
         <button
-          onClick={openChanges}
-          title="Open Changes"
+          onClick={() => openOverlay({ kind: 'repo' })}
+          title={t(
+            `Branch ${branch} — open Repository (branch, commit, pull requests)`,
+            `Branch ${branch} — abrir Repositorio (branch, commit, pull requests)`
+          )}
           className="flex items-center gap-1.5 font-mono hover:text-ink-50 max-w-[240px]"
         >
           <GitBranch size={12} className="shrink-0" />
@@ -54,8 +60,17 @@ export function StatusBar() {
         </button>
       )}
       {branch && (
-        <button onClick={openChanges} className="hover:text-ink-50 tabular-nums">
-          {changed === 0 ? 'No uncommitted changes' : `${changed} uncommitted ${changed === 1 ? 'change' : 'changes'}`}
+        <button
+          onClick={openChanges}
+          title={t('Open Changes in the side bar', 'Abrir Changes en el panel lateral')}
+          className="hover:text-ink-50 tabular-nums"
+        >
+          {changed === 0
+            ? t('No uncommitted changes', 'Sin cambios sin commitear')
+            : t(
+                `${changed} uncommitted ${changed === 1 ? 'change' : 'changes'}`,
+                `${changed} ${changed === 1 ? 'cambio' : 'cambios'} sin commitear`
+              )}
         </button>
       )}
       <span className="flex-1" />
@@ -64,7 +79,7 @@ export function StatusBar() {
       </span>
       <button
         onClick={togglePanel}
-        title="Toggle the runs panel (⌘⇧J)"
+        title={t('Show or hide the panel — Runs, Terminal, History (⌘⇧J)', 'Mostrar u ocultar el panel — Runs, Terminal, Historial (⌘⇧J)')}
         aria-pressed={panelOpen}
         className={cn('flex items-center gap-1.5 hover:text-ink-50', (panelOpen || running > 0) && 'text-ink-50')}
       >
@@ -73,7 +88,7 @@ export function StatusBar() {
         ) : (
           <PanelBottom size={12} />
         )}
-        <span className="tabular-nums">{running > 0 ? `${running} running` : 'Runs'}</span>
+        <span className="tabular-nums">{running > 0 ? `${running} ${t('running', 'corriendo')}` : t('Panel', 'Panel')}</span>
       </button>
     </footer>
   );

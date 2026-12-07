@@ -29,6 +29,59 @@ export const THEME_LABEL: Record<Theme, string> = {
   daylight: 'Daylight',
 };
 
+/**
+ * A few colours of each palette, for the picker in Library › Appearance — the
+ * one place a palette has to be shown while another is active, so it cannot
+ * come from the live CSS variables. Mirrors the values in styles.css.
+ */
+export const THEME_SWATCH: Record<
+  Theme,
+  { frame: string; panel: string; ink: string; accent: string; mark: string }
+> = {
+  brasa: {
+    frame: 'rgb(244 244 242)',
+    panel: 'rgb(255 255 255)',
+    ink: 'rgb(20 21 23)',
+    accent: 'rgb(20 21 23)',
+    mark: 'rgb(194 65 12)',
+  },
+  'brasa-dark': {
+    frame: 'rgb(14 14 15)',
+    panel: 'rgb(38 39 41)',
+    ink: 'rgb(242 242 240)',
+    accent: 'rgb(242 242 240)',
+    mark: 'rgb(255 138 92)',
+  },
+  signal: {
+    frame: 'rgb(26 26 26)',
+    panel: 'rgb(42 42 42)',
+    ink: 'rgb(250 250 250)',
+    accent: 'rgb(118 185 0)',
+    mark: 'rgb(155 107 255)',
+  },
+  abyss: {
+    frame: 'rgb(10 10 13)',
+    panel: 'rgb(32 32 40)',
+    ink: 'rgb(250 250 253)',
+    accent: 'rgb(139 122 249)',
+    mark: 'rgb(62 222 168)',
+  },
+  bioluminescent: {
+    frame: 'rgb(3 11 9)',
+    panel: 'rgb(18 41 32)',
+    ink: 'rgb(242 255 249)',
+    accent: 'rgb(38 219 205)',
+    mark: 'rgb(52 211 153)',
+  },
+  daylight: {
+    frame: 'rgb(233 231 227)',
+    panel: 'rgb(255 255 255)',
+    ink: 'rgb(17 15 24)',
+    accent: 'rgb(109 75 240)',
+    mark: 'rgb(21 128 61)',
+  },
+};
+
 const STORAGE_KEY = 'octo.theme';
 
 // `apply()` persists on every boot, so every existing install has a stored

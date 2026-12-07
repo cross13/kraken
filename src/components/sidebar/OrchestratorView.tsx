@@ -1,3 +1,4 @@
+import { ConfirmButton } from '../ConfirmButton';
 import { useEffect, useState } from 'react';
 import {
   Network,
@@ -22,6 +23,8 @@ import {
 import { OctoMark } from '../OctoMark';
 import { cn } from '../../lib/cn';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { useUi } from '../../stores/ui';
+import { useT } from '../../lib/i18n';
 import type { ActiveRun, FinishedRun, RunKind } from '../../../electron/shared/types';
 
 const KIND_META: Record<RunKind, { label: string; icon: React.ReactNode; cls: string }> = {
@@ -35,6 +38,8 @@ const KIND_META: Record<RunKind, { label: string; icon: React.ReactNode; cls: st
   hook: { label: 'Hook', icon: <Bot size={11} />, cls: 'bg-good/15 text-good' },
 };
 
+// Kind names are the run's own vocabulary (they are what History and the guides
+// call it), so they read the same in both languages.
 function kindMeta(kind?: RunKind) {
   return kind ? KIND_META[kind] : { label: 'Run', icon: <Bot size={11} />, cls: 'bg-ink-700 text-ink-200' };
 }
@@ -48,10 +53,11 @@ function fmtDuration(ms: number): string {
 }
 
 /**
- * Activity › Runs — the live fleet. This is a full surface, not a sidebar
- * panel: the running agents fill the width as an auto-fitting card grid and
- * the recent-activity log sits in a side rail once the window is wide enough
- * (it collapses under the grid on narrow windows).
+ * Panel › Runs — the live fleet, and the only place it is drawn. The running
+ * agents fill the width as an auto-fitting card grid and the recent-activity
+ * log sits in a side rail once the window is wide enough (it collapses under
+ * the grid on narrow windows). A finished row opens that run, like a History
+ * row does.
  */
 export function OrchestratorView() {
   const runs = useOrchestrator((s) => s.runs);
@@ -60,6 +66,8 @@ export function OrchestratorView() {
   const setMaxConcurrency = useOrchestrator((s) => s.setMaxConcurrency);
   const finishRun = useOrchestrator((s) => s.finishRun);
   const clearLog = useOrchestrator((s) => s.clearLog);
+  const openOverlay = useUi((s) => s.openOverlay);
+  const t = useT();
 
   const active = Object.values(runs)
     .filter((r) => r.status === 'running' || r.status === 'queued')
@@ -112,11 +120,14 @@ export function OrchestratorView() {
           <div className="min-w-0">
             <div className="text-[14px] font-semibold text-ink-50 leading-tight">
               {active.length === 0
-                ? 'Idle'
-                : `${active.length} agent${active.length === 1 ? '' : 's'} running`}
+                ? t('Idle', 'En reposo')
+                : t(
+                    `${active.length} agent${active.length === 1 ? '' : 's'} running`,
+                    `${active.length} agent${active.length === 1 ? '' : 's'} corriendo`
+                  )}
             </div>
             <div className="text-[11px] text-faint">
-              {active.length} / {maxConcurrency} slots in use
+              {active.length} / {maxConcurrency} {t('agents working at once', 'agentes trabajando a la vez')}
             </div>
           </div>
 
@@ -124,13 +135,18 @@ export function OrchestratorView() {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="text-right">
-              <div className="text-[11.5px] font-medium text-ink-200">Max parallel agents</div>
-              <div className="text-[10px] text-faint">Wave concurrency limit</div>
+              <div className="text-[11.5px] font-medium text-ink-200">
+                {t('Max parallel agents', 'Máximo de agents en paralelo')}
+              </div>
+              <div className="text-[10px] text-faint">
+                {t('Tasks of a wave at once', 'Tareas de una wave a la vez')}
+              </div>
             </div>
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => changeConcurrency(maxConcurrency - 1)}
                 disabled={maxConcurrency <= 1}
+                aria-label={t('Fewer parallel agents', 'Menos agents en paralelo')}
                 className="w-7 h-7 grid place-items-center rounded-md bg-ink-800 text-ink-200 hover:bg-ink-700 disabled:opacity-40"
               >
                 <Minus size={13} />
@@ -141,6 +157,7 @@ export function OrchestratorView() {
               <button
                 onClick={() => changeConcurrency(maxConcurrency + 1)}
                 disabled={maxConcurrency >= 8}
+                aria-label={t('More parallel agents', 'Más agents en paralelo')}
                 className="w-7 h-7 grid place-items-center rounded-md bg-ink-800 text-ink-200 hover:bg-ink-700 disabled:opacity-40"
               >
                 <Plus size={13} />
@@ -149,22 +166,29 @@ export function OrchestratorView() {
           </div>
 
           {active.length > 0 && (
-            <button
-              onClick={stopAll}
+            <ConfirmButton
+              onConfirm={stopAll}
+              detail={t(
+                `Stop all ${active.length} runs? Whatever they were writing stays half-done.`,
+                `¿Frenar los ${active.length} runs? Lo que estaban escribiendo queda a medio hacer.`
+              )}
+              confirmLabel={t('Yes, stop all', 'Sí, frenar todos')}
               className="shrink-0 text-[12px] flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bad/20 text-bad hover:bg-bad/30 transition"
             >
-              <Square size={11} /> Stop all
-            </button>
+              <Square size={11} /> {t('Stop all', 'Frenar todos')}
+            </ConfirmButton>
           )}
         </div>
 
         <div className="k-split">
           <section className="min-w-0">
-            <SectionLabel>Running</SectionLabel>
+            <SectionLabel>{t('Running', 'Corriendo')}</SectionLabel>
             {active.length === 0 ? (
               <p className="text-[12.5px] text-faint leading-relaxed max-w-prose">
-                No agents in flight. Run a task wave, draft a spec, or chat — live agents appear
-                here with the option to cancel.
+                {t(
+                  'Nothing is running. Run a task wave, draft a spec, or chat — live agents appear here with the option to cancel.',
+                  'No hay nada corriendo. Corré una wave de tareas, redactá un spec o chateá — los agents en vivo aparecen acá, con la opción de cancelarlos.'
+                )}
               </p>
             ) : (
               <div className="k-cards" style={{ ['--k-card' as string]: '300px' }}>
@@ -181,7 +205,8 @@ export function OrchestratorView() {
                 log.length > 0 ? (
                   <button
                     onClick={clearLog}
-                    title="Clear log"
+                    title={t('Clear this list', 'Limpiar esta lista')}
+                    aria-label={t('Clear this list', 'Limpiar esta lista')}
                     className="p-1 rounded-md text-faint hover:text-ink-100 hover:bg-elev transition"
                   >
                     <Trash2 size={12} />
@@ -189,16 +214,23 @@ export function OrchestratorView() {
                 ) : undefined
               }
             >
-              Recent activity
+              {t('Recent activity', 'Actividad reciente')}
             </SectionLabel>
             {log.length === 0 ? (
               <p className="text-[12px] text-faint leading-relaxed">
-                Finished agent runs are recorded here for the session.
+                {t(
+                  'Runs that finish in this session are listed here. Click one to open it.',
+                  'Los runs que terminan en esta sesión se listan acá. Hacé clic en uno para abrirlo.'
+                )}
               </p>
             ) : (
               <div className="space-y-0.5 rounded-xl bg-elev/30 ring-1 ring-ink-800/40 p-1.5">
                 {log.map((entry) => (
-                  <LogRow key={entry.requestId} entry={entry} />
+                  <LogRow
+                    key={entry.requestId}
+                    entry={entry}
+                    onOpen={() => openOverlay({ kind: 'run', runId: entry.requestId })}
+                  />
                 ))}
               </div>
             )}
@@ -225,6 +257,7 @@ function SectionLabel({
 }
 
 function RunCard({ run, onCancel }: { run: ActiveRun; onCancel: () => void }) {
+  const t = useT();
   const meta = kindMeta(run.kind);
   const elapsed = run.startedAt ? fmtDuration(Date.now() - run.startedAt) : null;
 
@@ -244,7 +277,8 @@ function RunCard({ run, onCancel }: { run: ActiveRun; onCancel: () => void }) {
         </span>
         <button
           onClick={onCancel}
-          title="Cancel this run"
+          title={t('Cancel this run', 'Cancelar este run')}
+          aria-label={t('Cancel this run', 'Cancelar este run')}
           className="text-faint hover:text-bad"
         >
           <X size={12} />
@@ -261,7 +295,8 @@ function RunCard({ run, onCancel }: { run: ActiveRun; onCancel: () => void }) {
   );
 }
 
-function LogRow({ entry }: { entry: FinishedRun }) {
+function LogRow({ entry, onOpen }: { entry: FinishedRun; onOpen: () => void }) {
+  const t = useT();
   const meta = kindMeta(entry.kind);
   const duration =
     entry.startedAt != null ? fmtDuration(entry.endedAt - entry.startedAt) : null;
@@ -275,7 +310,11 @@ function LogRow({ entry }: { entry: FinishedRun }) {
     );
 
   return (
-    <div className="flex items-start gap-2 px-2 py-1.5 rounded-md hover:bg-ink-800/40">
+    <button
+      onClick={onOpen}
+      title={t('Open this run', 'Abrir este run')}
+      className="w-full flex items-start gap-2 px-2 py-1.5 rounded-md text-left hover:bg-ink-800/40"
+    >
       <span className="mt-0.5 shrink-0">{statusIcon}</span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
@@ -291,6 +330,6 @@ function LogRow({ entry }: { entry: FinishedRun }) {
           {entry.title ?? entry.source}
         </div>
       </div>
-    </div>
+    </button>
   );
 }

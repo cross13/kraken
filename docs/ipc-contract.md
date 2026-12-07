@@ -57,7 +57,7 @@ no-op once the workspace is current.
 `review.md` and stamp `SpecMeta.review`; written directly, **not** through `writeFile`, so a saved
 review never fires `file-save-in-app` hooks.
 `advance` walks `requirements → plan → build → done`; `setPhase` can reopen a phase (Re-sync).
-`create`'s optional `brief` is the Home composer's text: it is stored on `SpecMeta` and quoted at
+`create`'s optional `brief` is the text typed on Home (or the ticket's content): it is stored on `SpecMeta` and quoted at
 the top of the seeded first document — creating a spec never starts a Claude run.
 `delete` permanently removes the on-disk spec folder **and** cascades every mirrored DB row
 (`spec_events`, `runs` + their `run_files`/`errors`, `hook_runs`). See
@@ -71,6 +71,15 @@ resolves with a **`SeedReport`** (`created` / `upgraded` / `kept`): it installs 
 edits is reported as `kept` and left alone. Same return shape for `steering.seedDefaults` and
 `hooks.seedDefaults`. See [`subsystems.md`](./subsystems.md) → Agents & Skills for how "never
 edited" is decided.
+
+`agents.delete(root, path)` → `agents:delete` removes one agent file; `skills.delete(root,
+skillMdPath)` → `skills:delete` removes the skill's whole directory, addressed by its `SKILL.md`.
+Both resolve `void` and **validate the path in the main process before touching anything**: the
+file must sit *directly* inside `<root>/.claude/{agents|skills}` or `~/.claude/{agents|skills}`
+(an agent must end in `.md`; a skill path must be `<skills dir>/<name>/SKILL.md`), otherwise the
+handler throws. A skill that is a **symlink** (installed by a skill manager) is unlinked, never
+followed — the target it points at is not ours to delete. A path that is already gone is a no-op.
+The renderer refreshes the workspace store afterwards.
 
 ### `steering`
 `list(root)`, `seedDefaults(root)` — project-context markdown in `.octo/steering/`.
@@ -101,6 +110,14 @@ MCP servers, encrypted with `safeStorage` like the API key. `plan({root, specId,
 an event into the exact `TicketAction[]` it would send, **without sending anything**;
 `apply({…, actions, eventId})` sends them in order, stops at the first failure, records the ticket
 key on `SpecMeta.ticket` after a create, and marks the event applied only when every call landed.
+`planCreate({root, providerId, draft: {title, description, kind}})` → `{action?, error?}` builds
+the **one** `TicketAction` that would file a ticket with no spec behind it (Home › *Create a
+ticket*), through the same adapters as a spec's `spec-created` event (`planTicketCreate`); with
+no action, `error` says what the tracker's config is missing. `create({root, providerId, action})`
+→ `{ok, key?, url?, error?, authRequired?}` sends it — two handlers for the same reason `plan` and
+`apply` are two. `tickets:create` refuses anything but a `create` capability whose `tool` is the
+one this tracker maps to create, because the action comes back from the renderer; the key and URL
+are read from the answer with `parseTicketRef`.
 `call({root, providerId, tool, args})` is the escape hatch for one-off tool calls.
 `listOpen({root, limit})` calls each enabled tracker's mapped `search` tool and returns the
 not-done tickets **per provider**, so one unreachable tracker never hides the others.
@@ -196,7 +213,7 @@ directory, and **throws while any run is active** so nothing writes a spec back 
 `listRuns`, `getRun`, `listRunFiles`, `runFileCounts`, `listSpecFiles`, `listErrors`, `stats`,
 `specRunStats`, `listSpecEvents`. Read-only queries over the SQLite mirror (`electron/db.ts`).
 `specRunStats(root)` returns per-spec run aggregates (`runs`, `errors`, `cancelled`,
-`total_duration_ms`, `last_run_at`) powering the Spec Manager analytics. See
+`total_duration_ms`, `last_run_at`) powering Activity › Analytics. See
 [`data-model.md`](./data-model.md).
 `fileAuthors(workspacePath)` → `FileAuthor[]`: for every file a run in this workspace wrote, the
 run that wrote it **last** (`run_id`, `spec_id`, `task_id`, `agent`, `kind`, `source`, `last_at`).
