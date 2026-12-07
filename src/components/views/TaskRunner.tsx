@@ -11,8 +11,22 @@ import {
   ArrowRight,
   AlertTriangle,
   ChevronDown,
+  Plus,
 } from 'lucide-react';
-import { parseTasks, isTaskRunnable, setTaskRepo, summarize, type ParsedTask } from '../../lib/tasks';
+import {
+  addTask,
+  cancelTask,
+  inPlanTasks,
+  nextTaskId,
+  parseTasks,
+  isTaskRunnable,
+  restoreTask,
+  setTaskRepo,
+  summarize,
+  type NewTask,
+  type ParsedTask,
+} from '../../lib/tasks';
+import { NewTaskForm } from '../build/NewTaskForm';
 import { runTarget } from '../../lib/repos';
 import { isMultiRepo, repoById, resolveForRepo } from '../../../electron/shared/repos';
 import { draftSpecDoc, firstStageFile } from '../../lib/specActions';
@@ -103,6 +117,8 @@ export function TaskRunner({
   /** The task the side panel is held on; null = it follows whatever is running. */
   const [pinId, setPinId] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  /** The new-task form takes the side panel's place while it is open. */
+  const [adding, setAdding] = useState(false);
 
   const push = useChat((s) => s.push);
   const appendDelta = useChat((s) => s.appendDelta);
@@ -598,6 +614,60 @@ export function TaskRunner({
     onReload();
   };
 
+  /**
+   * Edit the task list by hand — cancel, restore, add. Read from disk first: a
+   * run may have ticked a box since this screen last loaded, and writing the
+   * copy in memory would untick it. The same edit goes into the plan's
+   * `## Tasks`, so the plan keeps naming the work that is actually there.
+   */
+  const editTaskList = async (
+    edit: (tasks: string) => string | null,
+    opts: { reopen?: boolean } = {}
+  ): Promise<boolean> => {
+    if (!root) return false;
+    const fresh = await window.octo.specs.read(root, meta.id);
+    const before = fresh.files.tasks ?? tasksMd;
+    const after = edit(before);
+    if (after === null || after === before) return false;
+    await window.octo.specs.writeFile(root, meta.id, 'tasks', after);
+    const plan = fresh.files.plan;
+    if (plan) {
+      const nextPlan = inPlanTasks(plan, edit);
+      if (nextPlan !== plan) await window.octo.specs.writeFile(root, meta.id, 'plan', nextPlan);
+    }
+    // New work on a shipped spec puts it back in Build — otherwise the board
+    // would file a spec with an open task under "delivered".
+    if (opts.reopen && meta.phase === 'done') await window.octo.specs.setPhase(root, meta.id, 'build');
+    onReload();
+    return true;
+  };
+
+  const cancelTaskLine = async (task: ParsedTask) => {
+    if (runningTaskIds.has(task.id)) return;
+    if (pinId === task.id) setPinId(null);
+    await editTaskList((md) => cancelTask(md, task.id));
+  };
+
+  const restoreTaskLine = (id: string) => editTaskList((md) => restoreTask(md, id), { reopen: true });
+
+  /** Resolves with what went wrong, or null. */
+  const addTaskLine = async (input: NewTask): Promise<string | null> => {
+    let id: string | null = null;
+    const ok = await editTaskList(
+      (md) => {
+        // The first pass (tasks.md) picks the id; the plan's copy reuses it.
+        const res = addTask(md, id ? { ...input, id } : input);
+        if (res && !id) id = res.id;
+        return res?.md ?? null;
+      },
+      { reopen: true }
+    );
+    if (!ok || !id) return t('Could not add the task — that wave is no longer in tasks.md.', 'No se pudo agregar la tarea — esa wave ya no está en tasks.md.');
+    setAdding(false);
+    setPinId(id);
+    return null;
+  };
+
   const cancelRefine = () => {
     setRefiningTaskId(null);
     setRefineFeedback('');
@@ -1030,6 +1100,17 @@ export function TaskRunner({
               </button>
             )}
 
+            <button
+              onClick={() => setAdding(true)}
+              title={t(
+                'Add a task to the plan by hand — it is written to tasks.md and the plan, not started',
+                'Agregar una tarea al plan a mano — se escribe en tasks.md y en el plan, no se arranca'
+              )}
+              className="text-[12px] flex items-center gap-1 px-3 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
+            >
+              <Plus size={12} /> {t('New task', 'Nueva tarea')}
+            </button>
+
             {/* More — the ways to run that are not Run all, and how many agents
                 may work at once. */}
             <div className="relative">
@@ -1193,7 +1274,8 @@ export function TaskRunner({
 
       {/* The plan as a connected flow, beside the task it is pointed at. */}
       <div className="flex-1 min-h-0 flex flex-col xl:flex-row gap-3 p-3">
-        <div className="flex-1 min-h-[280px] min-w-0">
+        <div className="flex-1 min-h-[280px] min-w-0 flex flex-col gap-2">
+          <div className="flex-1 min-h-0">
           <TaskFlow
             groups={groups}
             views={views}
@@ -1209,8 +1291,44 @@ export function TaskRunner({
             onStop={stopTask}
             onRunWave={runWave}
           />
+          </div>
+          {doc.cancelled.length > 0 && (
+            <ul
+              aria-label={t('Cancelled tasks', 'Tareas canceladas')}
+              className="shrink-0 max-h-28 overflow-y-auto rounded-lg bg-card px-3 py-2 space-y-1"
+            >
+              <li className="text-[11px] uppercase tracking-wider text-faint">
+                {t('Cancelled', 'Canceladas')} · {doc.cancelled.length}
+              </li>
+              {doc.cancelled.map((c) => (
+                <li key={c.id} className="flex items-baseline gap-2 text-[12px]">
+                  <span className="font-mono text-dim shrink-0">{c.id}</span>
+                  <span className="flex-1 min-w-0 truncate text-faint line-through" title={c.description}>
+                    {c.description}
+                  </span>
+                  <button
+                    onClick={() => void restoreTaskLine(c.id)}
+                    className="shrink-0 text-[11.5px] text-dim hover:text-ink-50 underline-offset-2 hover:underline"
+                  >
+                    {t('Restore', 'Restaurar')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-        {focusTask && (
+        {adding ? (
+          <div className="shrink-0 min-h-0 max-h-[60%] xl:max-h-none xl:w-[clamp(300px,26vw,380px)]">
+            <NewTaskForm
+              doc={doc}
+              nextId={nextTaskId(tasksMd)}
+              agents={[...new Set(allAgents.map((a) => a.name))].sort()}
+              repoChoices={multi ? repos.map((r) => r.id) : []}
+              onAdd={addTaskLine}
+              onClose={() => setAdding(false)}
+            />
+          </div>
+        ) : focusTask && (
           <div className="shrink-0 min-h-0 max-h-[45%] xl:max-h-none xl:w-[clamp(300px,26vw,380px)]">
             <TaskFocus
               task={focusTask}
@@ -1224,6 +1342,7 @@ export function TaskRunner({
               repoChoices={multi ? repos.map((r) => r.id) : []}
               onSetRepo={(id) => void setRepo(focusTask, id)}
               onReworkStart={() => startRefine(focusTask, 'rework')}
+              onCancelTask={() => cancelTaskLine(focusTask)}
               onFollow={() => setPinId(null)}
               onInspect={() => setInspectId(focusTask.id)}
               onRun={() => runTask(focusTask)}

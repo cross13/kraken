@@ -12,7 +12,7 @@ check: spec
 
 Pasás de un `requirements.md` redactado a un `plan.md` aprobado y un `tasks.md` derivado de él, decidiendo vos lo abierto en vez de dejar que Claude adivine.
 
-El encabezado del spec tiene una sola fila de pasos — **Requirements · Clarify · Plan · Build · Ship**. Un paso terminado muestra un tilde y se puede volver a abrir; uno al que todavía no llegaste está en gris, y su tooltip dice qué lo habilita.
+El encabezado del spec tiene una sola fila de pasos — **Requirements · Clarify · Plan · Build · Ship**. Un paso terminado muestra un tilde y se puede volver a abrir; uno al que todavía no llegaste se ve atenuado y su tooltip dice qué lo habilita; igual se abre, sobre una pantalla que ofrece mover el spec ahí a mano.
 
 1. Leé los requirements. Un documento redactado se abre en **Review**, que agrupa cada criterio bajo la user story que responde y marca los que no están en forma EARS (la oración `WHEN … THE SYSTEM SHALL …`) o no se pueden verificar. **Editar** es el markdown en sí; `⌘E` alterna entre los dos, y **Leer** abre el documento a pantalla completa.
 2. Mirá la izquierda de la barra de aprobación, abajo. Si dice **N problemas de formato**, tocá **mostrar**. Lo marcado `arreglable` tiene una sola respuesta correcta, y **Mejorar con Claude ▾ › Arreglar formato** se lo pasa a Claude como revisión; lo marcado `criterio` lo decidís vos.

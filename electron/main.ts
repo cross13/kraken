@@ -1747,7 +1747,11 @@ async function advanceSpec(root: string, id: string) {
   return meta;
 }
 
-/** Set a spec to an explicit phase (used by Re-sync to reopen a completed phase). */
+/**
+ * Set a spec to an explicit phase — back (reopen) or forward (skip a gate). A
+ * deliberate manual move: it records the event but fires **no hooks**, unlike
+ * `advanceSpec`.
+ */
 async function setSpecPhase(root: string, id: string, phase: SpecPhase) {
   const specPath = path.join(root, '.octo', 'specs', id);
   const metaPath = path.join(specPath, 'spec.json');
@@ -1757,6 +1761,21 @@ async function setSpecPhase(root: string, id: string, phase: SpecPhase) {
   meta.phase = phase;
   meta.updatedAt = new Date().toISOString();
   meta.path = specPath;
+  // A phase can be reached by hand without passing its gate (the spec's
+  // *Move to* menu), so the document that gate would have created is created
+  // here too — same rules as `advanceSpec`. Nothing existing is overwritten.
+  const reaches = (p: SpecPhase) => order.indexOf(phase) >= order.indexOf(p);
+  if (reaches('plan') && !existsSync(path.join(specPath, 'plan.md'))) {
+    await fs.writeFile(path.join(specPath, 'plan.md'), '', 'utf8');
+  }
+  if (reaches('build') && !existsSync(path.join(specPath, 'tasks.md'))) {
+    const planMd = await fs.readFile(path.join(specPath, 'plan.md'), 'utf8').catch(() => '');
+    await fs.writeFile(
+      path.join(specPath, 'tasks.md'),
+      tasksDocFromPlan(meta.name, planMd) ?? tasksTemplate(meta.name),
+      'utf8'
+    );
+  }
   await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
   try {
     upsertSpec(root, meta);

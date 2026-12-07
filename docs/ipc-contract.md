@@ -61,7 +61,9 @@ no-op once the workspace is current.
 `readReview(root, id, repoId?)` / `saveReview({root, id, markdown, stamp, repoId?})` read and write the spec's
 `review.md` (`review-<repoId>.md` for a named repository) and stamp `SpecMeta.review`; written directly, **not** through `writeFile`, so a saved
 review never fires `file-save-in-app` hooks.
-`advance` walks `requirements → plan → build → done`; `setPhase` can reopen a phase (Re-sync).
+`advance` walks `requirements → plan → build → done` and fires the spec hooks; `setPhase` sets any
+phase by hand, back or forward — it creates `plan.md` / `tasks.md` when the phase reached needs
+one that is missing (same rules as `advance`), records the event and fires **no** hook.
 `create`'s optional `brief` is the text typed on Home (or the ticket's content): it is stored on `SpecMeta` and quoted at
 the top of the seeded first document — creating a spec never starts a Claude run.
 `delete` permanently removes the on-disk spec folder **and** cascades every mirrored DB row

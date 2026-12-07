@@ -241,7 +241,7 @@ export function checkTasks(md: string, repoIds?: string[]): FormatReport {
     });
 
   const doc = parseTasks(md);
-  if (!doc.tasks.length)
+  if (!doc.tasks.length && !doc.cancelled.length)
     out.push({
       code: 'no-tasks',
       fixable: true,
@@ -262,7 +262,10 @@ export function checkTasks(md: string, repoIds?: string[]): FormatReport {
 
   const unknownDeps = [
     ...new Set(
-      doc.tasks.flatMap((t) => t.dependencies.filter((d) => !doc.tasks.some((x) => x.id === d)))
+      // A cancelled task is a known id: depending on it blocks nothing.
+      doc.tasks.flatMap((t) =>
+        t.dependencies.filter((d) => ![...doc.tasks, ...doc.cancelled].some((x) => x.id === d))
+      )
     ),
   ];
   if (unknownDeps.length)

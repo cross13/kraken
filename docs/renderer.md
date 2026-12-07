@@ -722,7 +722,7 @@ yet is disabled with a tooltip saying what unlocks it; Ship shows ✓ once `meta
 `Step` is **local to `SpecFlow`**, derived from `ui.specStage` plus its own `planTab` / `buildTab`
 state — the store's `SpecStage` type is unchanged, so `openSpec(id, stage)` callers did not move.
 `⋯` holds *Check spec against the code* (the `spec-doctor` audit; it opens the Assistant so the
-result is seen), *Find open decisions*, *Reopen Build* and *Delete spec*; it sits in the header so
+result is seen), *Find open decisions*, **Move this spec to** (Requirements · Plan · Build · Shipped — `moveTo` → `specs:set-phase`, any direction, no run and no hook) and *Delete spec*; it sits in the header so
 it is reachable on Clarify, Build and Ship, where there is no toolbar.
 
 **Toolbar** — rendered only while a document is on screen (`docKey`): the view switch, **Read**,
@@ -872,6 +872,26 @@ retarget the task to another repository.
 
 A multi-repo workspace adds one more thing to this panel: a task with no repository tag (or an
 unknown one) shows one chip per repository, and picking one writes the tag (`setTaskRepo`).
+
+### Cancelling and adding tasks by hand (`lib/tasks.ts` + `build/NewTaskForm.tsx`)
+
+Build edits the task list without a Claude run. All three are pure text edits in `lib/tasks.ts`,
+applied by `editTaskList` in `TaskRunner`, which **reads `tasks.md` from disk first** (a run may
+have ticked a box since the screen loaded) and mirrors the same edit into the plan's `## Tasks`
+through `inPlanTasks`, so the plan keeps naming the work that is there.
+
+- **Cancel task** (task panel, for a task neither done nor running; confirmed in place) →
+  `cancelTask` turns the box into `- [-] T3: …`. No other parser in the app accepts that box, so
+  everywhere else the task is simply gone: it is not counted, nothing waits for it, and a spec
+  whose remaining tasks are all ticked advances to `done` as usual. `parseTasks` returns these
+  lines apart, in `doc.cancelled`, and Build lists them under the flow with **Restore**
+  (`restoreTask`). A cancelled id is still a known id to the format check and is never reused.
+- **New task** (toolbar) opens `NewTaskForm` in the side panel's place: description, wave (an
+  existing one or a new one after the last), optional `@agent`, optional *waits for* ids, and —
+  in a multi-repo workspace — the repository, required. It shows the literal line before writing
+  it (`taskLine`), `addTask` appends it to the wave with the next free id (`nextTaskId`), and the
+  task is selected, **not started**. Adding or restoring on a shipped spec sets its phase back to
+  `build`.
 
 ### Committing (`components/CommitBox.tsx`)
 

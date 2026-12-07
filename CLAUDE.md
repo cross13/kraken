@@ -250,7 +250,7 @@ results arrive through `claude.onEvent(handler)`.
   `hasBundledLibrary` (Octo's format skills by name, not "any agent"). **Spec** (`SpecFlow`) is
   one continuous guided flow in four rows: a **header** with the spec name and one ordered **step
   row — Requirements · Clarify · Plan · Build · Ship** (done = ✓ and clickable, current filled,
-  unreached disabled with the reason) plus the `⋯` menu; a **toolbar** only while a document is on
+  unreached dimmed with the reason — it still opens, onto a screen offering *Move the spec to … now*) plus the `⋯` menu, whose **Move this spec to** puts the spec in any phase by hand (back reopens, forward skips the gates; no document rewritten, no run, no hook — `specs:set-phase`); Ship opens from Build onward; a **toolbar** only while a document is on
   screen — **Edit | Review**, **Read**, *Improve with Claude ▾*, the aside toggle; the document;
   and the **gate bar**. Review is the default once a document has content (re-resolved when its
   draft finishes), Edit when it is empty; ⌘E toggles, double-click edits. Review on plan.md puts
@@ -483,7 +483,10 @@ each running task has its own Stop. Per-task agent specialization via `- [ ] T1 
 primary CTA) runs all waves autonomously, waiting for blocking hooks between waves. A task that
 cannot be done as written is changed with **Change the task** (`reworkTask`): one documents-only
 run rewrites its line in `tasks.md` / `plan.md` and records a Critical Decision — *Refine* stays the
-re-run of a finished task. A task run
+re-run of a finished task. The list is also edited by hand with no run: **New task** (`NewTaskForm`,
+`addTask`) appends a line to a wave, **Cancel task** marks one `- [-] T3` (`cancelTask` — every
+other parser skips that box, so the task stops counting and blocking) and **Restore** brings it
+back; each edit is mirrored into the plan's `## Tasks` (`inPlanTasks`). A task run
 that deviates from the plan appends `### Critical Decision — T3: …` to `plan.md`'s
 `## Critical Decisions`, so the plan never drifts from the code. When the last
 task completes the spec **auto-advances to `done` and the Ship step opens** (auto-generated

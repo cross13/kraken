@@ -502,7 +502,7 @@ three documents cost ≈14k tokens per task on a real spec (56.7k characters →
   later visit to Build starts nothing.
 - When the last task completes the spec **auto-advances to `done`** and the flow lands on the
   **Ship** step (auto-generated summary beside a numbered Branch → Commit → Code review → Pull
-  request → Tracker stepper). `specs:set-phase` reopens a phase (*Reopen Build*); a reopened spec
+  request → Tracker stepper). `specs:set-phase` puts a spec in any phase by hand (the `⋯` menu's *Move this spec to*, *Reopen Build*) — back or forward, creating the document a skipped gate would have, firing no hook; a reopened spec
   with every box still ticked does not auto-advance again. The **Check spec against the code**
   action routes to `spec-doctor`.
 - **A failure is visible where it happened.** `finishRun(id, 'error', message)` keeps the message

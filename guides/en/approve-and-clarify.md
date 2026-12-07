@@ -12,7 +12,7 @@ check: spec
 
 You go from a drafted `requirements.md` to an approved `plan.md` and a `tasks.md` derived from it, deciding the open questions yourself instead of letting Claude guess.
 
-The spec's header has one row of steps — **Requirements · Clarify · Plan · Build · Ship**. A finished step shows a check and can be reopened; a step you have not reached is greyed out, and its tooltip says what unlocks it.
+The spec's header has one row of steps — **Requirements · Clarify · Plan · Build · Ship**. A finished step shows a check and can be reopened; a step you have not reached is dimmed and its tooltip says what unlocks it; it still opens, onto a screen that offers to move the spec there by hand.
 
 1. Read the requirements. A drafted document opens in **Review**, which groups each criterion under the user story it answers and flags criteria that are not in EARS form (the `WHEN … THE SYSTEM SHALL …` sentence shape) or cannot be tested. **Edit** is the markdown itself; `⌘E` switches between the two, and **Read** opens the document full screen.
 2. Look at the left of the gate bar at the bottom. If it says **N format issues**, press **show**. Items tagged `fixable` have one correct answer, and **Improve with Claude ▾ › Fix format** hands them over as a revision; `judgement` items are yours.

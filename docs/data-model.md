@@ -102,6 +102,10 @@ In a multi-repo workspace every task also names its repository, in brackets afte
 `- [ ] T1 [api] @backend-expert: Add GET /health`. The tag (`[a-z0-9][a-z0-9._-]*`, so `[WIP]` is
 not one) becomes `ParsedTask.repo` and is kept out of `description`. `setTaskRepo` writes it.
 
+A task cancelled from Build keeps its line with `-` in the box: `- [-] T3: …`. Only
+`parseTasks` reads it (into `ParsedTasksDoc.cancelled`); every other reader of task lines matches
+`[ xX]` and so skips it. The same mark is written into the plan's `## Tasks`.
+
 The line parser tolerates markdown emphasis the model sometimes adds around the id
 (`- [ ] **T1**: …`, `__T1__`, fully-bold lines) — the markers are stripped so the id, `@agent`,
 and description still resolve. The drafting prompt and `spec-planner` agent also instruct the

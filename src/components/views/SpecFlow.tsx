@@ -347,7 +347,8 @@ export function SpecFlow({ specId }: { specId: string }) {
         ? planTab === 'clarify'
           ? 'clarify'
           : 'plan'
-        : shipReady && buildTab === 'ship'
+        : // Ship opens before the last task too: it says what is still open.
+          phaseIdx >= 2 && buildTab === 'ship'
           ? 'ship'
           : 'build';
 
@@ -397,11 +398,8 @@ export function SpecFlow({ specId }: { specId: string }) {
       key: 'ship',
       label: 'Ship',
       done: !!meta.prUrl,
-      reachable: shipReady,
-      locked: t(
-        'Ship unlocks when every task in Build is complete',
-        'Ship se habilita cuando todas las tareas de Build están completas'
-      ),
+      reachable: phaseIdx >= 2,
+      locked: t('Approve the Plan to unlock Build and Ship', 'Aprobá el Plan para habilitar Build y Ship'),
     },
   ];
 
@@ -451,6 +449,25 @@ export function SpecFlow({ specId }: { specId: string }) {
     await refreshAll();
     setBuildTab('tasks');
     setStage('build');
+  };
+
+  /**
+   * Put the spec in any phase by hand — forward past a gate or back to reopen
+   * one. Documents are never rewritten; a phase reached this way gets the file
+   * its gate would have created (main does that), and no hook fires.
+   */
+  const moveTo = async (phase: SpecPhase) => {
+    if (phase === meta.phase) return;
+    const updated = await window.octo.specs.setPhase(root, specId, phase);
+    setMeta(updated);
+    await load();
+    await refreshAll();
+    if (phase === 'requirements') goStep('requirements');
+    else if (phase === 'plan') goStep('plan');
+    else if (phase === 'build') {
+      setBuildTab('tasks');
+      setStage('build');
+    } else goStep('ship');
   };
 
   // Ask Claude which decisions are still open, then take the user to where they
@@ -670,20 +687,48 @@ export function SpecFlow({ specId }: { specId: string }) {
                     }}
                   />
                 )}
-                {meta.phase === 'done' && (
-                  <MenuItem
-                    icon={<RotateCcw size={13} />}
-                    label={t('Reopen Build', 'Reabrir Build')}
-                    hint={t(
-                      'Back to the task board, to change or re-run tasks.',
-                      'Vuelve al tablero de tareas, para cambiar o volver a ejecutar tareas.'
+                <div role="group" aria-label={t('Move this spec to', 'Mover este spec a')} className="my-1 py-1 border-y border-ink-50/[0.06]">
+                  <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] uppercase tracking-wider text-faint">
+                    {t('Move this spec to', 'Mover este spec a')}
+                  </div>
+                  {(
+                    [
+                      ['requirements', firstLabel, t('Reopen the first document. Later ones are kept.', 'Reabre el primer documento. Los posteriores se conservan.')],
+                      ['plan', 'Plan', t('The plan is open for approval again.', 'El plan vuelve a estar abierto para aprobar.')],
+                      ['build', 'Build', t('The task board. tasks.md is created from the plan if missing.', 'El tablero de tareas. tasks.md se crea desde el plan si falta.')],
+                      ['done', t('Shipped', 'Entregado'), t('Marks it done and opens Ship, whatever the tasks say.', 'Lo marca terminado y abre Ship, digan lo que digan las tareas.')],
+                    ] as [SpecPhase, string, string][]
+                  ).map(([phase, label, hint], i) => {
+                    const here = meta.phase === phase;
+                    return (
+                      <MenuItem
+                        key={phase}
+                        icon={
+                          here ? (
+                            <Check size={13} />
+                          ) : i < phaseIdx ? (
+                            <RotateCcw size={13} />
+                          ) : (
+                            <ArrowRight size={13} />
+                          )
+                        }
+                        label={here ? `${label} · ${t('it is here', 'está acá')}` : label}
+                        hint={here ? undefined : hint}
+                        disabled={here}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          void moveTo(phase);
+                        }}
+                      />
+                    );
+                  })}
+                  <p className="px-2.5 pt-1 pb-0.5 text-[11px] leading-snug text-faint">
+                    {t(
+                      'By hand: no document is rewritten, no run starts, no hook fires.',
+                      'A mano: no se reescribe ningún documento, no arranca ninguna corrida, no se dispara ningún hook.'
                     )}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      void reopenTasks();
-                    }}
-                  />
-                )}
+                  </p>
+                </div>
                 <MenuItem
                   icon={<Trash2 size={13} />}
                   label={t('Delete spec…', 'Borrar spec…')}
@@ -710,6 +755,23 @@ export function SpecFlow({ specId }: { specId: string }) {
                 ? approveFirst
                 : t('Approve the Plan to unlock Build', 'Aprobá el Plan para habilitar Build')
             }
+            consequence={
+              stage === 'build'
+                ? extractTasksSection(files.plan ?? '')
+                  ? t(
+                      'tasks.md is derived from the plan as it is now. Nothing is approved for you and no hook fires.',
+                      'tasks.md se deriva del plan tal como está ahora. No se aprueba nada por vos y no se dispara ningún hook.'
+                    )
+                  : t(
+                      'The plan has no ## Tasks section, so Build starts from a placeholder task list — replace it under Edit tasks.md or with New task.',
+                      'El plan no tiene una sección ## Tasks, así que Build arranca con una lista de ejemplo — reemplazala en Editar tasks.md o con Nueva tarea.'
+                    )
+                : t(
+                    `${firstLabel} stays as it is, unapproved. No run is started and no hook fires.`,
+                    `${firstLabel} queda como está, sin aprobar. No se inicia ninguna corrida ni se dispara ningún hook.`
+                  )
+            }
+            onMove={() => void moveTo(stage === 'build' ? 'build' : 'plan')}
           />
         ) : step === 'ship' ? (
           <ShipView meta={meta} onReopen={reopenTasks} />
@@ -825,8 +887,9 @@ interface StepItem {
 
 /**
  * The spec's steps as one ordered row: a done step shows ✓ and can be revisited,
- * the current one reads as a raised pill, and a step not reached yet is disabled
- * with a tooltip saying what unlocks it.
+ * the current one reads as a raised pill, and a step not reached yet is dimmed
+ * with a tooltip saying what unlocks it — it still opens, onto a screen that
+ * offers to move the spec there by hand.
  */
 function StepRow({
   steps,
@@ -842,13 +905,14 @@ function StepRow({
     <nav aria-label={t('Spec steps', 'Pasos del spec')} className="flex items-center gap-1 min-w-0">
       {steps.map((s, i) => {
         const viewing = s.key === current;
-        const title = s.reachable ? (s.hint ?? `${t('Open', 'Abrir')} ${s.label}`) : s.locked;
+        const title = s.reachable
+          ? (s.hint ?? `${t('Open', 'Abrir')} ${s.label}`)
+          : `${s.locked} — ${t('open it to move the spec here anyway', 'abrilo para mover el spec acá igual')}`;
         return (
           // The tooltip lives on a wrapper: a disabled button swallows hover.
           <span key={s.key} title={title} className="shrink-0">
             <button
               type="button"
-              disabled={!s.reachable}
               aria-current={viewing ? 'step' : undefined}
               onClick={() => onNavigate(s.key)}
               className={cn(
@@ -857,7 +921,7 @@ function StepRow({
                   ? 'bg-elev text-ink-50 ring-1 ring-ink-50/[0.08]'
                   : s.reachable
                     ? 'text-dim hover:bg-ink-50/[0.05] hover:text-ink-100'
-                    : 'text-ink-600 cursor-not-allowed'
+                    : 'text-ink-600 hover:text-dim'
               )}
             >
               <span
@@ -1689,7 +1753,18 @@ function DocBody({
   );
 }
 
-function LockedStage({ label, hint }: { label: string; hint: string }) {
+function LockedStage({
+  label,
+  hint,
+  consequence,
+  onMove,
+}: {
+  label: string;
+  hint: string;
+  /** what moving here by hand does and does not do */
+  consequence: string;
+  onMove: () => void;
+}) {
   const t = useT();
   return (
     <div className="h-full grid place-items-center px-6">
@@ -1698,9 +1773,17 @@ function LockedStage({ label, hint }: { label: string; hint: string }) {
           <Check size={20} />
         </div>
         <h3 className="text-sm font-semibold text-ink-100 mb-1">
-          {t(`${label} is locked`, `${label} está bloqueado`)}
+          {t(`The spec has not reached ${label}`, `El spec todavía no llegó a ${label}`)}
         </h3>
         <p className="text-[12px] text-ink-400 leading-relaxed">{hint}</p>
+        <button
+          type="button"
+          onClick={onMove}
+          className="mt-4 inline-flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
+        >
+          <ArrowRight size={12} /> {t(`Move the spec to ${label} now`, `Mover el spec a ${label} ahora`)}
+        </button>
+        <p className="mt-2 text-[11.5px] text-faint leading-relaxed">{consequence}</p>
       </div>
     </div>
   );
@@ -1711,21 +1794,24 @@ function MenuItem({
   label,
   hint,
   danger,
+  disabled,
   onClick,
 }: {
   icon: React.ReactNode;
   label: string;
   hint?: string;
   danger?: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       role="menuitem"
       onClick={onClick}
+      disabled={disabled}
       className={cn(
-        'w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition',
-        danger ? 'text-bad hover:bg-bad/10' : 'text-ink-100 hover:bg-ink-50/[0.06]'
+        'w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition disabled:cursor-default',
+        disabled ? 'text-dim' : danger ? 'text-bad hover:bg-bad/10' : 'text-ink-100 hover:bg-ink-50/[0.06]'
       )}
     >
       <span className={cn('mt-0.5', danger ? 'text-bad' : 'text-faint')}>{icon}</span>

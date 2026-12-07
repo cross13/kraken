@@ -1,6 +1,7 @@
+import { ConfirmButton } from '../ConfirmButton';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import gsap from 'gsap';
-import { AlertTriangle, Maximize2, Play, RotateCcw, Square, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Maximize2, Play, RotateCcw, Square, Wand2, X, Ban } from 'lucide-react';
 import type { ParsedTask } from '../../lib/tasks';
 import { cn } from '../../lib/cn';
 import { isMod } from '../../lib/shortcut';
@@ -501,6 +502,7 @@ export function TaskFocus({
   repoChoices = [],
   onSetRepo,
   onReworkStart,
+  onCancelTask,
   onFollow,
   onInspect,
   onRun,
@@ -524,6 +526,8 @@ export function TaskFocus({
   repoChoices?: string[];
   onSetRepo?: (repoId: string) => void;
   onReworkStart?: () => void;
+  /** take the task out of the work — offered while it is neither done nor running */
+  onCancelTask?: () => void | Promise<void>;
   onFollow: () => void;
   onInspect: () => void;
   onRun: () => void;
@@ -667,6 +671,20 @@ export function TaskFocus({
           >
             <Wand2 size={11} /> {t('Change the task', 'Cambiar la tarea')}
           </button>
+        )}
+        {state !== 'done' && state !== 'running' && !refining && onCancelTask && (
+          <ConfirmButton
+            onConfirm={onCancelTask}
+            stack
+            confirmLabel={t('Yes, cancel it', 'Sí, cancelarla')}
+            detail={t(
+              `Cancel ${task.id}? It leaves the flow and nothing waits for it any more. Its line stays in tasks.md marked [-], and you can restore it from the list under the flow.`,
+              `¿Cancelar ${task.id}? Sale del flow y ya nada la espera. Su línea queda en tasks.md marcada [-], y la podés restaurar desde la lista debajo del flow.`
+            )}
+            className={quiet}
+          >
+            <Ban size={11} /> {t('Cancel task', 'Cancelar tarea')}
+          </ConfirmButton>
         )}
         <button
           onClick={onInspect}

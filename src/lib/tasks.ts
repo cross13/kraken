@@ -26,6 +26,12 @@ export interface ParsedWave {
 export interface ParsedTasksDoc {
   tasks: ParsedTask[];
   waves: ParsedWave[];
+  /**
+   * Tasks taken out of the work — `- [-] T3: …`. Kept apart on purpose: every
+   * consumer of `tasks` (the scheduler, the counts, the briefs) goes on as if
+   * the line were not there, and only Build lists them, to restore one.
+   */
+  cancelled: ParsedTask[];
 }
 
 // H2 through H4: `tasksTemplate` writes `## Wave 1`, while a tasks.md derived
@@ -42,9 +48,15 @@ const waveRegex = /^#{2,4}\s*Wave\s+(\d+)\s*(?:\(([^)]*)\))?/i;
 const taskRegex =
   /^(\s*)-\s*\[(\s|x|X)\]\s*[*_]*\s*(T\d+)\s*[*_]*\s*(?:\[([a-z0-9][a-z0-9._-]*)\]\s*)?(?:@([\w-]+)\s*)?(?:\[([a-z0-9][a-z0-9._-]*)\]\s*)?[*_]*\s*[:.\-]?\s*[*_]*\s*(.*)$/;
 
+// A cancelled task: the same line with `-` in the box. No other parser in the
+// app (plan section, zen, tickets, main) accepts that box, so to all of them
+// the task is simply gone — it blocks nothing and counts for nothing.
+const CANCELLED_BOX = /^(\s*-\s*)\[-\]/;
+
 export function parseTasks(md: string): ParsedTasksDoc {
   const lines = md.split('\n');
   const tasks: ParsedTask[] = [];
+  const cancelled: ParsedTask[] = [];
   const waves: ParsedWave[] = [];
   let currentWaveNum = 1;
   let currentLabel = 'Wave 1';
@@ -63,7 +75,8 @@ export function parseTasks(md: string): ParsedTasksDoc {
       waves.push({ num: currentWaveNum, label: currentLabel, dependencies: currentDeps });
       continue;
     }
-    const tm = line.match(taskRegex);
+    const isCancelled = CANCELLED_BOX.test(line);
+    const tm = (isCancelled ? line.replace(CANCELLED_BOX, '$1[ ]') : line).match(taskRegex);
     if (tm) {
       const id = tm[3];
       const repo = tm[4] ?? tm[6];
@@ -73,7 +86,7 @@ export function parseTasks(md: string): ParsedTasksDoc {
       const inlineDeps = Array.from(inline.matchAll(/depends?\s+on\s+([T0-9,\s]+)/gi)).flatMap(
         (m) => Array.from(m[1].matchAll(/T\d+/g)).map((x) => x[0])
       );
-      tasks.push({
+      (isCancelled ? cancelled : tasks).push({
         id,
         // Drop emphasis runs that wrap the whole description (e.g. `**build it**`)
         // so the rendered text is clean; inner emphasis is left untouched.
@@ -96,7 +109,7 @@ export function parseTasks(md: string): ParsedTasksDoc {
     }
   }
 
-  return { tasks, waves };
+  return { tasks, waves, cancelled };
 }
 
 /**
@@ -194,4 +207,119 @@ export function setTaskRepo(md: string, lineIndex: number, repoId: string): stri
     return `${id} [${repoId}]${agent ? ` ${agent}` : ''}`;
   });
   return lines.join('\n');
+}
+
+// ---------- editing the list by hand: cancel, restore, add ----------
+//
+// Deterministic text edits — no Claude run. Each also applies to a plan's
+// `## Tasks` section (`inPlanTasks`), so the plan keeps naming the same work.
+
+/** Take an unticked task out of the work. A ticked one is history and stays. */
+export function cancelTask(md: string, id: string): string {
+  const t = parseTasks(md).tasks.find((x) => x.id === id && !x.done);
+  if (!t) return md;
+  const lines = md.split('\n');
+  lines[t.lineIndex] = lines[t.lineIndex].replace(/^(\s*-\s*)\[\s\]/, '$1[-]');
+  return lines.join('\n');
+}
+
+/** Put a cancelled task back, unticked. */
+export function restoreTask(md: string, id: string): string {
+  const t = parseTasks(md).cancelled.find((x) => x.id === id);
+  if (!t) return md;
+  const lines = md.split('\n');
+  lines[t.lineIndex] = lines[t.lineIndex].replace(CANCELLED_BOX, '$1[ ]');
+  return lines.join('\n');
+}
+
+/** The next free id — cancelled tasks keep theirs, so run records never collide. */
+export function nextTaskId(md: string): string {
+  const doc = parseTasks(md);
+  const max = [...doc.tasks, ...doc.cancelled].reduce((m, t) => Math.max(m, parseInt(t.id.slice(1), 10) || 0), 0);
+  return `T${max + 1}`;
+}
+
+export interface NewTask {
+  description: string;
+  /** an existing wave's number, or `'new'` for one after the last */
+  wave: number | 'new';
+  agent?: string;
+  repo?: string;
+  dependsOn?: string[];
+  /** use this id instead of the next free one — to mirror an edit into the plan */
+  id?: string;
+}
+
+/** One task line, in the shape every parser reads. */
+export function taskLine(id: string, t: Omit<NewTask, 'wave' | 'id'>): string {
+  const text = t.description.replace(/\s+/g, ' ').trim();
+  const deps = (t.dependsOn ?? []).filter((d) => /^T\d+$/.test(d) && d !== id);
+  return (
+    `- [ ] ${id}` +
+    (t.repo ? ` [${t.repo}]` : '') +
+    (t.agent ? ` @${t.agent}` : '') +
+    `: ${text}` +
+    (deps.length ? ` (depends on ${deps.join(', ')})` : '')
+  );
+}
+
+/**
+ * Add a task at the end of a wave, or in a new wave after the last one.
+ * Returns `null` when the wave asked for is not in the document.
+ */
+export function addTask(md: string, input: NewTask): { md: string; id: string; wave: number } | null {
+  const id = input.id ?? nextTaskId(md);
+  const line = taskLine(id, input);
+  const lines = md.split('\n');
+  const heads = lines
+    .map((l, i) => ({ i, m: l.match(waveRegex), hashes: l.match(/^#+/)?.[0] ?? '##' }))
+    .filter((h) => h.m)
+    .map((h) => ({ i: h.i, num: parseInt(h.m![1], 10), hashes: h.hashes }));
+
+  if (input.wave === 'new' || heads.length === 0) {
+    const num = heads.length ? Math.max(...heads.map((h) => h.num)) + 1 : 1;
+    const hashes = heads[heads.length - 1]?.hashes ?? '##';
+    const body = md.replace(/\s+$/, '');
+    return { md: `${body}${body ? '\n\n' : ''}${hashes} Wave ${num}\n${line}\n`, id, wave: num };
+  }
+
+  const at = heads.findIndex((h) => h.num === input.wave);
+  if (at === -1) return null;
+  // The wave's block runs to the next heading of any kind (or the end).
+  let end = lines.length;
+  for (let i = heads[at].i + 1; i < lines.length; i++) {
+    if (/^#{1,6}\s/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  // After its last list item (indented continuation lines included), else under the heading.
+  let after = heads[at].i;
+  for (let i = heads[at].i + 1; i < end; i++) if (lines[i].trim()) after = i;
+  lines.splice(after + 1, 0, line);
+  return { md: lines.join('\n'), id, wave: heads[at].num };
+}
+
+/**
+ * Apply a task-list edit to a plan's `## Tasks` section only, leaving the rest
+ * of the plan byte-for-byte. Returns the plan unchanged when it has no such
+ * section or the edit does not apply there.
+ */
+export function inPlanTasks(planMd: string, edit: (section: string) => string | null): string {
+  const lines = planMd.split('\n');
+  const start = lines.findIndex((l) => /^##\s+tasks\b/i.test(l.trim()));
+  if (start === -1) return planMd;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s+/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  const section = lines.slice(start + 1, end).join('\n');
+  const next = edit(section);
+  if (next === null || next === section) return planMd;
+  // Keep the blank line that separated the section from the next heading.
+  const tail = end < lines.length && !/\n\s*$/.test(next) ? '\n' : '';
+  return [...lines.slice(0, start + 1), next + tail, ...lines.slice(end)].join('\n');
 }

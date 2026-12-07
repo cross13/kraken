@@ -15,10 +15,18 @@ Un spec que llegó a **done** no queda congelado. Cuando el código se aleja de 
 
 1. Abrí el spec. Los pasos anteriores se pueden abrir desde la fila de pasos en cualquier momento; su barra de aprobación muestra **Continuar** en vez de Aprobar, porque ese gate ya se pasó, y las ediciones se guardan como siempre.
 2. Decidí qué tiene que hacer Build. Agregá líneas de tareas, o destildá las que hay que rehacer, en **Editar tasks.md** dentro del paso Build. Podés hacerlo antes o después de reabrir: un spec reabierto con todas las tareas todavía tildadas se queda en Build y ofrece **Todo completo — abrir Ship** en vez de avanzar solo.
-3. Elegí **Reabrir Build** en el menú **Más acciones** (`⋯`, en el extremo derecho del encabezado del spec). El spec vuelve a Build y caés en el tablero de tareas.
+3. Abrí el menú **Más acciones** (`⋯`, en el extremo derecho del encabezado del spec) y, en **Mover este spec a**, elegí **Build**. El spec vuelve a Build y caés en el tablero de tareas. **Reabrir Build** en Ship hace lo mismo.
 4. Corré las tareas. Cuando termina la última, el spec avanza a done otra vez y abre **Ship**. El `summary.md` anterior se conserva; regeneralo ahí para cubrir el trabajo nuevo.
 
-Desde la app solo se puede reabrir Build. Para volver sobre los requirements o el plan, editalos en el lugar.
+## Mové un spec a cualquier etapa
+
+**Mover este spec a** lista las cuatro etapas — **Requirements**, **Plan**, **Build** y **Entregado** — y en cuál está el spec. Elegí cualquiera, hacia atrás o hacia adelante:
+
+- **Hacia atrás** reabre esa etapa: su barra de aprobación vuelve a mostrar **Aprobar**. Los documentos posteriores se conservan como están.
+- **Hacia adelante** saltea los gates intermedios. No se aprueba nada por vos: los documentos quedan como están escritos, y una etapa alcanzada así recibe el archivo que su gate habría creado (`tasks.md` se deriva del `## Tasks` del plan, o arranca con una lista de ejemplo cuando el plan no tiene).
+- **Entregado** marca el spec como terminado y abre Ship, digan lo que digan las casillas de las tareas.
+
+Un movimiento hecho a mano no reescribe ningún documento, no arranca ninguna corrida de Claude y no dispara ningún hook. La fila de pasos da el mismo control: un paso al que el spec no llegó se ve atenuado pero se abre, sobre una pantalla con **Mover el spec a … ahora**. **Ship** se puede abrir apenas el spec está en Build, para commitear o abrir un pull request con lo que hay hasta el momento.
 
 ## Mirá quién corre este paso
 
