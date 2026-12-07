@@ -1,3 +1,4 @@
+import { WorkspaceRepos } from '../WorkspaceRepos';
 import { ConfirmButton } from '../ConfirmButton';
 import { useEffect, useState } from 'react';
 import {
@@ -498,6 +499,15 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
               {root ? t('Open another folder…', 'Abrir otra carpeta…') : t('Open a folder…', 'Abrir una carpeta…')}
             </button>
           </div>
+
+          {root && (
+            <div className="mt-3">
+              <div className="text-[10px] uppercase tracking-wider text-ink-400 mb-1">
+                {t('Repositories in this workspace', 'Repositorios de este workspace')}
+              </div>
+              <WorkspaceRepos />
+            </div>
+          )}
 
           {recents.filter((p) => p !== root).length > 0 && (
             <div className="mt-2">

@@ -1,3 +1,5 @@
+import { useGit } from '../../stores/git';
+import { IMPLICIT_REPO_ID, specRepoState } from '../../../electron/shared/repos';
 import { useEffect, useState } from 'react';
 import { FileSearch, Loader2, AlertCircle } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
@@ -37,9 +39,12 @@ export function CodeReviewPanel({
   primary = false,
   refreshKey,
   onState,
+  repoId,
 }: {
   meta: SpecMeta;
   specRel: string;
+  /** review this repository's branch — a multi-repo workspace has one review per repository */
+  repoId?: string;
   /** no card and no heading — the caller (a Ship step) already frames it */
   bare?: boolean;
   /** filled action — only where the review is the one thing left to do */
@@ -49,10 +54,13 @@ export function CodeReviewPanel({
   onState?: (s: ReviewStepState) => void;
 }) {
   const t = useT();
+  // `root` holds the spec (and its review file); `gitRoot` is the repository read.
   const root = useWorkspace((s) => s.root)!;
+  const gitRoot = useGit((s) => s.repos[repoId ?? IMPLICIT_REPO_ID]?.path) ?? root;
+  const st = specRepoState(meta, repoId);
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const [review, setReview] = useState<CodeReview | null>(null);
-  const [reviewedHead, setReviewedHead] = useState<string | null>(meta.review?.sha ?? null);
+  const [reviewedHead, setReviewedHead] = useState<string | null>(st.review?.sha ?? null);
   const [head, setHead] = useState<string | null>(null);
   const [running, setRunning] = useState<string | null>(null);
   const [live, setLive] = useState('');
@@ -61,32 +69,32 @@ export function CodeReviewPanel({
   useEffect(() => {
     let alive = true;
     window.octo.specs
-      .readReview(root, meta.id)
+      .readReview(root, meta.id, repoId)
       .then((md) => {
         if (!alive || !md) return;
-        setReview(parseReview(md, `branch:${meta.branch ?? ''}`));
+        setReview(parseReview(md, `branch:${st.branch ?? ''}`));
         setReviewedHead(reviewHeadFromMarkdown(md));
       })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [root, meta.id, meta.branch]);
+  }, [root, meta.id, st.branch, repoId]);
 
   useEffect(() => {
     let alive = true;
     window.octo.git
-      .branchDiff({ cwd: root })
+      .branchDiff({ cwd: gitRoot })
       .then((d) => alive && setHead(d.head))
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [root, meta.branch, refreshKey]);
+  }, [gitRoot, st.branch, refreshKey]);
 
   const start = async () => {
     setError(null);
-    const diff = await window.octo.git.branchDiff({ cwd: root });
+    const diff = await window.octo.git.branchDiff({ cwd: gitRoot });
     if (!diff.ok)
       return setError(diff.error ?? t('Could not read the branch diff.', 'No se pudo leer el diff del branch.'));
     if (!diff.patch.trim())
@@ -99,8 +107,9 @@ export function CodeReviewPanel({
     setHead(diff.head);
     setLive('');
     const run = runReview({
-      target: `branch:${meta.branch ?? diff.head ?? ''}`,
-      title: `Code review · ${meta.name}`,
+      target: `branch:${st.branch ?? diff.head ?? ''}`,
+      title: `Code review · ${meta.name}${repoId ? ` · ${repoId}` : ''}`,
+      repoId,
       prompt: localReviewPrompt(meta, diff, specRel),
       specId: meta.id,
       onDelta: setLive,
@@ -120,6 +129,7 @@ export function CodeReviewPanel({
     await window.octo.specs.saveReview({
       root,
       id: meta.id,
+      repoId,
       markdown: reviewToMarkdown(result, diff.head),
       stamp: { at: result.createdAt, sha: diff.head ?? '', counts: reviewCounts(result.findings) },
     });

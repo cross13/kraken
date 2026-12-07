@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CaseSensitive, Regex } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
+import { isMultiRepo } from '../../../electron/shared/repos';
 import { useUi } from '../../stores/ui';
 import { SidebarHeader, SidebarEmpty } from '../SidebarShell';
 import { cn } from '../../lib/cn';
@@ -15,9 +16,13 @@ import type { WorkspaceSearch } from '../../../electron/shared/types';
  */
 export function SearchView() {
   const root = useWorkspace((s) => s.root);
+  // Search runs through git, once per repository of the workspace.
+  const repos = useWorkspace((s) => s.repos);
+  const multi = isMultiRepo(repos);
   const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
   const openFile = useUi((s) => s.openFile);
   const t = useT();
+  const t0 = t;
   const input = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState('');
@@ -45,9 +50,34 @@ export function SearchView() {
     }
     let cancelled = false;
     setBusy(true);
+    const targets = multi
+      ? repos.filter((r) => r.isGit && !r.missing).map((r) => ({ id: r.id, path: r.path }))
+      : [{ id: '', path: root }];
     const t = setTimeout(() => {
-      window.octo.git
-        .search({ cwd: root, query, caseSensitive, regex })
+      Promise.all(
+        targets.map((r) =>
+          window.octo.git
+            .search({ cwd: r.path, query, caseSensitive, regex })
+            .then((res) => ({ r, res }))
+        )
+      )
+        .then((all): WorkspaceSearch => {
+          const ok = all.filter((x) => x.res.ok);
+          // A hit is listed as `<repo>/<path>` and opened by its place on disk.
+          const matches = ok.flatMap(({ r, res }) =>
+            res.matches.map((m) => ({
+              ...m,
+              path: r.id ? `${r.id}/${m.path}` : m.path,
+              abs: `${r.path}/${m.path}`,
+            }))
+          );
+          return {
+            ok: ok.length > 0,
+            matches,
+            truncated: all.some((x) => x.res.truncated),
+            error: ok.length ? undefined : (all[0]?.res.error ?? t0('Search needs a git repository.', 'La búsqueda necesita un repositorio git.')),
+          };
+        })
         .then((r) => {
           if (!cancelled) setResult(r);
         })
@@ -62,7 +92,11 @@ export function SearchView() {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [root, query, caseSensitive, regex]);
+  }, [root, repos, multi, query, caseSensitive, regex]);
+
+  // Where each listed path is on disk (a multi-repo hit is not under the workspace folder).
+  const absOf = (path: string, m: WorkspaceSearch['matches'][number]) =>
+    (m as { abs?: string }).abs ?? `${root}/${path}`;
 
   const groups = useMemo(() => {
     const by = new Map<string, WorkspaceSearch['matches']>();
@@ -131,7 +165,7 @@ export function SearchView() {
             {groups.map(([path, list]) => (
               <section key={path} className="px-1.5 pb-1.5">
                 <button
-                  onClick={() => openFile(`${root}/${path}`, list[0].line)}
+                  onClick={() => openFile(absOf(path, list[0]), list[0].line)}
                   title={path}
                   className="w-full flex items-center gap-2 px-2 py-1 text-left hover:bg-ink-50/[0.04] rounded-md"
                 >
@@ -141,7 +175,7 @@ export function SearchView() {
                 {list.map((m, i) => (
                   <button
                     key={`${m.line}:${i}`}
-                    onClick={() => openFile(`${root}/${path}`, m.line)}
+                    onClick={() => openFile(absOf(path, m), m.line)}
                     className="w-full flex items-baseline gap-2 pl-4 pr-2 py-0.5 text-left rounded-md hover:bg-ink-50/[0.04]"
                   >
                     <span className="w-8 text-right font-mono text-[11px] text-ink-600 tabular-nums shrink-0">

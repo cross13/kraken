@@ -1,8 +1,9 @@
 import { ChevronRight, ChevronDown, File, Folder, FolderOpen, RefreshCw, Palette } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi, tabId, SIDE_LABEL } from '../../stores/ui';
-import { useGit, statusLetter } from '../../stores/git';
+import { useDirChanged, useFileChange, statusLetter } from '../../stores/git';
+import { isMultiRepo } from '../../../electron/shared/repos';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
 import { SidebarHeader, SidebarButton, SidebarEmpty } from '../SidebarShell';
@@ -16,6 +17,10 @@ import type { DirEntry } from '../../../electron/shared/types';
 export function ExplorerView() {
   const root = useWorkspace((s) => s.root);
   const tree = useWorkspace((s) => s.tree);
+  // Repositories of the workspace that live somewhere else on disk get a root of their own.
+  const repos = useWorkspace((s) => s.repos);
+  const repoTrees = useWorkspace((s) => s.repoTrees);
+  const outside = isMultiRepo(repos) ? repos.filter((r) => r.external && !r.missing) : [];
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
   const openLibrary = useUi((s) => s.openLibrary);
@@ -61,6 +66,13 @@ export function ExplorerView() {
             {tree.map((entry) => (
               <TreeNode key={entry.path} entry={entry} depth={0} />
             ))}
+            {outside.map((r) => (
+              <TreeNode
+                key={r.path}
+                entry={{ name: r.id, path: r.path, type: 'dir', children: repoTrees[r.id] ?? [] }}
+                depth={0}
+              />
+            ))}
           </div>
         )}
       </div>
@@ -74,16 +86,15 @@ function TreeNode({ entry, depth }: { entry: DirEntry; depth: number }) {
   const openFile = useUi((s) => s.openFile);
   const t = useT();
   const active = useUi((s) => s.activeTabId === tabId('file', entry.path));
-  const root = useWorkspace((s) => s.root);
-  const changed = useGit((s) => s.files);
-  const rel = root && entry.path.startsWith(`${root}/`) ? entry.path.slice(root.length + 1) : null;
   // A folder is marked when anything under it changed; a file with its letter.
-  const mark = useMemo(() => {
-    if (!rel) return null;
-    if (entry.type === 'dir') return changed.some((f) => f.path.startsWith(`${rel}/`)) ? 'dir' : null;
-    const f = changed.find((c) => c.path === rel);
-    return f ? statusLetter(f) : null;
-  }, [changed, rel, entry.type]);
+  // Both are asked of whichever repository holds the path.
+  const dirChanged = useDirChanged(entry.path);
+  const { change } = useFileChange(entry.type === 'file' ? entry.path : null);
+  const mark = entry.type === 'dir' ? (dirChanged ? 'dir' : null) : change ? statusLetter(change) : null;
+  // A folder that is one of the workspace's repositories says so.
+  const repoId = useWorkspace((s) =>
+    entry.type === 'dir' && isMultiRepo(s.repos) ? s.repos.find((r) => r.path === entry.path)?.id : undefined
+  );
 
   if (entry.type === 'dir') {
     return (
@@ -96,6 +107,14 @@ function TreeNode({ entry, depth }: { entry: DirEntry; depth: number }) {
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           {open ? <FolderOpen size={13} className="text-accent" /> : <Folder size={13} className="text-ink-300" />}
           <span className="flex-1 truncate text-left">{entry.name}</span>
+          {repoId && (
+            <span
+              title={t(`Repository "${repoId}" of this workspace — ${entry.path}`, `Repositorio "${repoId}" de este workspace — ${entry.path}`)}
+              className="shrink-0 px-1 rounded bg-elev font-mono text-[10.5px] text-dim"
+            >
+              {repoId === entry.name ? 'repo' : repoId}
+            </span>
+          )}
           {mark && <span title={t('Contains changes', 'Tiene cambios')} className="w-1.5 h-1.5 rounded-full bg-ink-400 shrink-0" />}
         </button>
         {open && entry.children?.map((c) => <TreeNode key={c.path} entry={c} depth={depth + 1} />)}

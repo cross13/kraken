@@ -11,7 +11,7 @@ import { useT } from '../../lib/i18n';
 import { Markdown } from '../Markdown';
 import { markdownHeadings } from '../shell/MarkdownOutline';
 import { useWorkspace } from '../../stores/workspace';
-import { useGit } from '../../stores/git';
+import { useFileChange } from '../../stores/git';
 
 /**
  * How a markdown file is shown. `split` is the default: a README is read far
@@ -67,10 +67,8 @@ export function FileViewer({
   const installLanguage = useSyntax((s) => s.installLanguage);
   const openLibrary = useUi((s) => s.openLibrary);
   const openDiff = useUi((s) => s.openDiff);
-  const root = useWorkspace((s) => s.root);
-  const rel = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null;
   // Re-read when git says this file moved, so an agent's edit shows up live.
-  const change = useGit((s) => (rel ? s.files.find((f) => f.path === rel) : undefined));
+  const { repoId: fileRepo, rel, change } = useFileChange(path);
   const stamp = change ? `${change.status}:${change.added ?? ''}:${change.deleted ?? ''}:${change.mtime ?? ''}` : '';
 
   const isMarkdown = /\.(md|mdx|markdown)$/i.test(path);
@@ -214,7 +212,7 @@ export function FileViewer({
           )}
           {rel && change && (
             <button
-              onClick={() => openDiff(rel)}
+              onClick={() => openDiff(rel, fileRepo)}
               title={t("Open this file's diff against HEAD", 'Abrir el diff de este archivo contra HEAD')}
               className="flex items-center gap-1.5 h-7 px-2 rounded-lg bg-elev text-[12px] text-dim hover:text-ink-50"
             >

@@ -9,6 +9,14 @@ import {
   screen,
 } from 'electron';
 import { fileURLToPath } from 'node:url';
+import { IMPLICIT_REPO_ID, isMultiRepo, repoById, repoForPath, resolveForRepo, specRepoPatch } from './shared/repos.js';
+import {
+  addWorkspaceRepo,
+  detectRepos,
+  listWorkspaceRepos,
+  removeWorkspaceRepo,
+  setWorkspaceRepoRole,
+} from './workspaceRepos.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -50,6 +58,7 @@ import {
   ghListPullRequests,
   ghCreatePullRequest,
   ghMergePullRequest,
+  ghEditPullRequestBody,
   ghListBranches,
   ghGetPullRequest,
   ghPullRequestFiles,
@@ -104,6 +113,10 @@ import type {
   SpecKind,
   SpecPhase,
   SteeringFile,
+  SpecRepoState,
+  CheckpointRestore,
+  ClaudeStreamPayload,
+  WorkspaceRepo,
   SteeringInclusion,
   SteeringWriteInput,
   HookConfig,
@@ -521,6 +534,24 @@ function registerIpc() {
   // What the on-open upgrade pass changed, so the renderer can say so once.
   ipcMain.handle('workspace:seed-upgrade', (_e, root: string) => upgradeSeededLibrary(root));
   ipcMain.handle('workspace:list-tree', (_e, root: string) => listTree(root));
+  // The repositories this workspace is made of (`.octo/workspace.json`).
+  ipcMain.handle('workspace:repos', (_e, root: string) => listWorkspaceRepos(root));
+  ipcMain.handle('workspace:detect-repos', (_e, root: string) => detectRepos(root));
+  ipcMain.handle('workspace:pick-repo', async () => {
+    const res = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    return res.canceled ? null : (res.filePaths[0] ?? null);
+  });
+  ipcMain.handle(
+    'workspace:add-repo',
+    (_e, args: { root: string; path: string; id?: string; role?: string }) =>
+      addWorkspaceRepo(args.root, args)
+  );
+  ipcMain.handle('workspace:remove-repo', (_e, args: { root: string; id: string }) =>
+    removeWorkspaceRepo(args.root, args.id)
+  );
+  ipcMain.handle('workspace:set-repo-role', (_e, args: { root: string; id: string; role: string }) =>
+    setWorkspaceRepoRole(args.root, args.id, args.role)
+  );
 
   ipcMain.handle('specs:list', (_e, root: string) => listSpecs(root));
   ipcMain.handle(
@@ -547,26 +578,29 @@ function registerIpc() {
   // The code review lives beside the spec but is not a phase document: it is
   // written here, not through `writeSpecFile`, so saving one never fires the
   // file-save-in-app hooks and never shows up as a phase file.
-  ipcMain.handle('specs:read-review', async (_e, root: string, id: string) => {
-    const fp = path.join(root, '.octo', 'specs', id, 'review.md');
+  ipcMain.handle('specs:read-review', async (_e, root: string, id: string, repoId?: string) => {
+    const fp = path.join(root, '.octo', 'specs', id, reviewFile(repoId));
     return existsSync(fp) ? fs.readFile(fp, 'utf8') : null;
   });
   ipcMain.handle(
     'specs:save-review',
-    async (_e, args: { root: string; id: string; markdown: string; stamp: SpecReviewStamp }) => {
+    async (
+      _e,
+      args: { root: string; id: string; markdown: string; stamp: SpecReviewStamp; repoId?: string }
+    ) => {
       const dir = path.join(args.root, '.octo', 'specs', args.id);
       if (!existsSync(dir)) throw new Error(`Spec ${args.id} not found.`);
-      await fs.writeFile(path.join(dir, 'review.md'), args.markdown, 'utf8');
-      return patchSpecMeta(args.root, args.id, { review: args.stamp });
+      await fs.writeFile(path.join(dir, reviewFile(args.repoId)), args.markdown, 'utf8');
+      return patchSpecRepo(args.root, args.id, { specRoot: args.root, repoId: args.repoId }, { review: args.stamp });
     }
   );
 
-  ipcMain.handle('skills:list', (_e, root: string) => listSkills(root));
+  ipcMain.handle('skills:list', (_e, root: string) => listSkills(root, { all: true }));
   ipcMain.handle('skills:read', (_e, p: string) => fs.readFile(p, 'utf8'));
   ipcMain.handle('skills:create-default', (_e, root: string) => seedDefaultSkills(root));
   ipcMain.handle('skills:delete', (_e, root: string, p: string) => deleteSkill(root, p));
 
-  ipcMain.handle('agents:list', (_e, root: string) => listAgents(root));
+  ipcMain.handle('agents:list', (_e, root: string) => listAgents(root, { all: true }));
   ipcMain.handle('agents:read', (_e, p: string) => fs.readFile(p, 'utf8'));
   ipcMain.handle('agents:create-default', (_e, root: string) => seedDefaultAgents(root));
   ipcMain.handle('agents:delete', (_e, root: string, p: string) => deleteAgent(root, p));
@@ -936,21 +970,59 @@ function registerIpc() {
     gitRevertHunk(args.cwd, args.path, args.hunk)
   );
   // Checkpoints: the working tree as it was before a run.
-  const checkpointFiles = (cwd: string, runId: string): string[] => {
+  // `cwd` here is the workspace folder; the repositories are resolved from it,
+  // so a run that worked inside one of several is restored where it ran.
+  const checkpointPlan = (root: string, runId: string) => {
+    const repos = listWorkspaceRepos(root);
+    const multi = isMultiRepo(repos);
     const run = getRun(runId);
-    if (!run) return [];
-    const rels = listFilesWrittenSince(cwd, run.started_at).map((p) =>
-      p.startsWith(`${cwd}/`) ? p.slice(cwd.length + 1) : p
-    );
-    return [...new Set(rels)].filter((p) => !path.isAbsolute(p)).sort();
+    const byRepo = new Map<string, { repo: WorkspaceRepo; rels: Set<string>; has: boolean; at?: string }>();
+    for (const repo of repos) {
+      const info = repo.missing ? { exists: false as const } : gitCheckpointInfo(repo.path, runId);
+      byRepo.set(repo.id, { repo, rels: new Set(), has: info.exists, at: info.exists ? info.at : undefined });
+    }
+    const orphans: string[] = [];
+    for (const p of run ? listFilesWrittenSince(root, run.started_at) : []) {
+      const hit = path.isAbsolute(p) ? repoForPath(repos, p) : multi ? null : { repo: repos[0], rel: p };
+      if (hit && hit.rel) byRepo.get(hit.repo.id)!.rels.add(hit.rel);
+      else if (multi) orphans.push(p);
+    }
+    const show = (repo: WorkspaceRepo, rel: string) => (multi ? `${repo.id}/${rel}` : rel);
+    return { groups: [...byRepo.values()], orphans, show };
   };
   ipcMain.handle('git:checkpoint-info', (_e, args: { cwd: string; runId: string }) => {
-    const info = gitCheckpointInfo(args.cwd, args.runId);
-    return { ...info, files: info.exists ? checkpointFiles(args.cwd, args.runId) : [] };
+    const plan = checkpointPlan(args.cwd, args.runId);
+    const held = plan.groups.filter((g) => g.has);
+    if (!held.length) return { exists: false, files: [] };
+    return {
+      exists: true,
+      at: held[0].at,
+      files: held.flatMap((g) => [...g.rels].sort().map((rel) => plan.show(g.repo, rel))),
+    };
   });
-  ipcMain.handle('git:checkpoint-restore', (_e, args: { cwd: string; runId: string }) =>
-    gitCheckpointRestore(args.cwd, args.runId, checkpointFiles(args.cwd, args.runId))
-  );
+  ipcMain.handle('git:checkpoint-restore', (_e, args: { cwd: string; runId: string }) => {
+    const plan = checkpointPlan(args.cwd, args.runId);
+    const out: CheckpointRestore = { ok: false, restored: [], removed: [], skipped: [] };
+    if (!plan.groups.some((g) => g.has)) return { ...out, error: 'This run has no checkpoint.' };
+    const errors: string[] = [];
+    for (const g of plan.groups) {
+      const rels = [...g.rels].sort();
+      if (!g.has) {
+        // Written by a later run in a repository this run never snapshotted.
+        out.skipped.push(...rels.map((rel) => ({ path: plan.show(g.repo, rel), reason: `no checkpoint in ${g.repo.name}` })));
+        continue;
+      }
+      const res = gitCheckpointRestore(g.repo.path, args.runId, rels);
+      if (!res.ok && res.error) errors.push(res.error);
+      out.restored.push(...res.restored.map((rel) => plan.show(g.repo, rel)));
+      out.removed.push(...res.removed.map((rel) => plan.show(g.repo, rel)));
+      out.skipped.push(...res.skipped.map((k) => ({ path: plan.show(g.repo, k.path), reason: k.reason })));
+    }
+    out.skipped.push(...plan.orphans.map((p) => ({ path: p, reason: 'outside every repository, so it was never in a checkpoint' })));
+    return errors.length && !out.restored.length && !out.removed.length
+      ? { ...out, error: errors[0] }
+      : { ...out, ok: true };
+  });
   ipcMain.handle(
     'git:search',
     (_e, args: { cwd: string; query: string; caseSensitive?: boolean; regex?: boolean }) =>
@@ -983,11 +1055,14 @@ function registerIpc() {
   ipcMain.handle('git:list-branches', (_e, cwd: string) => gitListBranches(cwd));
   ipcMain.handle(
     'git:checkout',
-    async (_e, args: { workspacePath: string; specId?: string; branch: string }) => {
+    async (
+      _e,
+      args: { workspacePath: string; specId?: string; branch: string; specRoot?: string; repoId?: string }
+    ) => {
       const res = gitCheckoutBranch(args.workspacePath, args.branch);
       if (res.ok && args.specId) {
         try {
-          patchSpecMeta(args.workspacePath, args.specId, { branch: res.branch });
+          patchSpecRepo(args.workspacePath, args.specId, args, { branch: res.branch });
         } catch {
           // non-fatal
         }
@@ -999,12 +1074,19 @@ function registerIpc() {
     'git:create-branch',
     async (
       _e,
-      args: { workspacePath: string; specId?: string; branch: string; fromMain?: boolean }
+      args: {
+        workspacePath: string;
+        specId?: string;
+        branch: string;
+        fromMain?: boolean;
+        specRoot?: string;
+        repoId?: string;
+      }
     ) => {
       const res = gitCreateBranch(args.workspacePath, args.branch, args.fromMain);
       if (res.ok && args.specId) {
         try {
-          patchSpecMeta(args.workspacePath, args.specId, { branch: res.branch });
+          patchSpecRepo(args.workspacePath, args.specId, args, { branch: res.branch });
         } catch {
           // non-fatal
         }
@@ -1022,6 +1104,8 @@ function registerIpc() {
         message: string;
         push?: boolean;
         stageAll?: boolean;
+        specRoot?: string;
+        repoId?: string;
       }
     ) => {
       const res = gitCommitPush(args.workspacePath, args.message, {
@@ -1030,7 +1114,7 @@ function registerIpc() {
       });
       if (res.ok && args.specId) {
         try {
-          patchSpecMeta(args.workspacePath, args.specId, {
+          patchSpecRepo(args.workspacePath, args.specId, args, {
             committedAt: new Date().toISOString(),
             lastCommitHash: res.commitHash,
             lastCommitPushed: res.pushed,
@@ -1091,6 +1175,8 @@ function registerIpc() {
         head?: string;
         draft?: boolean;
         push?: boolean;
+        specRoot?: string;
+        repoId?: string;
       }
     ) => {
       const repo = resolveRepo(args.cwd);
@@ -1121,7 +1207,7 @@ function registerIpc() {
       });
       if (res.ok && res.data && args.specId) {
         try {
-          patchSpecMeta(args.cwd, args.specId, {
+          patchSpecRepo(args.cwd, args.specId, args, {
             prNumber: res.data.number,
             prUrl: res.data.url,
             prState: res.data.merged ? 'merged' : res.data.state,
@@ -1142,6 +1228,8 @@ function registerIpc() {
         specId?: string;
         number: number;
         method?: 'merge' | 'squash' | 'rebase';
+        specRoot?: string;
+        repoId?: string;
       }
     ) => {
       const repo = resolveRepo(args.cwd);
@@ -1155,12 +1243,25 @@ function registerIpc() {
       );
       if (res.ok && args.specId) {
         try {
-          patchSpecMeta(args.cwd, args.specId, { prState: 'merged' });
+          patchSpecRepo(args.cwd, args.specId, args, { prState: 'merged' });
         } catch {
           // non-fatal
         }
       }
       return res;
+    }
+  );
+
+  // Rewrite a PR's description: the second pass that links the PRs one spec
+  // opened across several repositories to each other.
+  ipcMain.handle(
+    'github:update-pr-body',
+    async (_e, args: { cwd: string; number: number; body: string }) => {
+      const repo = resolveRepo(args.cwd);
+      if (!repo.ok || !repo.owner || !repo.repo) {
+        return { ok: false, error: repo.error ?? 'Could not resolve repository.' };
+      }
+      return ghEditPullRequestBody(repo.owner, repo.repo, args.number, args.body);
     }
   );
 
@@ -1248,6 +1349,12 @@ function registerIpc() {
   ipcMain.handle('history:list-run-files', (_e, runId: string) => listRunFiles(runId));
   ipcMain.handle('history:run-file-counts', (_e, opts) => runFileCounts(opts ?? {}));
   ipcMain.handle('history:list-spec-files', (_e, opts) => listSpecFiles(opts));
+  // The files a spec's runs wrote, as absolute paths — which repositories it touched.
+  ipcMain.handle('history:spec-writes', (_e, args: { workspacePath: string; specId: string }) =>
+    listSpecFiles(args)
+      .filter((f) => (f.ops ?? '').split(',').some((op) => op && op !== 'read'))
+      .map((f) => f.path)
+  );
   // Which run last wrote each file — the Changes view groups by it.
   ipcMain.handle('history:file-authors', (_e, workspacePath: string) =>
     listFileAuthors(workspacePath)
@@ -1537,6 +1644,28 @@ function patchSpecMeta(root: string, id: string, patch: Partial<SpecMeta>): Spec
   return next;
 }
 
+/**
+ * Record a spec's git / PR / review state for one repository. `where.specRoot`
+ * is the workspace (where `.octo/specs` lives); it falls back to the folder git
+ * ran in, which is the same place in a single-repo workspace.
+ */
+function patchSpecRepo(
+  gitCwd: string,
+  specId: string,
+  where: { specRoot?: string | null; repoId?: string | null },
+  patch: SpecRepoState
+): SpecMeta | null {
+  const root = where.specRoot || gitCwd;
+  const metaPath = path.join(root, '.octo', 'specs', specId, 'spec.json');
+  if (!existsSync(metaPath)) return null;
+  const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as SpecMeta;
+  return patchSpecMeta(root, specId, specRepoPatch(meta, where.repoId, patch));
+}
+
+/** `review.md` for the implicit repo, `review-<repo>.md` for a named one. */
+const reviewFile = (repoId?: string | null) =>
+  repoId && repoId !== IMPLICIT_REPO_ID ? `review-${repoId}.md` : 'review.md';
+
 async function readSpec(root: string, id: string) {
   const specPath = path.join(root, '.octo', 'specs', id);
   await migrateSpecDir(specPath);
@@ -1754,14 +1883,31 @@ Tasks with no dependencies run in **Wave 1**. Dependents follow in later waves.
 
 // ---------- Skills (Claude Code compatible) ----------
 
-async function listSkills(root: string): Promise<SkillMeta[]> {
-  const dirs = [
-    { dir: path.join(root, '.claude', 'skills'), scope: 'workspace' as const },
-    { dir: path.join(app.getPath('home'), '.claude', 'skills'), scope: 'global' as const },
+/**
+ * Where a library kind (`agents` / `skills`) is read from, in precedence
+ * order. `all` adds each repository's own `.claude/` in a multi-repo workspace —
+ * tagged with its repo, never merged by name, because which one applies depends
+ * on where a run stands (`resolveForRepo`).
+ */
+function libraryReadDirs(root: string, kind: 'agents' | 'skills', all?: boolean) {
+  const dirs: { dir: string; scope: 'workspace' | 'global'; repo?: string }[] = [
+    { dir: path.join(root, '.claude', kind), scope: 'workspace' },
   ];
+  if (all) {
+    for (const r of listWorkspaceRepos(root)) {
+      if (r.id === IMPLICIT_REPO_ID || r.missing || r.path === root) continue;
+      dirs.push({ dir: path.join(r.path, '.claude', kind), scope: 'workspace', repo: r.id });
+    }
+  }
+  dirs.push({ dir: path.join(app.getPath('home'), '.claude', kind), scope: 'global' });
+  return dirs;
+}
+
+async function listSkills(root: string, opts: { all?: boolean } = {}): Promise<SkillMeta[]> {
+  const dirs = libraryReadDirs(root, 'skills', opts.all);
   const out: SkillMeta[] = [];
   const seen = new Set<string>();
-  for (const { dir, scope } of dirs) {
+  for (const { dir, scope, repo } of dirs) {
     if (!existsSync(dir)) continue;
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const e of entries) {
@@ -1776,12 +1922,14 @@ async function listSkills(root: string): Promise<SkillMeta[]> {
         const raw = await fs.readFile(skillFile, 'utf8');
         const fm = matter(raw);
         const name = (fm.data.name as string) ?? e.name;
-        if (seen.has(name)) continue; // workspace takes priority
-        seen.add(name);
+        const key = `${repo ?? ''}\n${name}`;
+        if (seen.has(key)) continue; // workspace takes priority
+        seen.add(key);
         out.push({
           name,
           description: (fm.data.description as string) ?? '',
           scope,
+          ...(repo ? { repo } : {}),
           path: skillFile,
           body: fm.content,
         });
@@ -1795,14 +1943,11 @@ async function listSkills(root: string): Promise<SkillMeta[]> {
 
 // ---------- Agents (Claude Code compatible) ----------
 
-async function listAgents(root: string): Promise<AgentMeta[]> {
-  const dirs = [
-    { dir: path.join(root, '.claude', 'agents'), scope: 'workspace' as const },
-    { dir: path.join(app.getPath('home'), '.claude', 'agents'), scope: 'global' as const },
-  ];
+async function listAgents(root: string, opts: { all?: boolean } = {}): Promise<AgentMeta[]> {
+  const dirs = libraryReadDirs(root, 'agents', opts.all);
   const out: AgentMeta[] = [];
   const seen = new Set<string>();
-  for (const { dir, scope } of dirs) {
+  for (const { dir, scope, repo } of dirs) {
     if (!existsSync(dir)) continue;
     const files = await fs.readdir(dir);
     for (const f of files) {
@@ -1811,8 +1956,9 @@ async function listAgents(root: string): Promise<AgentMeta[]> {
         const raw = await fs.readFile(path.join(dir, f), 'utf8');
         const fm = matter(raw);
         const name = (fm.data.name as string) ?? f.replace('.md', '');
-        if (seen.has(name)) continue; // workspace takes priority
-        seen.add(name);
+        const key = `${repo ?? ''}\n${name}`;
+        if (seen.has(key)) continue; // workspace takes priority
+        seen.add(key);
         out.push({
           name,
           description: (fm.data.description as string) ?? '',
@@ -1823,6 +1969,7 @@ async function listAgents(root: string): Promise<AgentMeta[]> {
               ? (fm.data.tools as string).split(',').map((s) => s.trim())
               : undefined,
           scope,
+          ...(repo ? { repo } : {}),
           path: path.join(dir, f),
           body: fm.content,
         });
@@ -1840,10 +1987,7 @@ async function listAgents(root: string): Promise<AgentMeta[]> {
  * renderer, so it is resolved and compared here rather than trusted.
  */
 function libraryDirs(root: string, kind: 'agents' | 'skills'): string[] {
-  return [
-    path.resolve(root, '.claude', kind),
-    path.resolve(app.getPath('home'), '.claude', kind),
-  ];
+  return libraryReadDirs(root, kind, true).map((d) => path.resolve(d.dir));
 }
 
 /** Delete one agent file. Refuses anything that is not `<agents dir>/<name>.md`. */
@@ -1969,7 +2113,13 @@ async function listSteering(root: string): Promise<SteeringFile[]> {
  */
 async function composeSteeringSystem(
   root: string | null | undefined,
-  opts: { files?: string[]; manualRefs?: string[]; cliLoadsClaudeMd?: boolean } = {}
+  opts: {
+    files?: string[];
+    manualRefs?: string[];
+    cliLoadsClaudeMd?: boolean;
+    /** Ready-made blocks to include as well — a repository's own AGENTS.md / CLAUDE.md. */
+    extra?: string[];
+  } = {}
 ): Promise<string> {
   if (!root) return '';
   let steering: SteeringFile[];
@@ -1978,7 +2128,7 @@ async function composeSteeringSystem(
   } catch {
     return '';
   }
-  if (steering.length === 0) return '';
+  if (steering.length === 0 && !opts.extra?.length) return '';
 
   const files = opts.files ?? [];
   const manualRefs = (opts.manualRefs ?? []).map((r) => r.replace(/^#/, ''));
@@ -2010,6 +2160,7 @@ async function composeSteeringSystem(
     }
   }
 
+  included.push(...(opts.extra ?? []));
   if (autoMenu.length) {
     included.push(
       `# Available steering (reference with #name if relevant)\n\n${autoMenu.join('\n')}`
@@ -2195,13 +2346,22 @@ async function toggleHook(root: string, id: string, enabled: boolean): Promise<v
   await writeHook(root, { ...hook, enabled });
 }
 
-function composeHookSystem(hook: HookConfig, ctx: HookFireContext, agentBody: string): string {
+function composeHookSystem(
+  hook: HookConfig,
+  ctx: HookFireContext,
+  agentBody: string,
+  multi = false
+): string {
   const parts: string[] = [];
   if (agentBody) parts.push(agentBody);
   parts.push(`# Hook: ${hook.title}`);
   if (hook.description) parts.push(hook.description);
   if (ctx.specId) {
-    const specRel = path.join('.octo', 'specs', ctx.specId);
+    // Absolute in a multi-repo workspace: the run may be standing in one of the
+    // repositories, where a path relative to the workspace means nothing.
+    const specRel = multi
+      ? path.join(ctx.root, '.octo', 'specs', ctx.specId)
+      : path.join('.octo', 'specs', ctx.specId);
     parts.push(
       `This hook fired for spec \`${ctx.specId}\`. Relevant files live under \`${specRel}/\` ` +
         `(requirements.md / bugfix.md, plan.md, tasks.md).`
@@ -2280,53 +2440,99 @@ async function fireHook(hook: HookConfig, trigger: HookTrigger, ctx: HookFireCon
   // ask-claude
   const sender = getMainSender();
   if (!sender) return;
-  // A hook that follows task work is told which files that work wrote, so it
-  // reviews those instead of rediscovering them. The caller's own hints win.
-  if (!ctx.fileHints?.length && ctx.specId && (trigger === 'wave-complete' || trigger === 'task-complete')) {
+  const repos = listWorkspaceRepos(root);
+  const multi = isMultiRepo(repos);
+  const inSpecs = (rel: string) => rel.startsWith(path.join('.octo', 'specs'));
+  const afterWork = trigger === 'wave-complete' || trigger === 'task-complete';
+
+  // In a workspace of several repositories a hook that follows the work runs
+  // once per repository that work touched, standing inside it — "run the
+  // typecheck", "update the CHANGELOG at the root" only mean something there.
+  type Target = { repo: WorkspaceRepo | null; files: string[] };
+  let targets: Target[] = [{ repo: null, files: ctx.fileHints ?? [] }];
+  if (!ctx.fileHints?.length && ctx.specId && (afterWork || (multi && trigger === 'spec-done'))) {
     try {
-      const files = taskFilesSinceHook(root, ctx.specId, hook.id)
-        .map((f) => (path.isAbsolute(f) ? path.relative(root, f) : f))
-        .filter((f) => f && !f.startsWith('..') && !f.startsWith(path.join('.octo', 'specs')));
-      if (files.length) ctx = { ...ctx, fileHints: files.slice(0, 80) };
+      const written = afterWork
+        ? taskFilesSinceHook(root, ctx.specId, hook.id)
+        : listSpecFiles({ workspacePath: root, specId: ctx.specId })
+            .filter((f) => !/^read$/.test(f.ops ?? ''))
+            .map((f) => f.path);
+      if (!multi) {
+        // A hook that follows task work is told which files that work wrote, so it
+        // reviews those instead of rediscovering them.
+        const files = written
+          .map((f) => (path.isAbsolute(f) ? path.relative(root, f) : f))
+          .filter((f) => f && !f.startsWith('..') && !inSpecs(f));
+        targets = [{ repo: null, files: files.slice(0, 80) }];
+      } else {
+        const byRepo = new Map<string, Target>();
+        for (const f of written) {
+          const hit = path.isAbsolute(f) ? repoForPath(repos, f) : null;
+          if (!hit || !hit.rel || (hit.repo.path === root && inSpecs(hit.rel))) continue;
+          const t = byRepo.get(hit.repo.id) ?? { repo: hit.repo, files: [] };
+          t.files.push(hit.rel);
+          byRepo.set(hit.repo.id, t);
+        }
+        if (byRepo.size) targets = [...byRepo.values()].map((t) => ({ ...t, files: t.files.slice(0, 80) }));
+      }
     } catch {
       // best-effort: the hook still runs, just without the list
     }
   }
-  let agentBody = '';
+
+  let agents: AgentMeta[] = [];
   if (hook.agent) {
     try {
-      const agents = await listAgents(root);
-      agentBody = agents.find((a) => a.name === hook.agent)?.body ?? '';
+      agents = await listAgents(root, { all: true });
     } catch {
       // best-effort
     }
   }
-  const requestId = `hook-${hook.id}-${Date.now()}`;
-  hookRequestIds.set(requestId, {
-    hookId: hook.id,
-    trigger,
-    specId: ctx.specId ?? null,
-    root,
-  });
-  emitHookEvent({
-    hookId: hook.id,
-    requestId,
-    trigger,
-    type: 'started',
-    specId: ctx.specId ?? null,
-  });
   const userText = hook.instructions ?? hook.title;
-  void streamClaude(sender, {
-    requestId,
-    source: `hook:${hook.id}:${trigger}`,
-    kind: 'hook',
-    specId: ctx.specId ?? null,
-    agent: hook.agent ?? null,
-    cwd: root,
-    fileHints: ctx.fileHints,
-    system: composeHookSystem(hook, ctx, agentBody),
-    messages: [{ role: 'user', content: userText }],
+  const stamp = Date.now();
+  // Announce every run before starting any: a waiter counts `started` against
+  // `done`, and must not see the first finish before the last one is known.
+  const launches = targets.map((target, i) => {
+    const requestId = `hook-${hook.id}-${stamp}${targets.length > 1 ? `-${i}` : ''}`;
+    hookRequestIds.set(requestId, { hookId: hook.id, trigger, specId: ctx.specId ?? null, root });
+    emitHookEvent({ hookId: hook.id, requestId, trigger, type: 'started', specId: ctx.specId ?? null });
+    return { target, requestId };
   });
+  for (const { target, requestId } of launches) {
+    const repo = target.repo;
+    const runCtx: HookFireContext = { ...ctx, fileHints: target.files.length ? target.files : undefined };
+    const agentBody = hook.agent
+      ? (resolveForRepo(agents, repo?.id ?? null).find((a) => a.name === hook.agent)?.body ?? '')
+      : '';
+    void streamClaude(sender, {
+      requestId,
+      source: `hook:${hook.id}:${trigger}`,
+      kind: 'hook',
+      specId: ctx.specId ?? null,
+      agent: hook.agent ?? null,
+      cwd: repo ? repo.path : root,
+      workspaceRoot: root,
+      repoId: repo ? repo.id : null,
+      addDirs: runDirs(repos, root, repo),
+      fileHints: repo ? target.files.map((f) => path.join(repo.path, f)) : runCtx.fileHints,
+      system: composeHookSystem(hook, runCtx, agentBody, multi),
+      messages: [{ role: 'user', content: userText }],
+    });
+  }
+}
+
+/**
+ * The folders a run needs beyond its cwd, in a workspace of several
+ * repositories: every other repository, and the workspace folder itself (the
+ * spec documents live there) when the run starts inside one of them.
+ */
+function runDirs(repos: WorkspaceRepo[], root: string, repo: WorkspaceRepo | null): string[] {
+  if (!isMultiRepo(repos)) return [];
+  const cwd = repo ? repo.path : root;
+  const dirs = repos.filter((r) => !r.missing && r.path !== cwd).map((r) => r.path);
+  if (repo) dirs.push(root);
+  // A folder already under the cwd is reachable without being named.
+  return [...new Set(dirs)].filter((d) => !isInside(cwd, d));
 }
 
 /**
@@ -3087,34 +3293,67 @@ interface ActiveStream {
 
 const activeStreams = new Map<string, ActiveStream>();
 
-interface ClaudePayload {
-  requestId: string;
-  messages: { role: 'user' | 'assistant'; content: string }[];
-  system?: string;
-  model?: string;
-  maxTokens?: number;
-  cwd?: string | null;
-  source?: string;
-  specId?: string | null;
-  agent?: string | null;
-  /** file paths relevant to this run, used for steering fileMatch inclusion */
-  fileHints?: string[];
-  /** #names of manual-inclusion steering files to force-include */
-  manualRefs?: string[];
-  // ----- routing/audit metadata captured for the agent graph -----
-  skill?: string | null;
-  skillScope?: string | null;
-  routeReason?: string | null;
-  agentScope?: string | null;
-  kind?: string | null;
-  taskId?: string | null;
-  wave?: string | null;
-  dependsOn?: string[];
-  /** read-only run (a code review): Read/Glob/Grep only, no edit auto-accept */
-  /** A chat thread's id. Turns that share it continue one CLI session (`--resume`). */
-  conversation?: string;
-  readOnly?: boolean;
+type ClaudePayload = ClaudeStreamPayload;
+
+/**
+ * The workspace a run belongs to. A task runs inside one repository and a PR
+ * review inside a worktree, but its history, steering and pins are the
+ * workspace's — so nothing here keys on `cwd` alone.
+ */
+const runRoot = (p: ClaudePayload): string | null => p.workspaceRoot ?? p.cwd ?? null;
+
+/** Is `p` the folder `dir` or somewhere under it? */
+const isInside = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+/**
+ * What a run is told about a multi-repo workspace: which repositories exist,
+ * where, and which one it is standing in. Empty for the classic single-folder
+ * workspace, so nothing changes there.
+ */
+function composeReposSystem(repos: WorkspaceRepo[], root: string, repoId?: string | null): string {
+  if (!isMultiRepo(repos)) return '';
+  const lines = repos.map(
+    (r) => `- \`${r.id}\` — ${r.path}${r.role ? ` — ${r.role}` : ''}${r.missing ? ' (folder missing)' : ''}`
+  );
+  const here = repoById(repos, repoId ?? null);
+  const where =
+    repoId && here
+      ? `You are working in \`${here.id}\` (${here.path}). Change code only in this repository; the spec documents are the one exception. The other repositories are there to read — when the work needs a change in one of them, say so instead of making it.`
+      : `Your working directory is the workspace folder (${root}), which holds the spec documents.`;
+  return [
+    '<workspace-repositories>',
+    'This workspace is made of several git repositories. In the spec documents a path is written `<repo-id>/<path inside that repository>`, and a task line names its repository in brackets after its id (`- [ ] T1 [api]: …`).',
+    '',
+    ...lines,
+    '',
+    where,
+    '</workspace-repositories>',
+  ].join('\n');
 }
+
+/**
+ * A repository's own AGENTS.md / CLAUDE.md, for a run that works inside it.
+ * CLAUDE.md is left to the CLI when the run starts there (it reads the file
+ * from its cwd); everything else is injected.
+ */
+async function repoSteeringBlocks(repo: WorkspaceRepo, root: string, cliReadsCwd: boolean): Promise<string[]> {
+  if (repo.path === root) return [];
+  const out: string[] = [];
+  for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+    if (name === 'CLAUDE.md' && cliReadsCwd) continue;
+    const fp = path.join(repo.path, name);
+    if (!existsSync(fp)) continue;
+    try {
+      out.push(`# Steering: ${repo.id}/${name}\n\n${(await fs.readFile(fp, 'utf8')).trim()}`);
+    } catch {
+      // skip
+    }
+  }
+  return out;
+}
+
+/** A workspace-level run snapshots at most this many repositories before it starts. */
+const CHECKPOINT_REPO_CAP = 8;
 
 /** The tools a `readOnly` run gets; everything that writes or shells out is refused. */
 const READ_ONLY_TOOLS = ['Read', 'Glob', 'Grep'];
@@ -3124,19 +3363,48 @@ async function streamClaude(sender: Electron.WebContents, payload: ClaudePayload
   const backend = store.get('backend') ?? 'cli';
   const lastUser = [...payload.messages].reverse().find((m) => m.role === 'user');
 
+  const root = runRoot(payload);
+  let repos: WorkspaceRepo[] = [];
+  try {
+    repos = root ? listWorkspaceRepos(root) : [];
+  } catch {
+    // a broken manifest must not stop a run
+  }
+  const multi = isMultiRepo(repos);
+  const runRepo = multi ? repoById(repos, payload.repoId ?? null) : null;
+  // Whatever starts a run, the workspace's other repositories are reachable
+  // from it — callers say where a run stands, not what else it may open.
+  if (multi && root && !payload.addDirs && (runRepo || payload.cwd === root)) {
+    payload = { ...payload, addDirs: runDirs(repos, root, runRepo) };
+  }
+
   // Inject project steering into every run's system prompt (chat, task, hook).
   try {
-    const steering = await composeSteeringSystem(payload.cwd, {
-      files: payload.fileHints,
-      cliLoadsClaudeMd: backend === 'cli',
+    // The CLI reads CLAUDE.md from its cwd and every folder above it — so the
+    // workspace's own is already there unless the run starts outside it.
+    const cliReadsRoot = backend === 'cli' && !!root && (!payload.cwd || isInside(root, payload.cwd));
+    // fileMatch globs are written against paths inside a repository; in a
+    // multi-repo workspace `<repo-id>/<path>` matches too.
+    const hints = (payload.fileHints ?? []).flatMap((f) => {
+      const hit = multi && path.isAbsolute(f) ? repoForPath(repos, f) : null;
+      return hit ? [f, hit.rel, `${hit.repo.id}/${hit.rel}`] : [f];
+    });
+    const extra = runRepo
+      ? await repoSteeringBlocks(runRepo, root!, backend === 'cli' && payload.cwd === runRepo.path)
+      : [];
+    const steering = await composeSteeringSystem(root, {
+      files: hints,
+      cliLoadsClaudeMd: cliReadsRoot,
       // Force-include any docs the user pinned in the Steering Studio, on top of
       // per-run manual refs — so pins apply to every run (chat/task/hook/spec).
-      manualRefs: [...getSteeringPins(payload.cwd), ...(payload.manualRefs ?? [])],
+      manualRefs: [...getSteeringPins(root), ...(payload.manualRefs ?? [])],
+      extra,
     });
-    if (steering) {
+    const reposBlock = root ? composeReposSystem(repos, root, payload.repoId) : '';
+    if (steering || reposBlock) {
       payload = {
         ...payload,
-        system: [steering, payload.system].filter(Boolean).join('\n\n---\n\n'),
+        system: [reposBlock, steering, payload.system].filter(Boolean).join('\n\n---\n\n'),
       };
     }
   } catch {
@@ -3158,7 +3426,10 @@ async function streamClaude(sender: Electron.WebContents, payload: ClaudePayload
   try {
     beginRun({
       id: payload.requestId,
-      workspacePath: payload.cwd ?? null,
+      workspacePath: root,
+      // Recorded only when it says something `workspace_path` does not.
+      repoId: runRepo ? runRepo.id : null,
+      cwd: payload.cwd && payload.cwd !== root ? payload.cwd : null,
       specId: payload.specId ?? null,
       backend,
       model: resolvedRequestModel,
@@ -3178,7 +3449,7 @@ async function streamClaude(sender: Electron.WebContents, payload: ClaudePayload
     });
   } catch (err) {
     recordError({
-      workspacePath: payload.cwd ?? null,
+      workspacePath: root,
       category: 'other',
       message: 'db: failed to begin run',
       details: { error: String(err) },
@@ -3190,10 +3461,19 @@ async function streamClaude(sender: Electron.WebContents, payload: ClaudePayload
   // and the API backend have no tools that touch files. Best-effort: a failed
   // snapshot must never stop the run.
   if (backend === 'cli' && payload.cwd && !payload.readOnly) {
-    try {
-      gitCheckpointCreate(payload.cwd, payload.requestId);
-    } catch {
-      // no checkpoint for this run
+    // One repository, one snapshot. A task works in its own; a run that starts
+    // at the workspace folder (chat, drafting, a hook) can reach all of them.
+    const targets = !multi
+      ? [payload.cwd]
+      : runRepo
+        ? [runRepo.path]
+        : repos.filter((r) => r.isGit).map((r) => r.path).slice(0, CHECKPOINT_REPO_CAP);
+    for (const dir of targets) {
+      try {
+        gitCheckpointCreate(dir, payload.requestId);
+      } catch {
+        // no checkpoint for this run in this repository
+      }
     }
   }
 
@@ -3264,7 +3544,7 @@ function emit(
  */
 const chatSessions = new Map<
   string,
-  { sessionId: string; cwd: string; systemHash: string; model: string | null; turns: number }
+  { sessionId: string; cwd: string; dirs: string; systemHash: string; model: string | null; turns: number }
 >();
 
 function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
@@ -3274,11 +3554,11 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
       'Claude CLI not found. Install with: npm install -g @anthropic-ai/claude-code, then run `claude` once to authenticate. Or switch to the Anthropic API backend in Settings.';
     recordError({
       runId: payload.requestId,
-      workspacePath: payload.cwd ?? null,
+      workspacePath: runRoot(payload),
       category: 'cli_spawn',
       message: msg,
     });
-    emit(sender, payload.requestId, 'error', undefined, msg, payload.cwd ?? null);
+    emit(sender, payload.requestId, 'error', undefined, msg, runRoot(payload));
     return;
   }
 
@@ -3289,12 +3569,17 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
   // system prompt, another folder, a history that is not exactly one exchange
   // longer — starts a fresh one with the whole history, as before.
   const cwd = payload.cwd && existsSync(payload.cwd) ? payload.cwd : app.getPath('home');
+  // More folders the run may read and write — the workspace's other
+  // repositories, and the spec folder when the run starts inside one of them.
+  const addDirs = [...new Set(payload.addDirs ?? [])].filter((d) => d && d !== cwd && existsSync(d)).sort();
+  const dirsKey = addDirs.join('\n');
   const systemHash = createHash('sha1').update(payload.system ?? '').digest('hex');
   const held = payload.conversation ? chatSessions.get(payload.conversation) : undefined;
   const last = payload.messages[payload.messages.length - 1];
   const resume =
     held &&
     held.cwd === cwd &&
+    held.dirs === dirsKey &&
     held.systemHash === systemHash &&
     held.model === (payload.model ?? null) &&
     payload.messages.length === held.turns + 2 &&
@@ -3338,6 +3623,10 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     args.push('--model', payload.model);
   }
 
+  // One flag per folder: `--add-dir` is variadic and would swallow whatever
+  // came after a list of them.
+  for (const dir of addDirs) args.push('--add-dir', dir);
+
   if (resume) args.push('--resume', resume);
 
   const env = { ...process.env, PATH: expandedPath() };
@@ -3349,11 +3638,11 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     const msg = `Failed to spawn claude: ${err instanceof Error ? err.message : String(err)}`;
     recordError({
       runId: payload.requestId,
-      workspacePath: payload.cwd ?? null,
+      workspacePath: runRoot(payload),
       category: 'cli_spawn',
       message: msg,
     });
-    emit(sender, payload.requestId, 'error', undefined, msg, payload.cwd ?? null);
+    emit(sender, payload.requestId, 'error', undefined, msg, runRoot(payload));
     return;
   }
 
@@ -3389,6 +3678,7 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
         chatSessions.set(payload.conversation, {
           sessionId,
           cwd,
+          dirs: dirsKey,
           systemHash,
           model: payload.model ?? null,
           turns: payload.messages.length,
@@ -3397,7 +3687,7 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
         chatSessions.delete(payload.conversation);
       }
     }
-    emit(sender, payload.requestId, type, undefined, error, payload.cwd ?? null);
+    emit(sender, payload.requestId, type, undefined, error, runRoot(payload));
     activeStreams.delete(payload.requestId);
   };
   const handleLine = (raw: string) => {
@@ -3410,7 +3700,7 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
       return; // ignore non-JSON lines
     }
     if (evt.session_id) sessionId = evt.session_id;
-    const end = forwardCliEvent(sender, payload.requestId, evt, payload.cwd ?? null);
+    const end = forwardCliEvent(sender, payload.requestId, evt, runRoot(payload));
     if (!end) return;
     finish(end.type, end.error);
     // The answer is in; a CLI that lingers past its own result has nothing left to say.
@@ -3439,7 +3729,7 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     const msg = `claude error: ${err.message}`;
     recordError({
       runId: payload.requestId,
-      workspacePath: payload.cwd ?? null,
+      workspacePath: runRoot(payload),
       category: 'cli_exit',
       message: msg,
     });
@@ -3454,7 +3744,7 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
       const msg = stderrBuf.trim().slice(0, 600) || `claude exited with code ${code}`;
       recordError({
         runId: payload.requestId,
-        workspacePath: payload.cwd ?? null,
+        workspacePath: runRoot(payload),
         category: 'cli_exit',
         message: msg,
         details: { exitCode: code },
@@ -3712,11 +4002,11 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
       'No API key set. Open Settings to add one, or switch the backend to the local Claude CLI.';
     recordError({
       runId: payload.requestId,
-      workspacePath: payload.cwd ?? null,
+      workspacePath: runRoot(payload),
       category: 'api',
       message: msg,
     });
-    emit(sender, payload.requestId, 'error', undefined, msg, payload.cwd ?? null);
+    emit(sender, payload.requestId, 'error', undefined, msg, runRoot(payload));
     return;
   }
 
@@ -3788,7 +4078,7 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
         // so extended-thinking deltas surface too without a type-version dependency.
         const delta = event.delta as { type?: string; text?: string; thinking?: string };
         if (delta.type === 'text_delta' && delta.text) {
-          emit(sender, payload.requestId, 'delta', delta.text, undefined, payload.cwd ?? null, 'text');
+          emit(sender, payload.requestId, 'delta', delta.text, undefined, runRoot(payload), 'text');
         } else if (delta.type === 'thinking_delta' && delta.thinking) {
           emit(
             sender,
@@ -3796,22 +4086,22 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
             'delta',
             delta.thinking,
             undefined,
-            payload.cwd ?? null,
+            runRoot(payload),
             'thinking'
           );
         }
       }
     }
-    emit(sender, payload.requestId, 'done', undefined, undefined, payload.cwd ?? null);
+    emit(sender, payload.requestId, 'done', undefined, undefined, runRoot(payload));
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     recordError({
       runId: payload.requestId,
-      workspacePath: payload.cwd ?? null,
+      workspacePath: runRoot(payload),
       category: 'api',
       message: msg,
     });
-    emit(sender, payload.requestId, 'error', undefined, msg, payload.cwd ?? null);
+    emit(sender, payload.requestId, 'error', undefined, msg, runRoot(payload));
   } finally {
     activeStreams.delete(payload.requestId);
   }

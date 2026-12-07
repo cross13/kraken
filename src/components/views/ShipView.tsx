@@ -10,9 +10,12 @@ import {
   AlertCircle,
   ChevronRight,
 } from 'lucide-react';
-import { useWorkspace } from '../../stores/workspace';
+import { useWorkspace, useIsMultiRepo } from '../../stores/workspace';
+import { useOrchestrator } from '../../stores/orchestrator';
+import { touchedRepos, withRelatedPrs } from '../../lib/shipRepos';
+import { IMPLICIT_REPO_ID, specRepoState } from '../../../electron/shared/repos';
 import { useUi } from '../../stores/ui';
-import { useGit } from '../../stores/git';
+import { useGit, gitTarget } from '../../stores/git';
 import { CompletionSummary } from './CompletionSummary';
 import { PrComposer } from './PrComposer';
 import { TicketPanel } from './TicketPanel';
@@ -44,27 +47,51 @@ type StepState = 'done' | 'current' | 'open' | 'waiting';
  * The auto-generated summary sits beside the steps: it feeds the commit message
  * and the PR body, it is not itself a step.
  */
-export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => void }) {
+function ShipSteps({
+  meta,
+  onReopen,
+  repoId,
+  summaryIn,
+}: {
+  meta: SpecMeta;
+  onReopen: () => void;
+  /**
+   * One repository of a multi-repo workspace. The steps then cover that
+   * repository alone and are drawn bare: the surrounding `ShipMulti` owns the
+   * heading, the summary and the tracker, which belong to the spec as a whole.
+   */
+  repoId?: string;
+  /** the spec's summary, when the caller owns it */
+  summaryIn?: string;
+}) {
   const t = useT();
-  const root = useWorkspace((s) => s.root)!;
+  const embedded = !!repoId;
+  // `wsRoot` holds the spec; `root` is where git runs — the same folder unless
+  // these steps are for one repository of several.
+  const wsRoot = useWorkspace((s) => s.root)!;
+  const rid = repoId ?? IMPLICIT_REPO_ID;
+  const root = useGit((s) => s.repos[rid]?.path) ?? wsRoot;
+  const st = specRepoState(meta, repoId);
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const openOverlay = useUi((s) => s.openOverlay);
   const openSide = useUi((s) => s.openSide);
   const setAssistantOpen = useUi((s) => s.setAssistantOpen);
 
   const gitReady = useGit((s) => s.ready);
-  const isRepo = useGit((s) => s.isRepo);
-  const branch = useGit((s) => s.branch);
-  const changed = useGit((s) => s.files.length);
-  const hasOrigin = useGit((s) => s.hasOrigin);
+  const isRepo = useGit((s) => s.repos[rid]?.isRepo ?? false);
+  const branch = useGit((s) => s.repos[rid]?.branch ?? null);
+  const changed = useGit((s) => s.repos[rid]?.files.length ?? 0);
+  const hasOrigin = useGit((s) => s.repos[rid]?.hasOrigin ?? false);
   const refreshGit = useGit((s) => s.refresh);
 
-  const specRel = meta.path.replace(root + '/', '');
-  const [summaryText, setSummaryText] = useState('');
+  // Absolute when the runs it is handed to start inside a repository.
+  const specRel = embedded ? meta.path : meta.path.replace(wsRoot + '/', '');
+  const [ownSummary, setSummaryText] = useState('');
+  const summaryText = embedded ? (summaryIn ?? '') : ownSummary;
   const [busy, setBusy] = useState<null | 'branch' | 'polish'>(null);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [mergeError, setMergeError] = useState<string | null>(null);
-  const [prUrl, setPrUrl] = useState<string | null>(meta.prUrl ?? null);
+  const [prUrl, setPrUrl] = useState<string | null>(st.prUrl ?? null);
   const [hasGithub, setHasGithub] = useState<boolean | null>(null);
   const [requirementsMd, setRequirementsMd] = useState<string | undefined>(undefined);
   const [trackerConfigured, setTrackerConfigured] = useState(false);
@@ -76,15 +103,15 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    setPrUrl(meta.prUrl ?? null);
-  }, [meta.prUrl]);
+    setPrUrl(st.prUrl ?? null);
+  }, [st.prUrl]);
 
   useEffect(() => {
     window.octo.specs
-      .read(root, meta.id)
+      .read(wsRoot, meta.id)
       .then((res) => setRequirementsMd(res.files.requirements ?? res.files.bugfix))
       .catch(() => setRequirementsMd(undefined));
-  }, [root, meta.id]);
+  }, [wsRoot, meta.id]);
 
   const checkGithub = () =>
     window.octo.github
@@ -97,14 +124,20 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
     void checkGithub();
     if (bridgeReady('tickets', 'listProviders')) {
       window.octo.tickets
-        .listProviders(root)
+        .listProviders(wsRoot)
         .then((list) => setTrackerConfigured(list.some((p) => p.enabled)))
         .catch(() => setTrackerConfigured(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root]);
 
-  const targetBranch = meta.branch ?? `feat/${meta.id}`;
+  // One branch name for the whole spec: a repository that has none yet takes
+  // the one another repository of this spec already uses.
+  const targetBranch =
+    st.branch ??
+    Object.values(meta.repos ?? {}).find((r) => r.branch)?.branch ??
+    meta.branch ??
+    `feat/${meta.id}`;
   const onProtectedBranch = branch === 'main' || branch === 'master';
   const specDone = meta.phase === 'done';
 
@@ -116,6 +149,7 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
         workspacePath: root,
         specId: meta.id,
         branch: targetBranch,
+        ...(({ specRoot, repoId: r }) => ({ specRoot, repoId: r }))(gitTarget(rid)),
       });
       if (!res.ok)
         setBranchError(res.error ?? t('Could not create the branch.', 'No se pudo crear el branch.'));
@@ -150,13 +184,14 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
   };
 
   const merge = async () => {
-    if (!meta.prNumber) return;
+    if (!st.prNumber) return;
     setMergeError(null);
     const res = await window.octo.github.mergePr({
       cwd: root,
       specId: meta.id,
-      number: meta.prNumber,
+      number: st.prNumber,
       method: 'squash',
+      ...(({ specRoot, repoId: r }) => ({ specRoot, repoId: r }))(gitTarget(rid)),
     });
     if (!res.ok) setMergeError(res.error ?? t('The merge failed.', 'Falló el merge.'));
     await refreshAll();
@@ -167,11 +202,12 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
   const commitDone = isRepo && changed === 0;
   const prAvailable = isRepo && hasOrigin && hasGithub === true;
   const prDone = !!prUrl;
-  const reviewed = review ? review.reviewed : !!meta.review;
+  const reviewed = review ? review.reviewed : !!st.review;
   const reviewFresh = reviewed && !review?.stale;
-  const reviewCounts = review?.counts ?? meta.review?.counts ?? null;
+  const reviewCounts = review?.counts ?? st.review?.counts ?? null;
   const pending = pendingEvents(meta, { requirements: requirementsMd }, summaryText);
-  const trackerShown = !!meta.ticket || trackerConfigured;
+  // The ticket belongs to the spec, not to one of its repositories.
+  const trackerShown = !embedded && (!!meta.ticket || trackerConfigured);
   const trackerDone = !!meta.ticket && pending.length === 0;
 
   // The first required step that is not done. The review only becomes the
@@ -212,7 +248,7 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
   const toggle = (id: StepId, state: StepState) =>
     setToggled((m) => ({ ...m, [`${id}:${state}`]: !isOpen(id, state) }));
 
-  const commitRefresh = `${branch}:${meta.lastCommitHash}:${changed}`;
+  const commitRefresh = `${branch}:${st.lastCommitHash}:${changed}`;
 
   // ── the one-line result (done) or what the step waits for ────────────────
   const line = (id: StepId, state: StepState): ReactNode => {
@@ -243,10 +279,10 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
               );
       case 'commit':
         if (state === 'done')
-          return meta.lastCommitHash ? (
+          return st.lastCommitHash ? (
             <>
-              <code className="font-mono text-ink-100">{meta.lastCommitHash.slice(0, 7)}</code> ·{' '}
-              {meta.lastCommitPushed
+              <code className="font-mono text-ink-100">{st.lastCommitHash.slice(0, 7)}</code> ·{' '}
+              {st.lastCommitPushed
                 ? t('pushed', 'pusheado')
                 : hasOrigin
                   ? t('not pushed — opening the PR pushes it', 'sin push — al abrir el PR se pushea')
@@ -286,10 +322,10 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
         if (state === 'done')
           return (
             <>
-              {meta.prNumber ? `PR #${meta.prNumber}` : 'PR'}
-              {meta.prState === 'merged'
+              {st.prNumber ? `PR #${st.prNumber}` : 'PR'}
+              {st.prState === 'merged'
                 ? ` · ${t('merged', 'mergeado')}`
-                : meta.prState === 'closed'
+                : st.prState === 'closed'
                   ? ` · ${t('closed', 'cerrado')}`
                   : ` · ${t('open', 'abierto')}`}
             </>
@@ -382,6 +418,7 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
         <div className="space-y-2.5">
           <CommitBox
             specId={meta.id}
+            repoId={repoId}
             defaultMessage={commitMessage()}
             primary={current === 'commit'}
             onCommitted={() => void refreshAll()}
@@ -400,6 +437,7 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
         <CodeReviewPanel
           meta={meta}
           specRel={specRel}
+          repoId={repoId}
           bare
           primary={current === 'review'}
           refreshKey={commitRefresh}
@@ -420,12 +458,12 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
             >
               {t('Open on GitHub', 'Abrir en GitHub')} <ExternalLink size={11} />
             </button>
-            {meta.prNumber && meta.prState !== 'merged' && meta.prState !== 'closed' && (
+            {st.prNumber && st.prState !== 'merged' && st.prState !== 'closed' && (
               <ConfirmButton
                 onConfirm={merge}
                 detail={t(
-                  `Squash and merge #${meta.prNumber} on GitHub? A merge cannot be undone from here.`,
-                  `¿Hacer squash y merge de #${meta.prNumber} en GitHub? Un merge no se puede deshacer desde acá.`
+                  `Squash and merge #${st.prNumber} on GitHub? A merge cannot be undone from here.`,
+                  `¿Hacer squash y merge de #${st.prNumber} en GitHub? Un merge no se puede deshacer desde acá.`
                 )}
                 confirmLabel={t('Yes, merge', 'Sí, mergear')}
                 className={cn(quietLink, 'inline-flex items-center gap-1')}
@@ -450,6 +488,7 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
             <PrComposer
               meta={meta}
               specRel={specRel}
+              repoId={repoId}
               requirementsMd={requirementsMd}
               fallbackOverview={summaryText}
               onOpened={setPrUrl}
@@ -481,6 +520,31 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
         ]
       : []),
   ];
+
+  const stepList = (
+    <ol className="space-y-2 min-w-0">
+      {steps.map((s, i) => {
+        const state = stateOf(s.id);
+        const open = isOpen(s.id, state);
+        return (
+          <Step
+            key={s.id}
+            n={i + 1}
+            title={s.title}
+            optionalLabel={s.optional ? t('optional', 'opcional') : undefined}
+            state={state}
+            open={open}
+            onToggle={() => toggle(s.id, state)}
+            line={line(s.id, state)}
+            actions={s.actions}
+          >
+            {s.body}
+          </Step>
+        );
+      })}
+    </ol>
+  );
+  if (embedded) return stepList;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -531,32 +595,255 @@ export function ShipView({ meta, onReopen }: { meta: SpecMeta; onReopen: () => v
         </div>
 
         <div className="k-split">
-          <ol className="space-y-2 min-w-0">
-            {steps.map((s, i) => {
-              const state = stateOf(s.id);
-              const open = isOpen(s.id, state);
-              return (
-                <Step
-                  key={s.id}
-                  n={i + 1}
-                  title={s.title}
-                  optionalLabel={s.optional ? t('optional', 'opcional') : undefined}
-                  state={state}
-                  open={open}
-                  onToggle={() => toggle(s.id, state)}
-                  line={line(s.id, state)}
-                  actions={s.actions}
-                >
-                  {s.body}
-                </Step>
-              );
-            })}
-          </ol>
+          {stepList}
 
           {/* Not a step: it feeds the commit message and the PR body. Generated
               on arrival only once the spec is done — earlier it would describe
               half the work and cost a run nobody asked for. */}
           <CompletionSummary meta={meta} specRel={specRel} auto={specDone} onSummary={setSummaryText} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Ship. One repository: the numbered steps above. A workspace made of several:
+ * the same steps once per repository this spec touched, under one summary and
+ * one tracker step.
+ */
+export function ShipView(props: { meta: SpecMeta; onReopen: () => void }) {
+  const multi = useIsMultiRepo();
+  return multi ? <ShipMulti {...props} /> : <ShipSteps {...props} />;
+}
+
+function ShipMulti({ meta, onReopen }: { meta: SpecMeta; onReopen: () => void }) {
+  const t = useT();
+  const root = useWorkspace((s) => s.root)!;
+  const repos = useWorkspace((s) => s.repos);
+  const refreshAll = useWorkspace((s) => s.refreshAll);
+  const gitRepos = useGit((s) => s.repos);
+  const refreshGit = useGit((s) => s.refresh);
+  const setAssistantOpen = useUi((s) => s.setAssistantOpen);
+  const runs = useOrchestrator((s) => s.log.length);
+
+  const [summaryText, setSummaryText] = useState('');
+  const [tasksMd, setTasksMd] = useState('');
+  const [requirementsMd, setRequirementsMd] = useState<string | undefined>(undefined);
+  const [writes, setWrites] = useState<string[]>([]);
+  // Repositories with uncommitted changes this spec did not make — in only when asked.
+  const [included, setIncluded] = useState<string[]>([]);
+  const [trackerConfigured, setTrackerConfigured] = useState(false);
+  const [polishing, setPolishing] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [linkNote, setLinkNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    void refreshGit();
+    window.octo.specs
+      .read(root, meta.id)
+      .then((res) => {
+        setTasksMd(res.files.tasks ?? '');
+        setRequirementsMd(res.files.requirements ?? res.files.bugfix);
+      })
+      .catch(() => undefined);
+    if (bridgeReady('history', 'specWrites'))
+      window.octo.history
+        .specWrites({ workspacePath: root, specId: meta.id })
+        .then(setWrites)
+        .catch(() => setWrites([]));
+    if (bridgeReady('tickets', 'listProviders'))
+      window.octo.tickets
+        .listProviders(root)
+        .then((list) => setTrackerConfigured(list.some((p) => p.enabled)))
+        .catch(() => setTrackerConfigured(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, meta.id, meta.updatedAt, runs]);
+
+  const touched = touchedRepos(repos, meta, tasksMd, writes);
+  const touchedIds = new Set(touched.map((x) => x.repo.id));
+  const others = repos.filter((r) => !touchedIds.has(r.id));
+  const strays = others.filter((r) => (gitRepos[r.id]?.files.length ?? 0) > 0);
+  const targets = [
+    ...touched.map((x) => x.repo),
+    ...others.filter((r) => included.includes(r.id)),
+  ];
+
+  const prs = targets
+    .map((r) => ({ repo: r, st: specRepoState(meta, r.id) }))
+    .filter((x) => x.st.prUrl && x.st.prNumber);
+  const pending = pendingEvents(meta, { requirements: requirementsMd }, summaryText);
+  const specDone = meta.phase === 'done';
+
+  // Second pass: each PR's description names the others. Shown before it is
+  // sent — it rewrites text on GitHub — and safe to run again after another PR opens.
+  const linkPrs = async () => {
+    setLinking(true);
+    setLinkNote(null);
+    const failed: string[] = [];
+    for (const { repo, st } of prs) {
+      const cwd = gitRepos[repo.id]?.path ?? repo.path;
+      const current = await window.octo.github.getPr({ cwd, number: st.prNumber! });
+      if (!current.ok || !current.data) {
+        failed.push(repo.id);
+        continue;
+      }
+      const body = withRelatedPrs(
+        current.data.body,
+        prs.filter((x) => x.repo.id !== repo.id).map((x) => ({ repo: x.repo.id, url: x.st.prUrl! }))
+      );
+      const res = await window.octo.github.updatePrBody({ cwd, number: st.prNumber!, body });
+      if (!res.ok) failed.push(repo.id);
+    }
+    setLinking(false);
+    setLinkNote(
+      failed.length
+        ? { ok: false, text: t(`Could not update the PR in ${failed.join(', ')}. The others are linked; try again.`, `No se pudo actualizar el PR en ${failed.join(', ')}. Los demás quedaron enlazados; probá de nuevo.`) }
+        : { ok: true, text: t(`${prs.length} pull requests now name each other.`, `Los ${prs.length} pull requests ahora se nombran entre sí.`) }
+    );
+  };
+
+  const polish = async () => {
+    setPolishing(true);
+    setAssistantOpen(true);
+    try {
+      await polishSpec(meta);
+    } finally {
+      setPolishing(false);
+    }
+  };
+
+  const quietLink = 'text-[11.5px] text-dim hover:text-ink-50 underline-offset-2 hover:underline transition';
+  const secondaryBtn =
+    'inline-flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-lg bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50';
+  const whyLabel = (why: ('tasks' | 'writes' | 'branch')[]) =>
+    why
+      .map((w) =>
+        w === 'tasks'
+          ? t('its tasks name it', 'sus tareas lo nombran')
+          : w === 'writes'
+            ? t('its runs wrote here', 'sus corridas escribieron acá')
+            : t('it has a branch here', 'tiene un branch acá')
+      )
+      .join(' · ');
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="k-wide py-6 space-y-5">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex-1 min-w-[240px]">
+            <h2 className="font-display text-[18px] font-semibold text-ink-50 leading-tight">
+              {specDone ? t('All tasks complete', 'Todas las tareas completas') : 'Ship'}
+            </h2>
+            <p className="text-[12px] text-faint">
+              {targets.length === 0
+                ? t(
+                    'This spec has not touched any repository yet — there is nothing to ship.',
+                    'Este spec todavía no tocó ningún repositorio — no hay nada para entregar.'
+                  )
+                : t(
+                    `This spec touched ${targets.length} ${targets.length === 1 ? 'repository' : 'repositories'}. Each gets the same branch, its own commit and its own pull request.`,
+                    `Este spec tocó ${targets.length} ${targets.length === 1 ? 'repositorio' : 'repositorios'}. Cada uno recibe el mismo branch, su propio commit y su propio pull request.`
+                  )}
+            </p>
+          </div>
+          <button type="button" onClick={polish} disabled={polishing} className={cn(secondaryBtn, 'shrink-0')}>
+            {polishing ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+            Polish
+          </button>
+          {specDone && (
+            <button type="button" onClick={onReopen} className={cn(quietLink, 'shrink-0 inline-flex items-center gap-1.5')}>
+              <RotateCcw size={12} /> {t('Reopen Build', 'Reabrir Build')}
+            </button>
+          )}
+        </div>
+
+        <div className="k-split">
+          <div className="space-y-5 min-w-0">
+            {targets.map((repo) => {
+              const why = touched.find((x) => x.repo.id === repo.id)?.why;
+              return (
+                <section key={repo.id} aria-label={repo.id}>
+                  <div className="flex items-baseline gap-2 mb-2 px-1">
+                    <h3 className="font-mono text-[13px] font-semibold text-ink-50">{repo.id}</h3>
+                    <span className="text-[11.5px] text-faint truncate">
+                      {why ? whyLabel(why) : t('included by you', 'incluido por vos')}
+                    </span>
+                  </div>
+                  {repo.missing ? (
+                    <p className="rounded-xl bg-card px-3.5 py-3 text-[12px] text-bad">
+                      {t(`The folder ${repo.path} is missing.`, `Falta la carpeta ${repo.path}.`)}
+                    </p>
+                  ) : (
+                    <ShipSteps meta={meta} onReopen={onReopen} repoId={repo.id} summaryIn={summaryText} />
+                  )}
+                </section>
+              );
+            })}
+
+            {prs.length > 1 && (
+              <div className="rounded-xl bg-card px-3.5 py-3 space-y-2">
+                <div className="text-[13px] font-semibold text-ink-50">
+                  {t('Link the pull requests', 'Enlazar los pull requests')}
+                </div>
+                <p className="text-[12px] text-dim leading-snug">
+                  {t(
+                    'Adds a "Related pull requests" block to the description of each one, listing the others:',
+                    'Agrega un bloque "Related pull requests" a la descripción de cada uno, listando los demás:'
+                  )}{' '}
+                  {prs.map((x) => `${x.repo.id} #${x.st.prNumber}`).join(' · ')}
+                </p>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <button type="button" onClick={() => void linkPrs()} disabled={linking} className={secondaryBtn}>
+                    {linking ? <Loader2 size={12} className="animate-spin" /> : <ExternalLink size={12} />}
+                    {t(`Update ${prs.length} descriptions on GitHub`, `Actualizar ${prs.length} descripciones en GitHub`)}
+                  </button>
+                  {linkNote && (
+                    <span role="status" className={cn('text-[12px]', linkNote.ok ? 'text-ok' : 'text-bad')}>
+                      {linkNote.text}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(!!meta.ticket || trackerConfigured) && (
+              <section aria-label="Tracker" className="rounded-xl bg-card px-3.5 py-3">
+                <div className="flex items-baseline gap-2 mb-2">
+                  <h3 className="text-[13px] font-semibold text-ink-50">Tracker</h3>
+                  <span className="text-[11.5px] text-faint">
+                    {!meta.ticket
+                      ? t('Not linked to a ticket yet.', 'Todavía no está vinculado a un ticket.')
+                      : pending.length === 0
+                        ? t('up to date', 'al día')
+                        : t(`${pending.length} to send — one per branch and pull request`, `${pending.length} para enviar — una por branch y pull request`)}
+                  </span>
+                </div>
+                <TicketPanel meta={meta} files={{ requirements: requirementsMd }} summary={summaryText} bare primary={false} />
+              </section>
+            )}
+
+            {strays.filter((r) => !included.includes(r.id)).length > 0 && (
+              <p className="px-1 text-[12px] text-faint leading-relaxed">
+                {t('Has uncommitted changes this spec did not make:', 'Tiene cambios sin commitear que este spec no hizo:')}{' '}
+                {strays
+                  .filter((r) => !included.includes(r.id))
+                  .map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setIncluded((x) => [...x, r.id])}
+                      title={t(`Ship ${r.id} with this spec too`, `Entregar ${r.id} también con este spec`)}
+                      className="mr-2 font-mono text-dim hover:text-ink-50 underline underline-offset-2"
+                    >
+                      {r.id} — {t('include', 'incluir')}
+                    </button>
+                  ))}
+              </p>
+            )}
+          </div>
+
+          <CompletionSummary meta={meta} specRel={meta.path} auto={specDone} onSummary={setSummaryText} />
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path, { isAbsolute } from 'node:path';
 import type { BranchCommit, BranchDiff, BranchFile, BranchSummary, CheckpointRestore, FileDiff, PrCheckout, PrFile, WorkspaceSearch } from './shared/types.js';
 
@@ -29,6 +29,63 @@ function git(cwd: string, args: string[], timeoutMs = 15000) {
     encoding: 'utf8',
     timeout: timeoutMs,
   });
+}
+
+const real = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+/**
+ * The top level of the repository `cwd` sits in, or `null` outside one.
+ * `--is-inside-work-tree` answers "somewhere under a repo"; this answers
+ * "which one", which is what decides whether a path handed to git means what
+ * the caller thinks it means.
+ */
+export function gitTopLevel(cwd: string): string | null {
+  if (!cwd || !existsSync(cwd)) return null;
+  const res = git(cwd, ['rev-parse', '--show-toplevel']);
+  const top = res.status === 0 ? res.stdout.trim() : '';
+  return top ? real(top) : null;
+}
+
+/** `cwd` is itself the root of a repository — not merely a folder inside one. */
+export function gitIsRepoRoot(cwd: string): boolean {
+  const top = gitTopLevel(cwd);
+  return !!top && top === real(cwd);
+}
+
+/**
+ * Repositories directly inside `dir` (two levels deep, dot-folders and
+ * `node_modules` skipped). A folder that holds repositories is a container:
+ * `git init` there would turn every one of them into an embedded gitlink.
+ */
+export function gitChildRepos(dir: string, depth = 2): string[] {
+  const found: string[] = [];
+  const walk = (d: string, left: number) => {
+    let names: string[] = [];
+    try {
+      names = readdirSync(d);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name.startsWith('.') || name === 'node_modules') continue;
+      const child = path.join(d, name);
+      try {
+        if (!statSync(child).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      if (existsSync(path.join(child, '.git'))) found.push(child);
+      else if (left > 1) walk(child, left - 1);
+    }
+  };
+  walk(dir, depth);
+  return found;
 }
 
 function emptyStatus(): GitStatus {
@@ -370,8 +427,17 @@ export function gitCreateBranch(
   fromMain = false
 ): CreateBranchResult {
   let output = '';
-  // Initialise the repo if missing.
+  // Initialise the repo if missing — but never a folder that holds repositories:
+  // `git init` there swallows each of them as an embedded gitlink.
   if (git(cwd, ['rev-parse', '--is-inside-work-tree']).status !== 0) {
+    if (gitChildRepos(cwd).length) {
+      return {
+        ok: false,
+        error:
+          'This folder is not a git repository, and it contains repositories. Create the branch in one of them.',
+        output,
+      };
+    }
     const init = gitInit(cwd);
     output += init.output + '\n';
     if (!init.ok) return { ok: false, error: init.error, output };
@@ -782,12 +848,29 @@ export function gitCheckpointRestore(cwd: string, runId: string, paths: string[]
   if (!cwd || !existsSync(cwd) || git(cwd, ['rev-parse', '--verify', '--quiet', ref]).status !== 0) {
     return { ...out, error: 'This run has no checkpoint.' };
   }
+  // The snapshot names files from the repository root. Anywhere else, `rel`
+  // would point at a different file than the one the run touched — and "not in
+  // the snapshot" would then delete a file the run had merely edited.
+  if (!gitIsRepoRoot(cwd)) {
+    return { ...out, error: 'A checkpoint can only be restored from the root of its repository.' };
+  }
   for (const rel of paths) {
     if (!rel || isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) {
       out.skipped.push({ path: rel, reason: 'outside the repository' });
       continue;
     }
-    if (git(cwd, ['cat-file', '-e', `${ref}:${rel}`]).status === 0) {
+    if (inNestedRepo(cwd, rel)) {
+      out.skipped.push({ path: rel, reason: 'belongs to another repository inside this one' });
+      continue;
+    }
+    // `ls-tree` tells "absent" (exit 0, no output) from "could not look"
+    // (non-zero) — only the first is a reason to delete anything.
+    const tree = git(cwd, ['ls-tree', ref, '--', rel]);
+    if (tree.status !== 0) {
+      out.skipped.push({ path: rel, reason: tree.stderr.trim() || 'could not read the checkpoint' });
+      continue;
+    }
+    if (tree.stdout.trim()) {
       const res = git(cwd, ['restore', `--source=${ref}`, '--worktree', '--', rel]);
       if (res.status === 0) out.restored.push(rel);
       else out.skipped.push({ path: rel, reason: res.stderr.trim() || 'git restore failed' });
@@ -801,6 +884,17 @@ export function gitCheckpointRestore(cwd: string, runId: string, paths: string[]
     }
   }
   return { ...out, ok: true };
+}
+
+/** Is `rel` inside a repository nested under `cwd`? Its files are not this repo's to restore. */
+function inNestedRepo(cwd: string, rel: string): boolean {
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  let dir = cwd;
+  for (const part of parts.slice(0, -1)) {
+    dir = path.join(dir, part);
+    if (existsSync(path.join(dir, '.git'))) return true;
+  }
+  return false;
 }
 
 // ---------- Search the workspace ----------

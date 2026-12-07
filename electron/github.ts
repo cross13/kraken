@@ -260,6 +260,21 @@ export async function ghCreatePullRequest(
   return { ok: true, data: toPrMeta(res.data as GhPull) };
 }
 
+/** Replace a PR's description — how sibling PRs of one spec get linked to each other. */
+export async function ghEditPullRequestBody(
+  owner: string,
+  repo: string,
+  number: number,
+  body: string
+): Promise<GitHubOpResult<PullRequestMeta>> {
+  const res = await ghFetch<GhPull>(`/repos/${owner}/${repo}/pulls/${number}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ body }),
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return { ok: true, data: toPrMeta(res.data as GhPull) };
+}
+
 export async function ghMergePullRequest(
   owner: string,
   repo: string,

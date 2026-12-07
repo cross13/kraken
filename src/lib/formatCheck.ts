@@ -146,7 +146,33 @@ export function checkRequirements(md: string, planMd?: string, tasksMd?: string)
 }
 
 /** plan.md. */
-export function checkPlan(md: string): FormatReport {
+/**
+ * In a workspace of several repositories a task that does not say which one it
+ * works in cannot be started, and one naming a repository that is not there
+ * never will be.
+ */
+function checkTaskRepos(md: string, repoIds: string[] | undefined, out: FormatFinding[]) {
+  if (!repoIds?.length) return;
+  const tasks = parseTasks(md).tasks;
+  const untagged = tasks.filter((t) => !t.repo).map((t) => t.id);
+  if (untagged.length)
+    out.push({
+      code: 'task-without-repo',
+      fixable: true,
+      blocking: true,
+      message: `${untagged.join(', ')} ${untagged.length === 1 ? 'does' : 'do'} not name a repository — write it in brackets after the id, "- [ ] T1 [${repoIds[0]}]: …" (this workspace has ${repoIds.join(', ')}).`,
+    });
+  const unknown = tasks.filter((t) => t.repo && !repoIds.includes(t.repo));
+  if (unknown.length)
+    out.push({
+      code: 'unknown-repo',
+      fixable: false,
+      blocking: true,
+      message: `${unknown.map((t) => `${t.id} [${t.repo}]`).join(', ')} — no such repository in this workspace (it has ${repoIds.join(', ')}).`,
+    });
+}
+
+export function checkPlan(md: string, repoIds?: string[]): FormatReport {
   const out: FormatFinding[] = [];
   if (!md.trim()) return report(out);
 
@@ -196,11 +222,13 @@ export function checkPlan(md: string): FormatReport {
         'The plan cites no AC-n ids — without them the Review view guesses coverage from wording instead of confirming it.',
     });
 
+  if (section !== null) checkTaskRepos(section, repoIds, out);
+
   return report(out);
 }
 
 /** tasks.md. */
-export function checkTasks(md: string): FormatReport {
+export function checkTasks(md: string, repoIds?: string[]): FormatReport {
   const out: FormatFinding[] = [];
   if (!md.trim()) return report(out);
 
@@ -244,6 +272,8 @@ export function checkTasks(md: string): FormatReport {
       message: `Tasks depend on ${unknownDeps.join(', ')}, which no task defines — those waves can never start.`,
     });
 
+  checkTaskRepos(md, repoIds, out);
+
   return report(out);
 }
 
@@ -251,10 +281,15 @@ export function checkTasks(md: string): FormatReport {
 export function checkDocument(
   file: SpecDocFile,
   md: string,
-  ctx: { planMd?: string; tasksMd?: string } = {}
+  ctx: {
+    planMd?: string;
+    tasksMd?: string;
+    /** the workspace's repository ids — only when it is made of several */
+    repoIds?: string[];
+  } = {}
 ): FormatReport {
-  if (file === 'plan') return checkPlan(md);
-  if (file === 'tasks') return checkTasks(md);
+  if (file === 'plan') return checkPlan(md, ctx.repoIds);
+  if (file === 'tasks') return checkTasks(md, ctx.repoIds);
   return checkRequirements(md, ctx.planMd, ctx.tasksMd);
 }
 

@@ -29,7 +29,7 @@ const skillDir = (skillFile: string) => skillFile.replace(/[\\/]SKILL\.md$/, '')
 export function SkillsStudio() {
   const t = useT();
   const root = useWorkspace((s) => s.root);
-  const skills = useWorkspace((s) => s.skills);
+  const skills = useWorkspace((s) => s.allSkills);
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const [query, setQuery] = useState('');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -53,7 +53,12 @@ export function SkillsStudio() {
     (!creating && skills.find((s) => s.path === selectedPath)) || filtered[0] || null;
 
   const groups: { label: string; items: SkillMeta[] }[] = [
-    { label: t('Project', 'Proyecto'), items: filtered.filter((s) => s.scope === 'workspace') },
+    { label: t('Project', 'Proyecto'), items: filtered.filter((s) => s.scope === 'workspace' && !s.repo) },
+    // One group per repository of the workspace that brings its own: they apply to that repository's tasks only.
+    ...[...new Set(filtered.map((s) => s.repo).filter(Boolean) as string[])].map((repo) => ({
+      label: t(`Repository · ${repo}`, `Repositorio · ${repo}`),
+      items: filtered.filter((s) => s.repo === repo),
+    })),
     { label: 'Global', items: filtered.filter((s) => s.scope === 'global') },
   ];
 

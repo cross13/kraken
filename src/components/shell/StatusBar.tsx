@@ -1,9 +1,9 @@
 import { GitBranch, PanelBottom } from 'lucide-react';
 import { useUi, SURFACE_LABEL } from '../../stores/ui';
 import { useT } from '../../lib/i18n';
-import { useGit } from '../../stores/git';
+import { useGit, useChangeCount } from '../../stores/git';
 import { useOrchestrator } from '../../stores/orchestrator';
-import { useWorkspace } from '../../stores/workspace';
+import { useWorkspace, useIsMultiRepo } from '../../stores/workspace';
 import { cn } from '../../lib/cn';
 
 /**
@@ -14,7 +14,11 @@ import { cn } from '../../lib/cn';
  */
 export function StatusBar() {
   const branch = useGit((s) => s.branch);
-  const changed = useGit((s) => s.files.length);
+  // In a workspace of several repositories the branch is the active one's, and
+  // says so; the change count is everything uncommitted, wherever it is.
+  const multi = useIsMultiRepo();
+  const activeRepo = useGit((s) => s.activeRepoId);
+  const changed = useChangeCount();
   const openSide = useUi((s) => s.openSide);
   const openOverlay = useUi((s) => s.openOverlay);
   const activeSpecId = useUi((s) => s.activeSpecId);
@@ -34,7 +38,7 @@ export function StatusBar() {
   const tab = tabs.find((t) => t.id === activeTabId);
   const where = tab
     ? tab.kind === 'diff'
-      ? `${tab.path} ↔ HEAD`
+      ? `${tab.repo ? `${tab.repo}/` : ''}${tab.path} ↔ HEAD`
       : root && tab.path.startsWith(`${root}/`)
         ? tab.path.slice(root.length + 1)
         : tab.path
@@ -56,7 +60,7 @@ export function StatusBar() {
           className="flex items-center gap-1.5 font-mono hover:text-ink-50 max-w-[240px]"
         >
           <GitBranch size={12} className="shrink-0" />
-          <span className="truncate">{branch}</span>
+          <span className="truncate">{multi ? `${activeRepo} · ${branch}` : branch}</span>
         </button>
       )}
       {branch && (

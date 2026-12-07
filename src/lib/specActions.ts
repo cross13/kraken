@@ -14,6 +14,8 @@ import {
 } from './agentRouter';
 import { resolveAgent, resolveSkill } from './verifyLibrary';
 import { extractTasksSection } from '../../electron/shared/planTasks';
+import { multiRepoPlanRule, multiRepoTasksRule } from './repos';
+import type { WorkspaceRepo } from '../../electron/shared/types';
 import type { SkillMeta, SpecKind, SpecMeta, TicketSummary } from '../../electron/shared/types';
 
 // Declared next to the router that dispatches on it; re-exported here because
@@ -35,8 +37,11 @@ function draftPrompt(
   meta: SpecMeta,
   specRel: string,
   file: SpecDocFile,
-  noStops = false
+  noStops = false,
+  repos: readonly WorkspaceRepo[] = []
 ): string {
+  const planRepos = multiRepoPlanRule(repos);
+  const tasksRepos = multiRepoTasksRule(repos);
   const targetPath = `${specRel}/${file}.md`;
   const prompts: Record<SpecDocFile, string> = {
     requirements: `Draft or refine **requirements.md** for the feature spec "${meta.name}".
@@ -82,14 +87,14 @@ Leave a \`## Critical Decisions\` heading at the end of the file (with no entrie
 Format each task line **exactly** as \`- [ ] T1: <description> — _outcome: ..._\` — a plain checkbox, then the bare id (T1, T2, …), then a colon. Do NOT wrap the id or checkbox in markdown bold/emphasis (no \`**T1**\`, no \`__T1__\`). Optionally name a specialized agent as \`- [ ] T1 @agent-name: <description>\`.
 
 The \`## Tasks\` section is what the Build stage executes: approving this plan copies it into tasks.md verbatim, so **a plan without it cannot be approved**.
-
+${planRepos ? `\n${planRepos}\n` : ''}
 ${editInstruction(targetPath)}`,
     tasks: `Draft or refine **tasks.md** for "${meta.name}".
 
 Read the current \`${specRel}/plan.md\` first. Then produce dependency-ordered waves: Wave 1 = no dependencies and parallel-safe; each later wave lists its prerequisites explicitly. Every task has a single observable outcome. Close with a Verification checklist that maps every acceptance criterion to at least one task.
 
 Format each task line **exactly** as \`- [ ] T1: <description>\` — a plain checkbox, then the bare id (T1, T2, …), then a colon. Do NOT wrap the id or checkbox in markdown bold/emphasis (no \`**T1**\`, no \`__T1__\`). Optionally name a specialized agent as \`- [ ] T1 @agent-name: <description>\`.
-
+${tasksRepos ? `\n${tasksRepos}\n` : ''}
 ${editInstruction(targetPath)}`,
   };
   return prompts[file];
@@ -200,13 +205,13 @@ export function draftSpecDoc(opts: DraftOptions): Promise<boolean> {
   const { meta, files, file } = opts;
   const chat = useChat.getState();
   const orch = useOrchestrator.getState();
-  const { agents, skills, root } = useWorkspace.getState();
+  const { agents, skills, root, repos } = useWorkspace.getState();
   const specRel = meta.path.replace(root ? root + '/' : '', '');
 
   // Revising, improving, or running hands-off never stops to ask: the document
   // has to come back changed.
   const noStops = Boolean(opts.noStops || opts.improve || opts.feedback);
-  const parts = [draftPrompt(meta, specRel, file, noStops)];
+  const parts = [draftPrompt(meta, specRel, file, noStops, repos)];
   if (opts.brief) {
     parts.push(`The user described the work as:\n\n> ${opts.brief.split('\n').join('\n> ')}`);
   }

@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { useUi, type EditorTab } from '../../stores/ui';
 import { useWorkspace } from '../../stores/workspace';
 import { useGit, statusLetter } from '../../stores/git';
+import { IMPLICIT_REPO_ID, repoForPath } from '../../../electron/shared/repos';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
 
@@ -25,8 +26,8 @@ export function EditorTabs() {
   const surface = useUi((s) => s.surface);
   const activeSpecId = useUi((s) => s.activeSpecId);
   const specs = useWorkspace((s) => s.specs);
-  const root = useWorkspace((s) => s.root);
-  const changed = useGit((s) => s.files);
+  const gitRepos = useGit((s) => s.repos);
+  const wsRepos = useWorkspace((s) => s.repos);
 
   const spec = surface === 'spec' ? specs.find((s) => s.id === activeSpecId) : null;
   const t = useT();
@@ -51,8 +52,15 @@ export function EditorTabs() {
     );
 
   const statusOf = (t: EditorTab) => {
-    const rel = t.kind === 'diff' ? t.path : root && t.path.startsWith(`${root}/`) ? t.path.slice(root.length + 1) : null;
-    const f = rel ? changed.find((c) => c.path === rel) : undefined;
+    // A diff tab names its repository; a file tab is looked up by where it sits.
+    const hit =
+      t.kind === 'diff'
+        ? { id: t.repo ?? IMPLICIT_REPO_ID, rel: t.path }
+        : (() => {
+            const h = repoForPath(wsRepos, t.path);
+            return h ? { id: h.repo.id, rel: h.rel } : null;
+          })();
+    const f = hit ? gitRepos[hit.id]?.files.find((c) => c.path === hit.rel) : undefined;
     return f ? statusLetter(f) : null;
   };
 
@@ -91,7 +99,7 @@ export function EditorTabs() {
               onAuxClick={(e) => {
                 if (e.button === 1) closeTab(tab.id);
               }}
-              title={tab.kind === 'diff' ? `${tab.path} — ${t('diff against HEAD', 'diff contra HEAD')}` : tab.path}
+              title={tab.kind === 'diff' ? `${tab.repo ? `${tab.repo}/` : ''}${tab.path} — ${t('diff against HEAD', 'diff contra HEAD')}` : tab.path}
               className={cn(
                 'h-full pl-3.5 pr-1 flex items-center gap-2 font-mono text-[12px] max-w-[260px]',
                 active ? 'text-ink-50 font-medium' : 'text-faint group-hover:text-ink-100'

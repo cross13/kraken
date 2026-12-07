@@ -216,6 +216,10 @@ function migrateRuns(d: Database.Database) {
     'context_window INTEGER',
     'cost_usd REAL',
     'num_turns INTEGER',
+    // Multi-repo workspaces: which repository the run worked in, and where it started.
+    // NULL on both is the classic shape — the run ran at `workspace_path`.
+    'repo_id TEXT',
+    'cwd TEXT',
   ];
   for (const col of cols) {
     try {
@@ -458,15 +462,17 @@ export interface BeginRunInput {
   wave?: string | null;
   dependsOn?: string[] | null;
   modelSource?: string | null;
+  repoId?: string | null;
+  cwd?: string | null;
 }
 
 export function beginRun(input: BeginRunInput) {
   const d = require_db();
   d.prepare(
     `INSERT INTO runs (id, workspace_path, spec_id, backend, model, agent, source, status, prompt, system, started_at,
-       skill, skill_scope, route_reason, agent_scope, kind, task_id, wave, depends_on, model_source)
+       skill, skill_scope, route_reason, agent_scope, kind, task_id, wave, depends_on, model_source, repo_id, cwd)
      VALUES (@id, @workspace_path, @spec_id, @backend, @model, @agent, @source, 'running', @prompt, @system, @started_at,
-       @skill, @skill_scope, @route_reason, @agent_scope, @kind, @task_id, @wave, @depends_on, @model_source)`
+       @skill, @skill_scope, @route_reason, @agent_scope, @kind, @task_id, @wave, @depends_on, @model_source, @repo_id, @cwd)`
   ).run({
     id: input.id,
     workspace_path: input.workspacePath ?? null,
@@ -487,6 +493,8 @@ export function beginRun(input: BeginRunInput) {
     wave: input.wave ?? null,
     depends_on: input.dependsOn && input.dependsOn.length ? JSON.stringify(input.dependsOn) : null,
     model_source: input.modelSource ?? null,
+    repo_id: input.repoId ?? null,
+    cwd: input.cwd ?? null,
   });
 }
 

@@ -136,6 +136,12 @@ of the four `*:create-default` handlers — seeding upgrades untouched defaults,
 strip prints `seedSummary(report)` after every press). This is the entry point — most views read
 from here and call `refreshAll()` after a mutation.
 
+It also holds the workspace's **repositories**: `repos` (`WorkspaceRepo[]`, one implicit entry in a
+single-repo workspace), `repoTrees` (the tree of each repository that lives outside the folder),
+`allAgents` / `allSkills` (everything installed, repository-owned items tagged `repo`) beside
+`agents` / `skills` (the workspace-level resolution, `resolveForRepo(all, null)`), the actions
+`addRepo` / `removeRepo` / `setRepoRole`, and the hooks `useIsMultiRepo()` / `useRepo(id)`.
+
 ### `chat.ts` — `useChat`
 The Assistant session's single conversation: `messages`, `busy`, `currentRequestId`, `selectedAgent`,
 `pendingPrompt` and `pendingContext`. Actions: `push`, `appendDelta(id, text, channel?)`, `finish(id)`,
@@ -253,6 +259,17 @@ re-reads once more instead of returning the older answer). One store so the acti
 the Changes view, the Explorer's decorations, the commit box, Ship's stepper and the status bar
 cannot disagree. `App` refreshes it on workspace open, every 6 s, on window focus and whenever a
 run finishes.
+
+**Several repositories:** the store reads every one into `repos: Record<repoId, RepoGit>` (+
+`order`) and keeps an `activeRepoId`; the top-level fields above are *that* repository's, so every
+existing consumer keeps working and follows `RepoSwitcher` (`components/RepoSwitcher.tsx`, drawn
+only in a multi-repo workspace: Changes, Repository, Activity › Reviews). Helpers: `useGitRoot()`
+(the active repository's folder), `gitTarget(repoId?)` → `{cwd, repoId, specRoot}` for a spec-aware
+git call, `useFileChange(abs)` / `useDirChanged(abs)` (asked of whichever repository holds the
+path — the Explorer, the file viewer, the tabs), `useChangeCount()` (all repositories — the
+activity-bar badge and the status bar). A component given a `repoId` prop (`CommitBox`,
+`PrComposer`, `CodeReviewPanel`, `DiffEditor`'s `repo`) reads that repository instead of the active
+one; that is how Ship draws one set of steps per repository (`ShipMulti` over `ShipSteps`).
 
 ### `theme.ts` — `useTheme`
 The active visual palette (`brasa` [default] | `brasa-dark` | `signal` | `abyss` |
@@ -840,6 +857,21 @@ draft message or a review in flight survives. Step state is derived, not stored:
 (`CompletionSummary` → `<spec>/summary.md`, with *Regenerate*) is a `.k-split` aside beside the
 stepper; the completion headline prints once; *Reopen Build* is a quiet link. Before the spec is
 `done` the step shows a note instead of auto-generating a summary.
+
+### Changing a task that cannot be done (`reworkTask` in `TaskRunner`)
+
+*Refine* re-runs a **finished** task with feedback. Its counterpart for a task that is not done —
+it cannot be built as written, or it turned out to be wrong — is **Change the task** in the task
+panel (`TaskFocus`, shown for a task that is neither done nor running). It takes a sentence and
+starts one run (`source: 'rework:<id>'`, kind `refine`, the planner agent routed for `tasks`, the
+planning model) that edits **documents only**: it rewords, splits or replaces the task line in
+`tasks.md` keeping its id and its `AC-n` citations, mirrors the change in `plan.md`'s `## Tasks`,
+and appends a `### Critical Decision — T3: …` saying what changed and why. It writes no code; the
+task is then run as usual. In a multi-repo workspace it runs at the workspace root, so it can
+retarget the task to another repository.
+
+A multi-repo workspace adds one more thing to this panel: a task with no repository tag (or an
+unknown one) shows one chip per repository, and picking one writes the tag (`setTaskRepo`).
 
 ### Committing (`components/CommitBox.tsx`)
 

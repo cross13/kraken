@@ -36,6 +36,10 @@ export interface TaskView {
   lines: PreviewLine[];
   /** the last run's error, when it failed and nothing has succeeded since */
   error: string | null;
+  /** the repository it works in — only in a workspace made of several */
+  repo?: string | null;
+  /** it names no repository of this workspace, so it cannot start */
+  needsRepo?: boolean;
 }
 
 const W = 264;
@@ -492,7 +496,11 @@ export function TaskFocus({
   pinned,
   slotsBusy,
   refining,
+  refineMode = 'refine',
   refineFeedback,
+  repoChoices = [],
+  onSetRepo,
+  onReworkStart,
   onFollow,
   onInspect,
   onRun,
@@ -509,7 +517,13 @@ export function TaskFocus({
   pinned: boolean;
   slotsBusy: boolean;
   refining: boolean;
+  /** what the feedback box does: adjust finished work, or rewrite the task itself */
+  refineMode?: 'refine' | 'rework';
   refineFeedback: string;
+  /** the workspace's repository ids, when it is made of several */
+  repoChoices?: string[];
+  onSetRepo?: (repoId: string) => void;
+  onReworkStart?: () => void;
   onFollow: () => void;
   onInspect: () => void;
   onRun: () => void;
@@ -565,12 +579,44 @@ export function TaskFocus({
 
       <div className="space-y-0.5 text-[12px]">
         {agent && <div className="font-mono text-ink-200 truncate">@{agent}</div>}
+        {view?.repo && !view.needsRepo && (
+          <div className="text-ink-200 truncate">
+            {t('Repository', 'Repositorio')} <span className="font-mono">{view.repo}</span>
+          </div>
+        )}
         <div className="text-faint">
           {task.dependencies.length > 0
             ? `${t('Depends on', 'Depende de')} ${task.dependencies.join(', ')}`
             : `${task.waveLabel} · ${t('depends on no task', 'no depende de ninguna tarea')}`}
         </div>
       </div>
+
+      {view?.needsRepo && repoChoices.length > 0 && state !== 'running' && (
+        <div className="rounded-lg bg-agent-tint/60 ring-1 ring-agent/25 p-2.5 space-y-2">
+          <p className="m-0 text-[12px] leading-snug text-ink-50">
+            {view.repo
+              ? t(
+                  `This workspace has no repository called "${view.repo}". Which one does this task work in?`,
+                  `Este workspace no tiene un repositorio llamado "${view.repo}". ¿En cuál trabaja esta tarea?`
+                )
+              : t(
+                  'This task does not say which repository it works in, so it cannot start. Pick one.',
+                  'Esta tarea no dice en qué repositorio trabaja, así que no puede empezar. Elegí uno.'
+                )}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {repoChoices.map((id) => (
+              <button
+                key={id}
+                onClick={() => onSetRepo?.(id)}
+                className="h-7 px-2.5 rounded-md bg-elev font-mono text-[12px] text-ink-50 hover:bg-line transition"
+              >
+                {id}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-1.5">
         {state === 'running' && (
@@ -582,7 +628,7 @@ export function TaskFocus({
             <Square size={11} /> {t('Stop', 'Detener')}
           </button>
         )}
-        {(state === 'ready' || state === 'queued' || state === 'failed') && (
+        {(state === 'ready' || state === 'queued' || state === 'failed') && !view?.needsRepo && (
           <button
             onClick={onRun}
             disabled={slotsBusy}
@@ -610,6 +656,18 @@ export function TaskFocus({
             <Wand2 size={11} /> {t('Refine', 'Refinar')}
           </button>
         )}
+        {state !== 'done' && state !== 'running' && !refining && onReworkStart && (
+          <button
+            onClick={onReworkStart}
+            title={t(
+              'This task cannot be done as written, or it is the wrong task? Tell Claude what is off and it rewrites the task — reword, split or replace it — without touching the code.',
+              '¿Esta tarea no se puede hacer como está escrita, o es la tarea equivocada? Decile a Claude qué está mal y reescribe la tarea — la reformula, la divide o la reemplaza — sin tocar el código.'
+            )}
+            className={quiet}
+          >
+            <Wand2 size={11} /> {t('Change the task', 'Cambiar la tarea')}
+          </button>
+        )}
         <button
           onClick={onInspect}
           title={t('Agent, run details and the full transcript', 'Agent, detalles de la corrida y el transcript completo')}
@@ -628,8 +686,17 @@ export function TaskFocus({
       {refining && (
         <div className="rounded-lg bg-panel ring-1 ring-ink-50/[0.08] p-2 space-y-2">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink-50">
-            <Wand2 size={11} /> {t('Refine', 'Refinar')} {task.id}
+            <Wand2 size={11} />{' '}
+            {refineMode === 'rework' ? t('Change', 'Cambiar') : t('Refine', 'Refinar')} {task.id}
           </div>
+          {refineMode === 'rework' && (
+            <p className="m-0 text-[11.5px] leading-snug text-faint">
+              {t(
+                'Claude rewrites this task in tasks.md and notes why in the plan. No code is touched; you start the task afterwards.',
+                'Claude reescribe esta tarea en tasks.md y anota el porqué en el plan. No se toca código; la tarea la arrancás vos después.'
+              )}
+            </p>
+          )}
           <textarea
             autoFocus
             value={refineFeedback}
@@ -638,10 +705,17 @@ export function TaskFocus({
               if (e.key === 'Enter' && isMod(e.nativeEvent)) onRefineSubmit();
               if (e.key === 'Escape') onRefineCancel();
             }}
-            placeholder={t(
-              "What needs to change? e.g. 'use strict TypeScript types', 'add a test for the empty case'…",
-              "¿Qué tiene que cambiar? ej. 'usá tipos estrictos de TypeScript', 'agregá un test para el caso vacío'…"
-            )}
+            placeholder={
+              refineMode === 'rework'
+                ? t(
+                    "What is wrong with this task? e.g. 'that endpoint does not exist, use the events API', 'too big — split the migration from the UI'…",
+                    "¿Qué está mal en esta tarea? ej. 'ese endpoint no existe, usá la API de eventos', 'es muy grande — separá la migración de la UI'…"
+                  )
+                : t(
+                    "What needs to change? e.g. 'use strict TypeScript types', 'add a test for the empty case'…",
+                    "¿Qué tiene que cambiar? ej. 'usá tipos estrictos de TypeScript', 'agregá un test para el caso vacío'…"
+                  )
+            }
             rows={3}
             className="w-full text-[12px] px-2 py-1.5 rounded-md bg-bg focus:ring-1 focus:ring-accent outline-none resize-y"
           />

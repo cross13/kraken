@@ -7,6 +7,12 @@ export interface ParsedTask {
   dependencies: string[];
   /** optional per-task specialized agent, written as `- [ ] T1 @agent-name: ...` */
   agent?: string;
+  /**
+   * The repository this task works in, written as `- [ ] T1 [api]: …` — only
+   * in a workspace made of several. Parsed out of the line, never part of
+   * `description`, so it cannot colour agent routing.
+   */
+  repo?: string;
   lineIndex: number;
   raw: string;
 }
@@ -29,8 +35,12 @@ const waveRegex = /^#{2,4}\s*Wave\s+(\d+)\s*(?:\(([^)]*)\))?/i;
 // Tolerates markdown emphasis the model often adds around the id, e.g.
 // `- [ ] **T1**: …` or `- [ ] **T1:** …` — the `[*_]*` runs absorb the markers
 // so the id, agent, and description still parse cleanly (no manual cleanup).
+//
+// A multi-repo workspace adds the task's repository in brackets, before or
+// after the agent: `- [ ] T1 [api] @backend-expert: …`. It is anchored to the
+// id — a `[link]` later in the sentence is description, not a repository.
 const taskRegex =
-  /^(\s*)-\s*\[(\s|x|X)\]\s*[*_]*\s*(T\d+)\s*[*_]*\s*(?:@([\w-]+))?\s*[*_]*\s*[:.\-]?\s*[*_]*\s*(.*)$/;
+  /^(\s*)-\s*\[(\s|x|X)\]\s*[*_]*\s*(T\d+)\s*[*_]*\s*(?:\[([a-z0-9][a-z0-9._-]*)\]\s*)?(?:@([\w-]+)\s*)?(?:\[([a-z0-9][a-z0-9._-]*)\]\s*)?[*_]*\s*[:.\-]?\s*[*_]*\s*(.*)$/;
 
 export function parseTasks(md: string): ParsedTasksDoc {
   const lines = md.split('\n');
@@ -56,8 +66,9 @@ export function parseTasks(md: string): ParsedTasksDoc {
     const tm = line.match(taskRegex);
     if (tm) {
       const id = tm[3];
-      const agent = tm[4];
-      const inline = tm[5];
+      const repo = tm[4] ?? tm[6];
+      const agent = tm[5];
+      const inline = tm[7];
       // Pick up "(depends on T1, T2)" inside the task line too.
       const inlineDeps = Array.from(inline.matchAll(/depends?\s+on\s+([T0-9,\s]+)/gi)).flatMap(
         (m) => Array.from(m[1].matchAll(/T\d+/g)).map((x) => x[0])
@@ -78,6 +89,7 @@ export function parseTasks(md: string): ParsedTasksDoc {
           ...inlineDeps,
         ]).filter((d) => d !== id),
         agent: agent || undefined,
+        repo: repo || undefined,
         lineIndex: i,
         raw: line,
       });
@@ -165,4 +177,21 @@ export function summarize(doc: ParsedTasksDoc): {
     pctDone: total === 0 ? 0 : Math.round((done / total) * 100),
     allDone: total > 0 && pending === 0,
   };
+}
+
+/**
+ * Write (or replace) the repository tag of the task on `lineIndex`, leaving
+ * everything else on the line as it was. Returns the document unchanged when
+ * that line is not a task.
+ */
+export function setTaskRepo(md: string, lineIndex: number, repoId: string): string {
+  const lines = md.split('\n');
+  const line = lines[lineIndex];
+  if (line === undefined || !taskRegex.test(line)) return md;
+  // Drop a tag on either side of the agent, then put the new one right after the id.
+  const head = /^(\s*-\s*\[(?:\s|x|X)\]\s*[*_]*\s*T\d+[*_]*)\s*(?:\[[a-z0-9][a-z0-9._-]*\]\s*)?((?:@[\w-]+)?)\s*(?:\[[a-z0-9][a-z0-9._-]*\]\s*)?/;
+  lines[lineIndex] = line.replace(head, (_m, id: string, agent: string) => {
+    return `${id} [${repoId}]${agent ? ` ${agent}` : ''}`;
+  });
+  return lines.join('\n');
 }

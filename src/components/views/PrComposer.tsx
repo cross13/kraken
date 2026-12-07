@@ -1,3 +1,5 @@
+import { useGit, gitTarget } from '../../stores/git';
+import { specRepoState } from '../../../electron/shared/repos';
 import { useModels } from '../../stores/models';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -44,8 +46,14 @@ export function PrComposer({
   bare = false,
   primary = true,
   refreshKey,
+  repoId,
+  onCreated,
 }: {
   meta: SpecMeta | null;
+  /** open the PR from this repository of the workspace instead of the active one */
+  repoId?: string;
+  /** the PR as GitHub returned it — a multi-repo Ship links siblings with it */
+  onCreated?: (pr: { number: number; url: string }) => void;
   specRel?: string;
   /** requirements.md / bugfix.md, for the criteria checklist */
   requirementsMd?: string;
@@ -60,7 +68,12 @@ export function PrComposer({
   refreshKey?: unknown;
 }) {
   const t = useT();
-  const root = useWorkspace((s) => s.root)!;
+  // Git and GitHub run in one repository: the one named, else the active one —
+  // the workspace folder itself when it is a single repository.
+  const wsRoot = useWorkspace((s) => s.root)!;
+  const repoKey = useGit((s) => repoId ?? s.activeRepoId);
+  const root = useGit((s) => s.repos[repoKey]?.path) ?? wsRoot;
+  const lastReview = meta ? specRepoState(meta, repoKey).review : undefined;
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const startRun = useOrchestrator((s) => s.startRun);
   const finishRun = useOrchestrator((s) => s.finishRun);
@@ -204,6 +217,7 @@ ${branchDigest(branch)}`,
         },
       ],
       cwd: root,
+      workspaceRoot: wsRoot,
       source: 'pr:overview',
       specId: meta?.id,
       kind: 'spec',
@@ -217,6 +231,7 @@ ${branchDigest(branch)}`,
       const res = await window.octo.github.createPr({
         cwd: root,
         specId: meta?.id,
+        ...(({ specRoot, repoId: rid }) => ({ specRoot, repoId: rid }))(gitTarget(repoKey)),
         title: title.trim() || prTitle(meta, branch?.branch),
         body,
         base: baseChoice?.trim() || undefined,
@@ -230,6 +245,7 @@ ${branchDigest(branch)}`,
           text: t(`PR #${res.data.number} opened`, `PR #${res.data.number} abierto`),
         });
         onOpened?.(res.data.url);
+        onCreated?.({ number: res.data.number, url: res.data.url });
       } else {
         setNotice({
           tone: 'bad',
@@ -454,16 +470,16 @@ ${branchDigest(branch)}`,
             : t('Pushes the branch, then opens the PR.', 'Pushea el branch y después abre el PR.')}
         </span>
         {/* Advisory only: a review informs the PR, it never blocks it. */}
-        {meta && !meta.review ? (
+        {meta && !lastReview ? (
           <span className="text-[11.5px] text-faint">· {t('Not reviewed yet', 'Todavía sin review')}</span>
-        ) : meta?.review?.counts.blocker ? (
+        ) : lastReview?.counts.blocker ? (
           <span className="text-[11.5px] text-bad">
             ·{' '}
-            {meta.review.counts.blocker === 1
+            {lastReview.counts.blocker === 1
               ? t('1 blocker in the last review', '1 blocker en el último review')
               : t(
-                  `${meta.review.counts.blocker} blockers in the last review`,
-                  `${meta.review.counts.blocker} blockers en el último review`
+                  `${lastReview.counts.blocker} blockers in the last review`,
+                  `${lastReview.counts.blocker} blockers en el último review`
                 )}
           </span>
         ) : null}

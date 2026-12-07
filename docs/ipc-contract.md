@@ -50,11 +50,16 @@ workspace root and its file tree. `seedUpgrade(root)` → `SeedReport` runs the 
 `useWorkspace.openWorkspace` right after `open`; a per-root `seededLibraryVersion` makes it a
 no-op once the workspace is current.
 
+`repos(root)` → `WorkspaceRepo[]` (always at least the implicit one), `detectRepos(root)` →
+`RepoCandidate[]`, `pickRepo()`, `addRepo({root, path, id?, role?})`, `removeRepo({root, id})`,
+`setRepoRole({root, id, role})` → `WorkspaceRepoResult` (`{ok, error?, repos}`) read and edit
+`.octo/workspace.json`. Removing never touches the folder.
+
 ### `specs`
 `list(root)`, `create(root, name, kind, brief?)`, `read(root, id)`, `writeFile(root, id, file, content)`,
 `advance(root, id)`, `setPhase(root, id, phase)`, `delete(root, id)` — the SDD spec lifecycle.
-`readReview(root, id)` / `saveReview({root, id, markdown, stamp})` read and write the spec's
-`review.md` and stamp `SpecMeta.review`; written directly, **not** through `writeFile`, so a saved
+`readReview(root, id, repoId?)` / `saveReview({root, id, markdown, stamp, repoId?})` read and write the spec's
+`review.md` (`review-<repoId>.md` for a named repository) and stamp `SpecMeta.review`; written directly, **not** through `writeFile`, so a saved
 review never fires `file-save-in-app` hooks.
 `advance` walks `requirements → plan → build → done`; `setPhase` can reopen a phase (Re-sync).
 `create`'s optional `brief` is the text typed on Home (or the ticket's content): it is stored on `SpecMeta` and quoted at
@@ -167,6 +172,12 @@ entry carries a `source` (`'api' | 'cli-config' | 'catalog'`) so the UI states h
 See [`backends.md`](./backends.md) → Model discovery.
 
 ### `git`
+**Multi-repo:** every handler's `cwd` / `workspacePath` is the **repository** git runs in. The
+ones that record onto a spec — `checkout`, `createBranch`, `commitPush`, and `github.createPr` /
+`mergePr` — also take optional `specRoot` (the workspace holding the spec) and `repoId`, and write
+to `SpecMeta.repos[repoId]`. `checkpointInfo` / `checkpointRestore` are the exception: their `cwd`
+is the workspace root and main fans out over the repositories.
+
 `branchSummary({cwd, base?})` → `BranchSummary` reports what the current branch adds on top of its
 base: the commits (`git log base..HEAD`) and the per-file line counts (`git diff --numstat
 base...HEAD`, three dots — the changes *this branch introduced*, not what happened on the base
@@ -208,6 +219,9 @@ renderer uses to decide whether a run is still the author of a change.
 `{ ok, error?, output, … }` result objects.
 
 ### `github`
+`updatePrBody({cwd, number, body})` rewrites a PR's description — used to cross-link the PRs of a
+multi-repo spec, after showing which ones.
+
 `status()` → `GitHubAuthStatus` (`{installed, loggedIn, login?, error?}` — is the local `gh` CLI
 there and signed in; there is no token to set, Octo calls `gh api`), `repoInfo(cwd)`,
 `listBranches(cwd)` (remote branches — the valid PR base targets, used by the create-PR base
@@ -228,6 +242,9 @@ settings, secrets, agents, skills, hooks or steering, refuses a path outside the
 directory, and **throws while any run is active** so nothing writes a spec back mid-delete.
 
 ### `history`
+`specWrites({workspacePath, specId})` → absolute paths the spec's runs wrote (Ship uses it to find
+the repositories a spec touched).
+
 `listRuns`, `getRun`, `listRunFiles`, `runFileCounts`, `listSpecFiles`, `listErrors`, `stats`,
 `specRunStats`, `listSpecEvents`. Read-only queries over the SQLite mirror (`electron/db.ts`).
 `specRunStats(root)` returns per-spec run aggregates (`runs`, `errors`, `cancelled`,
@@ -242,6 +259,10 @@ File-level, last-writer-wins. Feeds the Changes view's *By task* grouping and th
 attribution strip.
 
 ### `claude`
+`stream(payload: ClaudeStreamPayload)` — one shared declaration. `cwd` is where the run stands;
+`workspaceRoot`, `repoId` and `addDirs` are set (via `runTarget`) only when that is one repository
+of several.
+
 `stream(payload)` (fire-and-forget `send` on `claude:stream`), `cancel(requestId)`, and
 `onEvent(handler)` (subscribes to `claude:event`). The `payload` carries messages, system,
 model, cwd, plus routing/audit metadata (`agent`, `skill`, `routeReason`, `kind`, `taskId`,

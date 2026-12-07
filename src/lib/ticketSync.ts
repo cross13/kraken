@@ -15,8 +15,8 @@ export type SyncEvent =
   | { kind: 'spec-created' }
   | { kind: 'plan-approved'; plan: string; criteria: string[] }
   | { kind: 'phase-advanced'; phase: string }
-  | { kind: 'branch-created'; branch: string }
-  | { kind: 'pr-opened'; url: string; number?: number }
+  | { kind: 'branch-created'; branch: string; repo?: string }
+  | { kind: 'pr-opened'; url: string; number?: number; repo?: string }
   | { kind: 'spec-done'; summary?: string };
 
 /** Mirrors `eventId` in `electron/tickets.ts` — the two must agree. */
@@ -25,7 +25,8 @@ export function syncEventId(ev: SyncEvent): string {
     case 'phase-advanced':
       return `phase-advanced:${ev.phase}`;
     case 'branch-created':
-      return `branch-created:${ev.branch}`;
+      // One per repository in a multi-repo workspace: the same branch name exists in each.
+      return ev.repo ? `branch-created:${ev.repo}:${ev.branch}` : `branch-created:${ev.branch}`;
     case 'pr-opened':
       return `pr-opened:${ev.url}`;
     default:
@@ -64,6 +65,12 @@ export function pendingEvents(
   }
   if (meta.branch) out.push({ kind: 'branch-created', branch: meta.branch });
   if (meta.prUrl) out.push({ kind: 'pr-opened', url: meta.prUrl, number: meta.prNumber });
+  // A multi-repo workspace: every repository this spec has a branch or a PR in.
+  const perRepo = Object.entries(meta.repos ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  for (const [repo, st] of perRepo)
+    if (st.branch) out.push({ kind: 'branch-created', branch: st.branch, repo });
+  for (const [repo, st] of perRepo)
+    if (st.prUrl) out.push({ kind: 'pr-opened', url: st.prUrl, number: st.prNumber, repo });
   if (meta.phase === 'done') out.push({ kind: 'spec-done', summary });
 
   return out.filter((ev) => !applied.has(syncEventId(ev)));
@@ -82,9 +89,13 @@ export function eventLabel(ev: SyncEvent): string {
     case 'phase-advanced':
       return tr(`Note that ${ev.phase} was approved`, `Anotar que se aprobó ${ev.phase}`);
     case 'branch-created':
-      return tr(`Link branch ${ev.branch}`, `Vincular el branch ${ev.branch}`);
+      return ev.repo
+        ? tr(`Link branch ${ev.branch} of ${ev.repo}`, `Vincular el branch ${ev.branch} de ${ev.repo}`)
+        : tr(`Link branch ${ev.branch}`, `Vincular el branch ${ev.branch}`);
     case 'pr-opened':
-      return tr('Link the pull request', 'Vincular el pull request');
+      return ev.repo
+        ? tr(`Link the pull request of ${ev.repo}`, `Vincular el pull request de ${ev.repo}`)
+        : tr('Link the pull request', 'Vincular el pull request');
     case 'spec-done':
       return tr('Move it to review', 'Pasarlo a revisión');
   }

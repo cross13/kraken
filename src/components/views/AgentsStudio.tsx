@@ -26,7 +26,7 @@ import {
 export function AgentsStudio() {
   const t = useT();
   const root = useWorkspace((s) => s.root);
-  const agents = useWorkspace((s) => s.agents);
+  const agents = useWorkspace((s) => s.allAgents);
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const [query, setQuery] = useState('');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -47,7 +47,9 @@ export function AgentsStudio() {
       : agents;
   }, [agents, query]);
 
-  const workspaceAgents = filtered.filter((a) => a.scope === 'workspace');
+  const workspaceAgents = filtered.filter((a) => a.scope === 'workspace' && !a.repo);
+  // Agents a repository of the workspace brings: they route only for that repository's tasks.
+  const repoIds = [...new Set(filtered.map((a) => a.repo).filter(Boolean) as string[])];
   const globalAgents = filtered.filter((a) => a.scope === 'global');
 
   const selected =
@@ -135,6 +137,15 @@ export function AgentsStudio() {
                     selected={selected}
                     onSelect={select}
                   />
+                  {repoIds.map((repo) => (
+                    <AgentGroup
+                      key={repo}
+                      label={t(`Repository · ${repo}`, `Repositorio · ${repo}`)}
+                      agents={filtered.filter((a) => a.repo === repo)}
+                      selected={selected}
+                      onSelect={select}
+                    />
+                  ))}
                   <AgentGroup
                     label="Global"
                     agents={globalAgents}

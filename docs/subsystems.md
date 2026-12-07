@@ -72,6 +72,101 @@ parallel format.
   working. Their hashes stay in `SHIPPED_DEFAULT_HASHES` so a retired default is still
   distinguishable from a user's own agent; nothing deletes them.
 
+## Multi-repo workspaces (`electron/workspaceRepos.ts` + `electron/shared/repos.ts`)
+
+A workspace is a folder made of **one or several repositories**, so one spec can build a feature
+across all of them in a single run. The rule everything else follows: **a workspace with no
+manifest behaves exactly as before** — the folder is its own repository under the implicit id
+`'.'` (`IMPLICIT_REPO_ID`), `spec.json` has no `repos` key, no run gets `--add-dir`, tab ids do not
+change. Multi-repo behaviour keys off `isMultiRepo(repos)` (any id other than `'.'`).
+
+**The manifest** is `.octo/workspace.json` — `{ version: 1, repos: [{ id, path, role? }] }`. `path`
+is relative when the repository is inside the folder, absolute when it is somewhere else. `id`
+matches `^[a-z0-9][a-z0-9._-]*$` and is **never renamed**: it is written into task lines, into
+`spec.json`, into tab ids and into ticket event ids. `listWorkspaceRepos(root)` resolves it into
+`WorkspaceRepo[]` (`path`, `realPath`, `isGit`, `external`, `missing`); a repository whose folder
+disappeared is reported `missing`, never dropped. `isGit` means *is the root of a repository*
+(`gitIsRepoRoot`: `rev-parse --show-toplevel` equals the path) — a container that merely sits
+inside some ancestor repository is not one.
+
+`addWorkspaceRepo` refuses a folder that is not a repository root, a duplicate, a bad id, and a
+**nested** repository its parent would record as an embedded gitlink: the child must be git-ignored
+by, or a submodule of, the repository that contains it. When the workspace folder is itself a
+repository, adding the first one beside it also lists the folder (`path: "."`) so its own code does
+not fall out of the workspace. UI: Library › Settings › Repository (`components/WorkspaceRepos.tsx`
+— detect, add, role, remove confirmed in place).
+
+**Two data-loss guards** came with this (`electron/git.ts`) and apply to every workspace:
+`gitCreateBranch` no longer `git init`s a folder that contains repositories, and
+`gitCheckpointRestore` only runs from a repository root, skips paths that belong to a nested
+repository and asks `git ls-tree` before deleting — "could not look" is never treated as "absent".
+
+**Runs.** `ClaudeStreamPayload` (declared once, in `shared/types.ts`) carries `cwd` (where the
+subprocess stands), `workspaceRoot`, `repoId` and `addDirs`. `runRoot(payload) = workspaceRoot ??
+cwd` is what history, steering and pins key on, so a task that runs inside `api/` still belongs to
+the workspace. `lib/repos.ts` → `runTarget(root, repos, repoId)` is how the renderer fills them; the
+caller only says where the run stands, and `streamClaude` works out the rest (`runDirs`): a run
+inside a repository gets the workspace root and the sibling repositories as `--add-dir`, a run at
+the root gets the external ones. In a multi-repo workspace `streamClaude` also prepends a
+`<workspace-repositories>` block (`id — path — role`, and which one the run stands in) and adds the
+run's repository's own `AGENTS.md` / `CLAUDE.md` to steering — skipped on the CLI backend when that
+folder is the cwd, because the CLI reads it itself (it does **not** read an add-dir's). `fileMatch`
+globs are tried against the absolute path, the repo-relative one and `<repoId>/<rel>`.
+`runs` records `repo_id` and `cwd`. Chat sessions resume only when cwd **and** the add-dirs match.
+
+**Tasks: one task, one repository.** `- [ ] T1 [api] @backend-expert: …` — the tag sits after the
+id (also accepted after the agent), is parsed into `ParsedTask.repo` and **never reaches
+`description`**, so it cannot move routing. In a multi-repo workspace a task with no tag or an
+unknown one does not run: `formatCheck` reports `task-without-repo` / `unknown-repo` (blocking),
+Run all refuses to start, and the task's panel offers one chip per repository that writes the tag
+(`setTaskRepo`). There is no silent default. A task run starts in its repository
+(`launchRun` → `runTarget`), is handed the spec's **absolute** path, and is told to edit only its
+repository and the spec folder. The plan and tasks prompts gain the rule only when there are
+several repositories (`multiRepoPlanRule` / `multiRepoTasksRule`); the `spec-plan-format` and
+`spec-tasks-format` skills carry the same section.
+
+**Agents, skills, hooks.** `listAgents` / `listSkills` also read each repository's `.claude/` and
+tag those items with `repo`. `resolveForRepo(items, repoId)` resolves repo → workspace → global;
+with `null` it drops repository items, which is what `useWorkspace.agents` / `.skills` hold. A task
+routes over its repository's set (`agentsFor` / `skillsFor` in `TaskRunner`), Library lists them
+under *Repository · <id>*. Octo's defaults are seeded at the workspace root only. `ask-claude`
+hooks on `wave-complete` / `task-complete` / `spec-done` fire **once per repository the work
+wrote to**, with that repository as cwd — so a default like "run `npm run typecheck`" stays right.
+
+**Checkpoints** are per repository: a task snapshots its own, a writing run at the root snapshots
+all of them (`CHECKPOINT_REPO_CAP = 8`). `git:checkpoint-info` / `-restore` take the workspace
+root, and `checkpointPlan` maps each written file to the repository that holds it.
+
+**Spec state** is per repository: `SpecMeta.repos[repoId]` (`SpecRepoState`: branch, commit, PR,
+review). The top-level fields remain the implicit repository's. Read with `specRepoState(meta, id)`,
+write with `specRepoPatch`; main's `patchSpecRepo` does it for `git:checkout`, `git:create-branch`,
+`git:commit-push`, `github:create-pr` and `github:merge-pr`, which accept `specRoot` + `repoId`
+beside the git cwd.
+
+**The renderer** keeps git per repository (`useGit.repos`, `order`) with one **active repository**
+whose state is mirrored on the store's top-level fields — the Changes list, the commit box, the
+status bar's branch, the Repository panel and Activity › Reviews all follow it, and
+`components/RepoSwitcher.tsx` changes it. Explorer marks changes per repository, badges the
+folders that are repositories and adds a root for each external one; Search runs `git grep` in
+every repository and prefixes hits with the id; a diff tab of a named repository is
+`diff:<repoId>:<path>`.
+
+**Ship** (`ShipView` → `ShipMulti`, `lib/shipRepos.ts`) repeats the Branch → Commit → Code review →
+Pull request steps once per **touched** repository — the ones the tasks name, the ones the spec's
+runs wrote to (`history:spec-writes`) and the ones it already has a branch in — under one summary
+and one Tracker step. A repository with uncommitted changes the spec did not make is listed apart
+and joins only when asked. Every repository gets the same branch name; state is per repository, so
+a half-shipped spec resumes where it stopped and nothing is rolled back. Once two PRs exist,
+*Link the pull requests* rewrites each description with a `Related pull requests` block
+(`withRelatedPrs`, delimited by `<!-- octo:related-prs -->` so it is replaced, not stacked) through
+`github:update-pr-body`. Code review is one read-only run per repository, saved as
+`review-<repoId>.md`. The ticket gets one `branch-created:<repoId>:<branch>` and one
+`pr-opened:<url>` per repository.
+
+Not in this version: updating submodule pointers, `<repo>/.octo/steering`, importing the specs of
+a repository that used to be its own workspace, a cross-repository contract review, a terminal's
+starting folder (still the workspace root), and repo-qualified matching in `specTrace`.
+
 ## Tickets — trackers over MCP (`electron/mcpClient.ts` + `electron/tickets.ts`)
 
 MCP servers are discovered from `<root>/.mcp.json`, from `projects[<root>].mcpServers` in

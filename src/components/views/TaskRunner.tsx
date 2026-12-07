@@ -12,7 +12,9 @@ import {
   AlertTriangle,
   ChevronDown,
 } from 'lucide-react';
-import { parseTasks, isTaskRunnable, summarize, type ParsedTask } from '../../lib/tasks';
+import { parseTasks, isTaskRunnable, setTaskRepo, summarize, type ParsedTask } from '../../lib/tasks';
+import { runTarget } from '../../lib/repos';
+import { isMultiRepo, repoById, resolveForRepo } from '../../../electron/shared/repos';
 import { draftSpecDoc, firstStageFile } from '../../lib/specActions';
 import {
   routeAgent,
@@ -32,7 +34,7 @@ import { cn } from '../../lib/cn';
 import { tr, useT } from '../../lib/i18n';
 import { TaskInspector } from './TaskInspector';
 import { TaskFlow, TaskFocus, type PreviewLine, type TaskView } from '../build/TaskFlow';
-import type { SkillMeta, SpecMeta } from '../../../electron/shared/types';
+import type { SkillMeta, SpecMeta, WorkspaceRepo } from '../../../electron/shared/types';
 
 interface Props {
   meta: SpecMeta;
@@ -90,6 +92,12 @@ export function TaskRunner({
   const doc = useMemo(() => parseTasks(tasksMd), [tasksMd]);
   const stats = useMemo(() => summarize(doc), [doc]);
   const [refiningTaskId, setRefiningTaskId] = useState<string | null>(null);
+  /**
+   * What the feedback box is for: `refine` adjusts the work of a finished task,
+   * `rework` rewrites a task that has not been done — it cannot be carried out
+   * as written, or it turned out to be the wrong task.
+   */
+  const [refineMode, setRefineMode] = useState<'refine' | 'rework'>('refine');
   const [refineFeedback, setRefineFeedback] = useState('');
   const [inspectId, setInspectId] = useState<string | null>(null);
   /** The task the side panel is held on; null = it follows whatever is running. */
@@ -104,6 +112,17 @@ export function TaskRunner({
   const root = useWorkspace((s) => s.root);
   const agents = useWorkspace((s) => s.agents);
   const skills = useWorkspace((s) => s.skills);
+  // A workspace made of several repositories: a task runs inside its own, with
+  // that repository's agents and skills ahead of the workspace's.
+  const repos = useWorkspace((s) => s.repos);
+  const allAgents = useWorkspace((s) => s.allAgents);
+  const allSkills = useWorkspace((s) => s.allSkills);
+  const multi = isMultiRepo(repos);
+  const agentsFor = (task: ParsedTask) => (multi ? resolveForRepo(allAgents, task.repo) : agents);
+  const skillsFor = (task: ParsedTask) => (multi ? resolveForRepo(allSkills, task.repo) : skills);
+  /** The task names a repository this workspace has — or the workspace is a single one. */
+  const repoOk = (task: ParsedTask) => !multi || !!repoById(repos, task.repo ?? '\u0000');
+  const canRun = (task: ParsedTask, all: ParsedTask[]) => repoOk(task) && isTaskRunnable(task, all);
   // The SDD skill governing this spec (sdd-feature / sdd-bugfix); a per-task
   // domain skill (e.g. a frontend skill) is matched at launch time.
   const specSkillMeta = routeSkill(meta.kind, skills);
@@ -276,7 +295,9 @@ export function TaskRunner({
     return Array.from(m.entries()).sort((a, b) => a[0] - b[0]);
   }, [doc.tasks]);
 
-  const specRel = root ? meta.path.replace(root + '/', '') : meta.path;
+  // Relative to the workspace folder — except when runs start inside a
+  // repository, where only an absolute path still points at the spec.
+  const specRel = root && !multi ? meta.path.replace(root + '/', '') : meta.path;
 
   /** Start one Claude run, tracked in the orchestrator store (one requestId each). */
   const launchRun = (opts: {
@@ -389,7 +410,7 @@ export function TaskRunner({
       requestId,
       system: composedSystem,
       messages: [{ role: 'user', content: opts.userText }],
-      cwd: root,
+      ...runTarget(root, repos, opts.task?.repo),
       source: opts.source,
       specId: meta.id,
       agent: opts.agentName,
@@ -412,6 +433,8 @@ export function TaskRunner({
   };
 
   const runTaskInternal = (task: ParsedTask, onSettled?: (ok: boolean) => void) => {
+    const agents = agentsFor(task);
+    const skills = skillsFor(task);
     const routed = routeAgent(
       { kind: 'task-execute', taskAgent: task.agent, taskText: task.description },
       agents,
@@ -430,7 +453,7 @@ export function TaskRunner({
       agentName: routed.name,
       agentLabel: 'spec-task-executor',
       agentBody: routed.body,
-      systemText: buildExecutorSystem(meta, specRel, task, requirementsMd, planMd, tasksMd),
+      systemText: buildExecutorSystem(meta, specRel, task, requirementsMd, planMd, tasksMd, repoById(repos, task.repo ?? '\u0000')),
       userText: `Execute task **${task.id}**: ${task.description}`,
       model: useModels.getState().modelFor('task'),
       fireComplete: true,
@@ -443,7 +466,7 @@ export function TaskRunner({
   };
 
   const runTask = (task: ParsedTask) => {
-    if (runningTaskIds.has(task.id)) return;
+    if (runningTaskIds.has(task.id) || !repoOk(task)) return;
     runTaskInternal(task);
   };
 
@@ -482,7 +505,7 @@ export function TaskRunner({
   const runWave = (num: number) => {
     const wave = doc.tasks.filter((t) => t.waveNum === num);
     const pending = wave.filter(
-      (t) => !t.done && isTaskRunnable(t, doc.tasks) && !runningTaskIds.has(t.id)
+      (t) => !t.done && canRun(t, doc.tasks) && !runningTaskIds.has(t.id)
     );
     if (pending.length === 0) return;
     waveQueueRef.current = [...waveQueueRef.current, ...pending];
@@ -492,6 +515,8 @@ export function TaskRunner({
   };
 
   const refineTask = (task: ParsedTask, feedback: string) => {
+    const agents = agentsFor(task);
+    const skills = skillsFor(task);
     const routed = routeAgent(
       { kind: 'task-refine', taskAgent: task.agent, taskText: task.description },
       agents,
@@ -520,9 +545,57 @@ export function TaskRunner({
     });
   };
 
-  const startRefine = (task: ParsedTask) => {
+  /**
+   * Rewrite one task that has not been done: the line itself (and, when the
+   * change calls for it, the tasks around it) — never the code. For a task that
+   * cannot be carried out as written, or that turned out to be wrong.
+   */
+  const reworkTask = (task: ParsedTask, feedback: string) => {
+    // The planner owns tasks.md; it is the agent that wrote this line.
+    const routed = routeAgent({ kind: 'spec-file', file: 'tasks', specKind: meta.kind }, agents, selectedAgent);
+    const injected = [specSkillMeta, tasksFormatSkill];
+    launchRun({
+      // Deliberately no `task`: this run belongs to the document, so it starts
+      // at the workspace folder and no task block shows it as "running".
+      source: `rework:${task.id}`,
+      kind: 'refine',
+      title: `${tr('Change', 'Cambiar')} ${task.id}: ${task.description}`,
+      skill: skillNames(injected),
+      skillBlock: skillSystemBlocks(injected),
+      wave: task.waveLabel,
+      agentName: routed.name,
+      agentLabel: 'spec-planner',
+      agentBody: routed.body,
+      systemText: buildReworkSystem(
+        meta,
+        specRel,
+        task,
+        feedback,
+        failedTasks.get(task.id) ?? null,
+        tasksMd,
+        multi ? repos.map((r) => r.id) : []
+      ),
+      userText: `Change task **${task.id}**: ${task.description}\n\n**What is wrong with it:** ${feedback}`,
+      model: useModels.getState().modelFor('tasks'),
+      routeReason: routed.reason,
+      agentScope: resolveAgent(routed.name, agents).scope ?? null,
+      skillScope: resolveSkill(specSkillMeta?.name, skills).scope ?? null,
+    });
+  };
+
+  const startRefine = (task: ParsedTask, mode: 'refine' | 'rework' = 'refine') => {
+    setRefineMode(mode);
     setRefiningTaskId(task.id);
     setRefineFeedback('');
+  };
+
+  /** Write a task's repository into its line — the one-click fix for an untagged task. */
+  const setRepo = async (task: ParsedTask, repoId: string) => {
+    if (!root) return;
+    const next = setTaskRepo(tasksMd, task.lineIndex, repoId);
+    if (next === tasksMd) return;
+    await window.octo.specs.writeFile(root, meta.id, 'tasks', next);
+    onReload();
   };
 
   const cancelRefine = () => {
@@ -535,12 +608,13 @@ export function TaskRunner({
     if (!feedback) return;
     setRefiningTaskId(null);
     setRefineFeedback('');
-    refineTask(task, feedback);
+    if (refineMode === 'rework') reworkTask(task, feedback);
+    else refineTask(task, feedback);
   };
 
   const runNext = () => {
     const next = doc.tasks.find(
-      (t) => isTaskRunnable(t, doc.tasks) && !runningTaskIds.has(t.id)
+      (t) => canRun(t, doc.tasks) && !runningTaskIds.has(t.id)
     );
     if (next) runTask(next);
   };
@@ -663,6 +737,19 @@ export function TaskRunner({
     setAutopilotStalled(false);
     stoppedTasksRef.current.clear();
     autopilotCancelRef.current = false;
+    // A task that names no repository would be skipped, its wave left open and
+    // every later wave with it — say which ones before spending a run.
+    const homeless = doc.tasks.filter((t) => !t.done && !repoOk(t)).map((t) => t.id);
+    if (homeless.length) {
+      setAutopilotNote(
+        tr(
+          `Run all did not start: ${homeless.join(', ')} ${homeless.length === 1 ? 'does' : 'do'} not name a repository of this workspace. Pick one on each task first.`,
+          `Run all no arrancó: ${homeless.join(', ')} no ${homeless.length === 1 ? 'indica' : 'indican'} un repositorio de este workspace. Elegí uno en cada tarea primero.`
+        )
+      );
+      setAutopilotOn(false);
+      return;
+    }
     try {
       const waveNums = Array.from(new Set(doc.tasks.map((t) => t.waveNum))).sort((a, b) => a - b);
       for (const num of waveNums) {
@@ -671,7 +758,7 @@ export function TaskRunner({
           if (autopilotCancelRef.current) return;
           const fresh = await readFreshTasks();
           const pending = fresh.tasks.filter(
-            (t) => t.waveNum === num && !t.done && isTaskRunnable(t, fresh.tasks)
+            (t) => t.waveNum === num && !t.done && canRun(t, fresh.tasks)
           );
           if (pending.length === 0) break;
           const max = useOrchestrator.getState().maxConcurrency;
@@ -861,7 +948,7 @@ export function TaskRunner({
   for (const task of doc.tasks) {
     const run = activeRuns.find((r) => r.taskId === task.id) ?? null;
     const error = run ? null : (failedTasks.get(task.id) ?? null);
-    const runnable = isTaskRunnable(task, doc.tasks);
+    const runnable = canRun(task, doc.tasks);
     views[task.id] = {
       state: task.done
         ? 'done'
@@ -878,6 +965,8 @@ export function TaskRunner({
       startedAt: run?.startedAt ?? null,
       lines: previews[task.id]?.lines ?? [],
       error,
+      repo: multi ? (task.repo ?? null) : undefined,
+      needsRepo: !task.done && !repoOk(task),
     };
   }
   // The panel follows the work: what is running, else what broke, else what is next.
@@ -1112,7 +1201,7 @@ export function TaskRunner({
             selectedId={focusTask?.id ?? null}
             slotsBusy={slotsBusy}
             waveReady={(num) =>
-              doc.tasks.some((x) => x.waveNum === num && !x.done && !runningTaskIds.has(x.id) && isTaskRunnable(x, doc.tasks))
+              doc.tasks.some((x) => x.waveNum === num && !x.done && !runningTaskIds.has(x.id) && canRun(x, doc.tasks))
             }
             onSelect={setPinId}
             onInspect={setInspectId}
@@ -1130,7 +1219,11 @@ export function TaskRunner({
               pinned={pinId === focusTask.id && autoFocusId !== focusTask.id}
               slotsBusy={slotsBusy && !runningTaskIds.has(focusTask.id)}
               refining={refiningTaskId === focusTask.id}
+              refineMode={refineMode}
               refineFeedback={refineFeedback}
+              repoChoices={multi ? repos.map((r) => r.id) : []}
+              onSetRepo={(id) => void setRepo(focusTask, id)}
+              onReworkStart={() => startRefine(focusTask, 'rework')}
               onFollow={() => setPinId(null)}
               onInspect={() => setInspectId(focusTask.id)}
               onRun={() => runTask(focusTask)}
@@ -1190,13 +1283,18 @@ function buildExecutorSystem(
   task: ParsedTask,
   requirementsMd: string,
   planMd: string,
-  tasksMd: string
+  tasksMd: string,
+  repo: WorkspaceRepo | null = null
 ): string {
   const reqLabel = meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md';
+  // Only in a workspace of several repositories: where this task's code lives.
+  const repoLine = repo
+    ? `\n**Repository**: \`${repo.id}\` — ${repo.path}. This task's code change happens here and nowhere else; the plan writes paths as \`${repo.id}/<path>\`. The other repositories are readable for reference.`
+    : '';
   return `You are executing exactly one task from a Spec-Driven Development plan.
 
 **Spec**: ${meta.name} (${meta.kind})
-**Task**: ${task.id} — ${task.description}
+**Task**: ${task.id} — ${task.description}${repoLine}
 **Wave**: ${task.waveLabel}${
     task.dependencies.length ? ` (depends on ${task.dependencies.join(', ')})` : ''
   }
@@ -1204,7 +1302,7 @@ function buildExecutorSystem(
 
 ## Before editing
 1. Read the section of \`${specRel}/plan.md\` that covers this task — the outline further down has the line numbers. Do not read the documents whole.
-2. Locate the target source files in the workspace with Glob / Grep.
+2. Locate the target source files in ${repo ? `the \`${repo.id}\` repository (your working directory)` : 'the workspace'} with Glob / Grep.
 
 ## To execute
 - Use **Read / Edit / Write / Glob / Grep** (and Bash if enabled) to make the change.
@@ -1231,6 +1329,46 @@ dependency), record it in the plan so it never drifts from the code:
 - Bias to the simplest implementation that satisfies the task.
 
 ${taskBrief({ task, specRel, reqLabel, requirementsMd, planMd, tasksMd })}`;
+}
+
+/**
+ * Rewriting a task that has not been done. The run edits the documents, never
+ * the code: what comes back is a task (or several) that can actually be run.
+ */
+function buildReworkSystem(
+  meta: SpecMeta,
+  specRel: string,
+  task: ParsedTask,
+  feedback: string,
+  lastError: string | null,
+  tasksMd: string,
+  repoIds: string[]
+): string {
+  const reqLabel = meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md';
+  const taken = parseTasks(tasksMd).tasks.map((t) => t.id);
+  return `You are **changing one task** of a Spec-Driven Development plan before it is executed. The task below cannot be carried out as written, or turned out to be the wrong task. You edit the documents only — **do not write, move or delete any code.**
+
+**Spec**: ${meta.name} (${meta.kind})
+**Task to change**: \`${task.raw.trim()}\`
+**Wave**: ${task.waveLabel}${task.dependencies.length ? ` (depends on ${task.dependencies.join(', ')})` : ''}
+**Spec files**: \`${specRel}/${reqLabel}\`, \`${specRel}/plan.md\`, \`${specRel}/tasks.md\`
+
+## What the user says is wrong
+> ${feedback.split('\n').join('\n> ')}
+${lastError ? `\n## How its last run ended\n> ${lastError.split('\n').slice(0, 12).join('\n> ')}\n` : ''}
+## What to do
+1. Read \`${specRel}/tasks.md\` and the part of \`${specRel}/plan.md\` that covers ${task.id}. Look at the code only as far as you need to judge what *can* be done — read, never edit.
+2. Rewrite the task in \`${specRel}/tasks.md\` so it is one verifiable change an agent can finish in one run. You may reword it, change its \`@agent\`${repoIds.length ? ', its repository tag' : ''} or its dependencies, **split** it into several tasks, or **replace** it with a different one. Remove it only if the user said the work is not needed.
+3. Keep \`${task.id}\` as the id of the task that carries on its intent. New tasks take ids that are not in use (in use: ${taken.join(', ')}). Never renumber or reword another task, never touch a ticked \`[x]\` line, and leave the reworked task unticked.
+4. Keep the waves sound: a task goes in a wave after everything it depends on; tasks sharing a wave touch disjoint files. Declare a new dependency in the wave heading or as \`depends on Tn\` in the line.
+5. Keep any \`AC-n\` the task cited on whichever task now satisfies it — no acceptance criterion may lose its task.${repoIds.length ? `\n6. Every task names exactly one repository in brackets after its id (\`- [ ] ${task.id} [${repoIds[0]}]: …\`). This workspace has: ${repoIds.join(', ')}.` : ''}
+- Then append to \`${specRel}/plan.md\` under \`## Critical Decisions\` (create the section at the **end** if missing): \`### Critical Decision — ${task.id}: <short title>\` with one line each for **what** changed in the task, **why**, and **what it affects**. Never rewrite the plan's \`## Tasks\` section.
+- In your reply, show the old line, the new line(s), and say in one sentence what is different.
+
+## Hard rules
+- Documents only. No code changes, no commands that change the working tree.
+- Change ${task.id} (and what its change forces), nothing else.
+- If the feedback contradicts the requirements, say so and ask **one** question instead of editing.`;
 }
 
 function buildRefineSystem(

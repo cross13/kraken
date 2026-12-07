@@ -10,14 +10,31 @@ import type {
   SteeringFile,
   SteeringWriteInput,
   HookConfig,
+  WorkspaceRepo,
+  WorkspaceRepoResult,
 } from '../../electron/shared/types';
+import { isMultiRepo, repoById, resolveForRepo } from '../../electron/shared/repos';
 
 interface WorkspaceStore {
   root: string | null;
   tree: DirEntry[];
+  /**
+   * The repositories this workspace is made of. Without a manifest it is one
+   * implicit entry — the folder itself — and nothing treats it as "multi".
+   */
+  repos: WorkspaceRepo[];
+  /** The file tree of each repository that lives outside the workspace folder, by repo id. */
+  repoTrees: Record<string, DirEntry[]>;
   specs: SpecMeta[];
+  /**
+   * What a run at the workspace level sees: the workspace's own and the global
+   * ones, one per name. A repository's own agents and skills are in
+   * `allAgents` / `allSkills` — pick with `resolveForRepo(all, repoId)`.
+   */
   skills: SkillMeta[];
   agents: AgentMeta[];
+  allSkills: SkillMeta[];
+  allAgents: AgentMeta[];
   steering: SteeringFile[];
   steeringPins: string[];
   hooks: HookConfig[];
@@ -40,14 +57,23 @@ interface WorkspaceStore {
   saveSteering: (input: SteeringWriteInput) => Promise<SteeringFile>;
   deleteSteering: (filePath: string) => Promise<void>;
   togglePin: (name: string) => Promise<void>;
+  addRepo: (path: string, id?: string, role?: string) => Promise<WorkspaceRepoResult>;
+  removeRepo: (id: string) => Promise<WorkspaceRepoResult>;
+  setRepoRole: (id: string, role: string) => Promise<WorkspaceRepoResult>;
 }
+
+const noRepos: WorkspaceRepoResult = { ok: false, error: 'No folder is open.', repos: [] };
 
 export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   root: null,
   tree: [],
+  repos: [],
+  repoTrees: {},
   specs: [],
   skills: [],
   agents: [],
+  allSkills: [],
+  allAgents: [],
   steering: [],
   steeringPins: [],
   hooks: [],
@@ -87,8 +113,11 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   refreshAll: async () => {
     const root = get().root;
     if (!root) return;
-    const [tree, specs, skills, agents, steering, steeringPins, hooks] = await Promise.all([
+    const [tree, repos, specs, allSkills, allAgents, steering, steeringPins, hooks] = await Promise.all([
       window.octo.workspace.listTree(root),
+      bridgeReady('workspace', 'repos')
+        ? window.octo.workspace.repos(root).catch(() => [] as WorkspaceRepo[])
+        : Promise.resolve([] as WorkspaceRepo[]),
       window.octo.specs.list(root),
       window.octo.skills.list(root),
       window.octo.agents.list(root),
@@ -96,7 +125,53 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       window.octo.steering.getPins(root),
       window.octo.hooks.list(root),
     ]);
-    set({ tree, specs, skills, agents, steering, steeringPins, hooks });
+    // A repository outside the workspace folder is not in `tree`; read its own.
+    const outside = isMultiRepo(repos) ? repos.filter((r) => r.external && !r.missing) : [];
+    const repoTrees = Object.fromEntries(
+      await Promise.all(
+        outside.map(
+          async (r) =>
+            [r.id, await window.octo.workspace.listTree(r.path).catch(() => [] as DirEntry[])] as const
+        )
+      )
+    );
+    set({
+      tree,
+      repos,
+      repoTrees,
+      specs,
+      allSkills,
+      allAgents,
+      skills: resolveForRepo(allSkills, null),
+      agents: resolveForRepo(allAgents, null),
+      steering,
+      steeringPins,
+      hooks,
+    });
+  },
+
+  addRepo: async (path, id, role) => {
+    const root = get().root;
+    if (!root) return noRepos;
+    const res = await window.octo.workspace.addRepo({ root, path, id, role });
+    if (res.ok) await get().refreshAll();
+    return res;
+  },
+
+  removeRepo: async (id) => {
+    const root = get().root;
+    if (!root) return noRepos;
+    const res = await window.octo.workspace.removeRepo({ root, id });
+    if (res.ok) await get().refreshAll();
+    return res;
+  },
+
+  setRepoRole: async (id, role) => {
+    const root = get().root;
+    if (!root) return noRepos;
+    const res = await window.octo.workspace.setRepoRole({ root, id, role });
+    if (res.ok) set({ repos: res.repos });
+    return res;
   },
 
   createSpec: async (name, kind, brief) => {
@@ -160,3 +235,9 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     set({ steeringPins: saved });
   },
 }));
+
+/** The workspace has a manifest: its work is spread over named repositories. */
+export const useIsMultiRepo = () => useWorkspace((s) => isMultiRepo(s.repos));
+
+/** One repository of the workspace by id (the implicit one for `null`). */
+export const useRepo = (id: string | null | undefined) => useWorkspace((s) => repoById(s.repos, id));

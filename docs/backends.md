@@ -43,6 +43,11 @@ Active child processes are tracked in **`activeStreams`** (keyed by `requestId`)
          --tools <the same list> --disable-slash-commands [--strict-mcp-config]
   ```
 - The subprocess **`cwd` is the workspace**, so Claude sees the user's code and `CLAUDE.md`.
+  In a multi-repo workspace a task's `cwd` is **its repository** and every other folder it may
+  touch is passed as `--add-dir <abs>` (the workspace root, where the spec lives, and the sibling
+  repositories). The CLI loads the cwd's `CLAUDE.md` but not an add-dir's, so steering injects the
+  latter. History and steering key on `runRoot(payload) = workspaceRoot ?? cwd`, never on the cwd,
+  and a chat session is resumed only when cwd and add-dirs are both unchanged.
 - **`expandedPath()`** augments `PATH` (`~/.claude/local/`, `/opt/homebrew/bin`, etc.) because
   Electron's inherited PATH is too narrow to find the binary.
 - Parses the `stream-json` lines and turns them into `delta` / `done` / `error` events, plus

@@ -422,6 +422,28 @@ the work you think it is no longer requires creating a spec to find out. UI: `Ti
 (Library › Tickets) + `TicketInbox` (Home) + `TicketPanel` (compact in the spec briefing aside,
 full in Ship). See `docs/subsystems.md` → Tickets.
 
+### Multi-repo workspaces (`electron/workspaceRepos.ts` + `electron/shared/repos.ts`)
+A workspace is **one or several repositories**. No manifest ⇒ the folder is the one repository
+(implicit id `'.'`) and nothing below applies — **that path must not change**. With
+`.octo/workspace.json` (`{version, repos:[{id, path, role?}]}`; ids are immutable) the folder is a
+container: `.octo/` (specs, hooks, steering) covers every repository, **each task names one**
+(`- [ ] T1 [api] @agent: …`, parsed into `ParsedTask.repo`, never part of `description`; an
+untagged task does not run and the format check blocks it), and its run starts **inside that
+repository** with the workspace root and the siblings as `--add-dir`. `runRoot(payload) =
+workspaceRoot ?? cwd` is what history and steering key on — **a run's `cwd` is no longer always
+the workspace**. Git/GitHub handlers take the repository as cwd plus optional `specRoot` +
+`repoId`, and per-repository spec state lives in `SpecMeta.repos[repoId]` (`specRepoState` /
+`specRepoPatch`; the top-level fields stay the implicit repository's). The renderer's git store
+holds every repository with one *active* one mirrored on its old fields (`RepoSwitcher`,
+`useGitRoot`, `gitTarget`). Agents and skills of a repository apply to that repository's tasks
+(`resolveForRepo`: repo → workspace → global); checkpoints, wave hooks and code reviews
+(`review-<repoId>.md`) are per repository. **Ship** repeats its steps per *touched* repository —
+same branch name, one commit and one PR each, then *Link the pull requests* cross-references them
+(`github:update-pr-body`) — under one summary and one Tracker step. Repositories are managed in
+Library › Settings › Repository (`WorkspaceRepos`). Two guards apply everywhere: `gitCreateBranch`
+never `git init`s a folder that contains repositories, and a checkpoint restore never deletes on a
+root mismatch. See `docs/subsystems.md` → Multi-repo workspaces.
+
 ### Hooks — event-driven agent hooks (`electron/main.ts` hooks section)
 JSON files in `.octo/hooks/*.json` (+ global `~/.octo/hooks/`), shape = `HookConfig`.
 A Octo-native engine fires Claude runs on app-level events — `maybeFireHooks(trigger, ctx)`
@@ -458,7 +480,10 @@ the `FinishedRun`, so a failed task is a visible state (error + Retry) rather th
 each running task has its own Stop. Per-task agent specialization via `- [ ] T1 @agent-name: ...` (parsed in
 `tasks.ts`, precedence in `agentRouter.ts`: per-task > chat override > action default).
 `runWave`/`pump` schedule with failure isolation; **Autopilot** ("Run all", Build's
-primary CTA) runs all waves autonomously, waiting for blocking hooks between waves. A task run
+primary CTA) runs all waves autonomously, waiting for blocking hooks between waves. A task that
+cannot be done as written is changed with **Change the task** (`reworkTask`): one documents-only
+run rewrites its line in `tasks.md` / `plan.md` and records a Critical Decision — *Refine* stays the
+re-run of a finished task. A task run
 that deviates from the plan appends `### Critical Decision — T3: …` to `plan.md`'s
 `## Critical Decisions`, so the plan never drifts from the code. When the last
 task completes the spec **auto-advances to `done` and the Ship step opens** (auto-generated

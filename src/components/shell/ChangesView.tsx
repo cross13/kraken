@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, GitPullRequest, RefreshCw } from 'lucide-react';
-import { useWorkspace } from '../../stores/workspace';
+import { useWorkspace, useIsMultiRepo } from '../../stores/workspace';
+import { RepoSwitcher } from '../RepoSwitcher';
 import { useUi, tabId } from '../../stores/ui';
-import { useGit, statusLetter, type ChangedFile } from '../../stores/git';
+import { useGit, useGitRoot, statusLetter, type ChangedFile } from '../../stores/git';
 import { SidebarHeader, SidebarButton, SidebarEmpty } from '../SidebarShell';
 import { cn } from '../../lib/cn';
 import { parseTasks } from '../../lib/tasks';
@@ -25,6 +26,11 @@ type Grouping = 'task' | 'folder';
 export function ChangesView() {
   const t = useT();
   const root = useWorkspace((s) => s.root);
+  // Where git runs for the repository on screen, and its id for the diff tabs.
+  const gitRoot = useGitRoot();
+  const multi = useIsMultiRepo();
+  const activeRepo = useGit((s) => s.activeRepoId);
+  const diffRepo = multi ? activeRepo : undefined;
   const isRepo = useGit((s) => s.isRepo);
   const files = useGit((s) => s.files);
   const refresh = useGit((s) => s.refresh);
@@ -92,9 +98,9 @@ export function ChangesView() {
   );
 
   const toggle = async (f: ChangedFile) => {
-    if (!root) return;
+    if (!gitRoot) return;
     setStageError(null);
-    const args = { workspacePath: root, paths: [f.path] };
+    const args = { workspacePath: gitRoot, paths: [f.path] };
     try {
       const res = await (f.staged ? window.octo.git.unstage(args) : window.octo.git.stage(args));
       if (!res.ok) {
@@ -136,6 +142,8 @@ export function ChangesView() {
           description={t('Open a folder to begin.', 'Abrí una carpeta para empezar.')}
         />
       ) : !isRepo ? (
+        <>
+        <RepoSwitcher className="px-2.5 pt-2.5" />
         <SidebarEmpty
           title={t('Not a git repository', 'No es un repositorio git')}
           description={t(
@@ -151,9 +159,11 @@ export function ChangesView() {
             </button>
           }
         />
+        </>
       ) : (
         <>
-          <div className="p-2.5 border-b border-ink-50/[0.06]">
+          <div className="p-2.5 border-b border-ink-50/[0.06] space-y-2">
+            <RepoSwitcher />
             <CommitBox />
           </div>
 
@@ -235,7 +245,7 @@ export function ChangesView() {
                     // carries the whole path.
                     const name =
                       grouping === 'task' ? f.path : f.path.slice(f.path.lastIndexOf('/') + 1);
-                    const active = activeTabId === tabId('diff', f.path);
+                    const active = activeTabId === tabId('diff', f.path, diffRepo);
                     return (
                       <div
                         key={f.path}
@@ -261,7 +271,7 @@ export function ChangesView() {
                           className="shrink-0"
                         />
                         <button
-                          onClick={() => openDiff(f.path)}
+                          onClick={() => openDiff(f.path, diffRepo)}
                           title={t(`${f.path} — open the diff against HEAD`, `${f.path} — abrir el diff contra HEAD`)}
                           className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left"
                         >

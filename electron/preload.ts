@@ -22,7 +22,11 @@ import type {
   DataResetOptions,
   DataResetReport,
   DataUsage,
+  ClaudeStreamPayload,
   DirEntry,
+  RepoCandidate,
+  WorkspaceRepo,
+  WorkspaceRepoResult,
   ErrorRow,
   RunRow,
   RunFileRow,
@@ -73,6 +77,18 @@ const api = {
     seedUpgrade: (root: string) =>
       ipcRenderer.invoke('workspace:seed-upgrade', root) as Promise<SeedReport>,
     listTree: (p: string) => ipcRenderer.invoke('workspace:list-tree', p) as Promise<DirEntry[]>,
+    /** The repositories the workspace is made of — one implicit entry without a manifest. */
+    repos: (root: string) => ipcRenderer.invoke('workspace:repos', root) as Promise<WorkspaceRepo[]>,
+    /** Git repositories under the folder that the manifest does not list yet. */
+    detectRepos: (root: string) =>
+      ipcRenderer.invoke('workspace:detect-repos', root) as Promise<RepoCandidate[]>,
+    pickRepo: () => ipcRenderer.invoke('workspace:pick-repo') as Promise<string | null>,
+    addRepo: (args: { root: string; path: string; id?: string; role?: string }) =>
+      ipcRenderer.invoke('workspace:add-repo', args) as Promise<WorkspaceRepoResult>,
+    removeRepo: (args: { root: string; id: string }) =>
+      ipcRenderer.invoke('workspace:remove-repo', args) as Promise<WorkspaceRepoResult>,
+    setRepoRole: (args: { root: string; id: string; role: string }) =>
+      ipcRenderer.invoke('workspace:set-repo-role', args) as Promise<WorkspaceRepoResult>,
   },
   specs: {
     list: (root: string) => ipcRenderer.invoke('specs:list', root) as Promise<SpecMeta[]>,
@@ -92,9 +108,16 @@ const api = {
     delete: (root: string, id: string) =>
       ipcRenderer.invoke('specs:delete', root, id) as Promise<void>,
     /** `review.md` beside the spec, or null when the branch was never reviewed. */
-    readReview: (root: string, id: string) =>
-      ipcRenderer.invoke('specs:read-review', root, id) as Promise<string | null>,
-    saveReview: (args: { root: string; id: string; markdown: string; stamp: SpecReviewStamp }) =>
+    /** `repoId` picks one repository's review in a multi-repo workspace. */
+    readReview: (root: string, id: string, repoId?: string) =>
+      ipcRenderer.invoke('specs:read-review', root, id, repoId) as Promise<string | null>,
+    saveReview: (args: {
+      root: string;
+      id: string;
+      markdown: string;
+      stamp: SpecReviewStamp;
+      repoId?: string;
+    }) =>
       ipcRenderer.invoke('specs:save-review', args) as Promise<SpecMeta | null>,
   },
   /** Wholesale reset of the SDD data — specs on disk + the history DB. */
@@ -453,7 +476,14 @@ const api = {
         current: string | null;
         error?: string;
       }>,
-    checkout: (args: { workspacePath: string; specId?: string; branch: string }) =>
+    checkout: (args: {
+      workspacePath: string;
+      specId?: string;
+      branch: string;
+      /** multi-repo: the workspace holding the spec, and the repository git ran in */
+      specRoot?: string;
+      repoId?: string;
+    }) =>
       ipcRenderer.invoke('git:checkout', args) as Promise<{
         ok: boolean;
         error?: string;
@@ -466,6 +496,9 @@ const api = {
       branch: string;
       /** start at main / master instead of HEAD — a hotfix */
       fromMain?: boolean;
+      /** multi-repo: the workspace holding the spec, and the repository git ran in */
+      specRoot?: string;
+      repoId?: string;
     }) =>
       ipcRenderer.invoke('git:create-branch', args) as Promise<{
         ok: boolean;
@@ -480,6 +513,9 @@ const api = {
       message: string;
       push?: boolean;
       stageAll?: boolean;
+      /** multi-repo: the workspace holding the spec, and the repository git ran in */
+      specRoot?: string;
+      repoId?: string;
     }) =>
       ipcRenderer.invoke('git:commit-push', args) as Promise<{
         ok: boolean;
@@ -512,6 +548,9 @@ const api = {
       head?: string;
       draft?: boolean;
       push?: boolean;
+      /** multi-repo: the workspace holding the spec, and the repository git ran in */
+      specRoot?: string;
+      repoId?: string;
     }) =>
       ipcRenderer.invoke('github:create-pr', args) as Promise<
         GitHubOpResult<PullRequestMeta>
@@ -521,10 +560,16 @@ const api = {
       specId?: string;
       number: number;
       method?: 'merge' | 'squash' | 'rebase';
+      /** multi-repo: the workspace holding the spec, and the repository git ran in */
+      specRoot?: string;
+      repoId?: string;
     }) =>
       ipcRenderer.invoke('github:merge-pr', args) as Promise<
         GitHubOpResult<{ merged: boolean; message: string }>
       >,
+    /** Replace a PR's description — links the PRs one spec opened across repositories. */
+    updatePrBody: (args: { cwd: string; number: number; body: string }) =>
+      ipcRenderer.invoke('github:update-pr-body', args) as Promise<GitHubOpResult<PullRequestMeta>>,
     getPr: (args: { cwd: string; number: number }) =>
       ipcRenderer.invoke('github:get-pr', args) as Promise<
         GitHubOpResult<PullRequestMeta & { headSha: string }>
@@ -554,6 +599,9 @@ const api = {
       ipcRenderer.invoke('history:run-file-counts', opts) as Promise<RunFileCount[]>,
     listSpecFiles: (opts: { workspacePath?: string | null; specId: string }) =>
       ipcRenderer.invoke('history:list-spec-files', opts) as Promise<SpecFileChange[]>,
+    /** Absolute paths a spec's runs wrote — which repositories it touched. */
+    specWrites: (args: { workspacePath: string; specId: string }) =>
+      ipcRenderer.invoke('history:spec-writes', args) as Promise<string[]>,
     /** The run that last wrote each file in this workspace. */
     fileAuthors: (workspacePath: string) =>
       ipcRenderer.invoke('history:file-authors', workspacePath) as Promise<FileAuthor[]>,
@@ -576,32 +624,7 @@ const api = {
       ) as Promise<SpecEventRow[]>,
   },
   claude: {
-    stream: (payload: {
-      requestId: string;
-      messages: { role: 'user' | 'assistant'; content: string }[];
-      system?: string;
-      model?: string;
-      maxTokens?: number;
-      cwd?: string | null;
-      source?: string;
-      specId?: string | null;
-      agent?: string | null;
-      fileHints?: string[];
-      manualRefs?: string[];
-      // routing/audit metadata for the agent graph
-      skill?: string | null;
-      skillScope?: string | null;
-      routeReason?: string | null;
-      agentScope?: string | null;
-      kind?: string | null;
-      taskId?: string | null;
-      wave?: string | null;
-      dependsOn?: string[];
-      /** read-only run (code review): Read/Glob/Grep only */
-      /** a chat thread's id — turns that share it continue one CLI session */
-      conversation?: string;
-      readOnly?: boolean;
-    }) => ipcRenderer.send('claude:stream', payload),
+    stream: (payload: ClaudeStreamPayload) => ipcRenderer.send('claude:stream', payload),
     cancel: (requestId: string) =>
       ipcRenderer.invoke('claude:cancel', requestId) as Promise<void>,
     onEvent: (handler: StreamHandler) => {

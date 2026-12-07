@@ -1,3 +1,5 @@
+import { runTarget } from './repos';
+import { resolveForRepo } from '../../electron/shared/repos';
 import { useWorkspace } from '../stores/workspace';
 import { useOrchestrator } from '../stores/orchestrator';
 import { useModels } from '../stores/models';
@@ -322,6 +324,8 @@ export interface ReviewRunOpts {
   specId?: string;
   /** where the reviewer runs — a PR's worktree; defaults to the workspace */
   cwd?: string | null;
+  /** review inside this repository of a multi-repo workspace (its CLAUDE.md, its agents) */
+  repoId?: string;
   onDelta?: (text: string) => void;
   /** one line per tool the reviewer runs, so a long read never looks frozen */
   onActivity?: (lines: string[]) => void;
@@ -340,7 +344,11 @@ export function toolActivityLine(text: string): string {
 
 /** Start a routed, read-only review run; resolves with the parsed review, or null. */
 export function runReview(opts: ReviewRunOpts): { requestId: string; done: Promise<CodeReview | null> } {
-  const { agents, skills, root } = useWorkspace.getState();
+  const ws = useWorkspace.getState();
+  const { root, repos } = ws;
+  // Inside a repository, that repository's own reviewer and skills come first.
+  const agents = opts.repoId ? resolveForRepo(ws.allAgents, opts.repoId) : ws.agents;
+  const skills = opts.repoId ? resolveForRepo(ws.allSkills, opts.repoId) : ws.skills;
   const orch = useOrchestrator.getState();
   const routed = routeAgent({ kind: 'review' }, agents, null);
   const skill = routeReviewSkill(skills);
@@ -387,7 +395,7 @@ export function runReview(opts: ReviewRunOpts): { requestId: string; done: Promi
       requestId,
       system: [routed.body, skillSystemBlocks([skill]), SYSTEM].filter(Boolean).join('\n\n---\n\n'),
       messages: [{ role: 'user', content: opts.prompt }],
-      cwd: opts.cwd ?? root,
+      ...(opts.repoId && !opts.cwd ? runTarget(root, repos, opts.repoId) : { cwd: opts.cwd ?? root }),
       // A review reports; it never edits, shells out or fetches.
       readOnly: true,
       source: 'review',

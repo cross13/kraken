@@ -20,7 +20,7 @@ import {
   type Surface,
 } from '../../stores/ui';
 import { useOrchestrator } from '../../stores/orchestrator';
-import { useGit } from '../../stores/git';
+import { useChangeCount } from '../../stores/git';
 import { OctoMark } from '../OctoMark';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
@@ -66,7 +66,7 @@ export function ActivityBar() {
   const panelTab = useUi((s) => s.panelTab);
   const openPanel = useUi((s) => s.openPanel);
   const togglePanel = useUi((s) => s.togglePanel);
-  const changed = useGit((s) => s.files.length);
+  const changed = useChangeCount();
   const running = useOrchestrator(
     (s) =>
       Object.values(s.runs).filter((r) => r.status === 'running' || r.status === 'queued').length

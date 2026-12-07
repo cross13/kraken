@@ -25,7 +25,9 @@ import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
-import { useGit } from '../../stores/git';
+import { useGit, useGitRoot, gitTarget } from '../../stores/git';
+import { RepoSwitcher } from '../RepoSwitcher';
+import { specRepoState } from '../../../electron/shared/repos';
 import type {
   GitHubRepoInfo,
   GitHubAuthStatus,
@@ -68,7 +70,9 @@ function useActiveSpec(): SpecMeta | null {
  */
 export function SourceControlView(_props: { variant?: 'panel' | 'page' } = {}) {
   const t = useT();
-  const root = useWorkspace((s) => s.root);
+  // Git runs in the active repository — the workspace folder itself unless the
+  // workspace is made of several, where the switcher under the title picks one.
+  const root = useGitRoot();
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const refreshGit = useGit((s) => s.refresh);
   const spec = useActiveSpec();
@@ -183,6 +187,7 @@ export function SourceControlView(_props: { variant?: 'panel' | 'page' } = {}) {
                 {t('Working on spec', 'Trabajando en el spec')} · {spec.name}
               </p>
             )}
+            <RepoSwitcher className="mt-2" />
           </div>
           <button
             type="button"
@@ -512,10 +517,13 @@ function BranchSection({
     if (name === onBranch) return;
     setBusy(name);
     setErr(null);
+    const where = gitTarget();
     const res = await window.octo.git.checkout({
       workspacePath: root,
       specId: spec?.id,
       branch: name,
+      specRoot: where.specRoot,
+      repoId: where.repoId,
     });
     setBusy(null);
     if (!res.ok) {
@@ -531,10 +539,13 @@ function BranchSection({
     if (!name) return;
     setBusy('__new__');
     setErr(null);
+    const where = gitTarget();
     const res = await window.octo.git.createBranch({
       workspacePath: root,
       specId: spec?.id,
       branch: name,
+      specRoot: where.specRoot,
+      repoId: where.repoId,
     });
     setBusy(null);
     if (!res.ok) {
@@ -763,7 +774,8 @@ function PullRequestSection({
 }) {
   const t = useT();
   // Highlight the PR matching the active spec / current branch.
-  const activeBranch = spec?.branch ?? repo?.branch ?? null;
+  const activeRepo = useGit((s) => s.activeRepoId);
+  const activeBranch = (spec ? specRepoState(spec, activeRepo).branch : undefined) ?? repo?.branch ?? null;
 
   return (
     <Section icon={<GitPullRequest size={12} />} title="Pull requests">
@@ -881,23 +893,25 @@ function NewPr({
 }) {
   const [requirementsMd, setRequirementsMd] = useState<string | undefined>(undefined);
   const specId = spec?.id;
+  // The spec lives in the workspace folder, wherever git is running.
+  const wsRoot = useWorkspace((s) => s.root) ?? root;
 
   useEffect(() => {
     if (!specId) return;
     let alive = true;
     window.octo.specs
-      .read(root, specId)
+      .read(wsRoot, specId)
       .then((res) => alive && setRequirementsMd(res.files.requirements ?? res.files.bugfix))
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [root, specId]);
+  }, [wsRoot, specId]);
 
   return (
     <PrComposer
       meta={spec}
-      specRel={spec ? spec.path.replace(root + '/', '') : undefined}
+      specRel={spec ? spec.path.replace(wsRoot + '/', '') : undefined}
       requirementsMd={spec ? requirementsMd : undefined}
       onOpened={onOpened}
       bare
@@ -933,11 +947,14 @@ function PrCard({
   const merge = async () => {
     setBusy(true);
     setErr(null);
+    const where = gitTarget();
     const res = await window.octo.github.mergePr({
       cwd,
       specId,
       number: pr.number,
       method: 'squash',
+      specRoot: where.specRoot,
+      repoId: where.repoId,
     });
     setBusy(false);
     if (!res.ok) {

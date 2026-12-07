@@ -1,3 +1,4 @@
+import { isMultiRepo } from '../../../electron/shared/repos';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -1042,9 +1043,11 @@ function DocStage({
   // Format check — computed from the same parsers the app reads these documents
   // with, so it costs nothing and can't invent a violation. A stub is not
   // checked: flagging an unwritten document would be noise on every new spec.
+  const repos = useWorkspace((s) => s.repos);
+  const repoIds = useMemo(() => (isMultiRepo(repos) ? repos.map((r) => r.id) : undefined), [repos]);
   const report = useMemo(
-    () => checkDocument(file, content, { planMd: files.plan, tasksMd: files.tasks }),
-    [file, content, files.plan, files.tasks]
+    () => checkDocument(file, content, { planMd: files.plan, tasksMd: files.tasks, repoIds }),
+    [file, content, files.plan, files.tasks, repoIds]
   );
   const findings = stub ? [] : report.findings;
   const fixable = stub ? 0 : report.fixable;

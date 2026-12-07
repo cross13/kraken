@@ -1,7 +1,9 @@
 import { useEffect, useId, useState } from 'react';
 import { AlertCircle, Check, GitCommitHorizontal, Loader2 } from 'lucide-react';
 import { useWorkspace } from '../stores/workspace';
-import { useGit } from '../stores/git';
+import { useGit, gitTarget, type ChangedFile } from '../stores/git';
+
+const NO_FILES: ChangedFile[] = [];
 import { useT } from '../lib/i18n';
 import { isMod } from '../lib/shortcut';
 import { cn } from '../lib/cn';
@@ -41,6 +43,7 @@ export function CommitBox({
   primary = true,
   onCommitted,
   className,
+  repoId,
 }: {
   /** the spec this commit belongs to — its hash is written back into the spec */
   specId?: string;
@@ -50,13 +53,19 @@ export function CommitBox({
   primary?: boolean;
   onCommitted?: (res: CommitResult) => void;
   className?: string;
+  /** commit to this repository of the workspace instead of the active one */
+  repoId?: string;
 }) {
   const t = useT();
   const id = useId();
-  const root = useWorkspace((s) => s.root);
-  const files = useGit((s) => s.files);
-  const branch = useGit((s) => s.branch);
-  const hasOrigin = useGit((s) => s.hasOrigin);
+  const wsRoot = useWorkspace((s) => s.root);
+  // The repository this box commits to: the one named, else the active one —
+  // which is the whole workspace when it is a single repository.
+  const repoKey = useGit((s) => repoId ?? s.activeRepoId);
+  const root = useGit((s) => s.repos[repoKey]?.path) ?? wsRoot;
+  const files = useGit((s) => s.repos[repoKey]?.files ?? NO_FILES);
+  const branch = useGit((s) => s.repos[repoKey]?.branch ?? null);
+  const hasOrigin = useGit((s) => s.repos[repoKey]?.hasOrigin ?? false);
   const refresh = useGit((s) => s.refresh);
 
   const [message, setMessage] = useState(defaultMessage);
@@ -109,6 +118,7 @@ export function CommitBox({
       const res = await window.octo.git.commitPush({
         workspacePath: root,
         specId,
+        ...(({ specRoot, repoId: rid }) => ({ specRoot, repoId: rid }))(gitTarget(repoKey)),
         message: message.trim(),
         push: willPush,
         // Something ticked → commit the index as it stands. Nothing → everything.

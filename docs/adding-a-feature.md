@@ -92,3 +92,10 @@ Update the doc(s) that describe what you changed:
 
 If you added a whole new subsystem, add a section to `subsystems.md` and a row to the table in
 `docs/README.md`.
+
+## If it touches git, a run's folder or a file path
+
+A workspace may hold several repositories. Take the repository from the caller (`gitTarget()`,
+`useGitRoot()`, `runTarget()`), never assume `useWorkspace.root` is one, and map a file to its
+repository with `repoForPath` instead of slicing `root + '/'`. Check the feature in a single-repo
+workspace **and** in one with a manifest. See `subsystems.md` → Multi-repo workspaces.

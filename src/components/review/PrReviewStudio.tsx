@@ -1,3 +1,5 @@
+import { useGitRoot } from '../../stores/git';
+import { RepoSwitcher } from '../RepoSwitcher';
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -51,7 +53,8 @@ type Tab = 'files' | 'review';
  */
 export function PrReviewStudio() {
   const t = useT();
-  const root = useWorkspace((s) => s.root);
+  // Pull requests belong to one repository: the active one of the workspace.
+  const root = useGitRoot();
   const [prs, setPrs] = useState<PullRequestMeta[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [gh, setGh] = useState<GitHubAuthStatus | null>(null);
@@ -66,6 +69,13 @@ export function PrReviewStudio() {
   const now = useTicker(Object.values(states).some((s) => s.running));
 
   const active = activeN != null ? states[activeN] ?? null : null;
+
+  // PR numbers are per repository: switching it drops what was open.
+  useEffect(() => {
+    setStates({});
+    setActiveN(null);
+    setPrs(null);
+  }, [root]);
 
   const load = async () => {
     if (!root) return;
@@ -230,6 +240,7 @@ export function PrReviewStudio() {
     <div className="flex h-full min-h-0">
       {/* the open PRs */}
       <div className="k-listpane flex flex-col border-r border-ink-50/[0.06]">
+        <RepoSwitcher className="px-3 pt-2" />
         <div className="flex items-center gap-2 px-3 pt-3 pb-2">
           <h3 className="text-[11px] uppercase tracking-wider text-ink-400 font-semibold">{t('Open pull requests', 'Pull requests abiertos')}</h3>
           <button onClick={() => void load()} title={t('Refresh', 'Actualizar')}

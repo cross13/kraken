@@ -90,6 +90,8 @@ export interface EditorTab {
   id: string;
   kind: 'file' | 'diff';
   path: string;
+  /** a `diff` tab's repository (`WorkspaceRepo.id`) — absent in a single-repo workspace */
+  repo?: string;
   /** a `file` tab opened at a line (a search hit); `nonce` re-triggers the same line */
   line?: number;
   nonce?: number;
@@ -152,7 +154,9 @@ export const LIBRARY_LABEL: Record<LibrarySection, Label> = {
   settings: ['Settings', 'Settings'],
 };
 
-export const tabId = (kind: EditorTab['kind'], path: string) => `${kind}:${path}`;
+/** `repo` only for a diff in a multi-repo workspace: two repositories can hold the same path. */
+export const tabId = (kind: EditorTab['kind'], path: string, repo?: string | null) =>
+  repo && repo !== '.' ? `${kind}:${repo}:${path}` : `${kind}:${path}`;
 
 /** A live PTY session, hosted app-wide so the process survives navigation. */
 export interface TerminalSession {
@@ -295,7 +299,7 @@ interface UiStore {
   /** `null` = the surface is on screen. */
   activeTabId: string | null;
   openFile: (path: string, line?: number) => void;
-  openDiff: (relPath: string) => void;
+  openDiff: (relPath: string, repo?: string | null) => void;
   closeTab: (id: string) => void;
   closeAllTabs: () => void;
   setActiveTab: (id: string | null) => void;
@@ -468,12 +472,13 @@ export const useUi = create<UiStore>((set, get) => ({
         : [...s.tabs, { id, kind: 'file' as const, path, ...at }];
       return { tabs, activeTabId: id, zenOpen: false };
     }),
-  openDiff: (relPath) =>
+  openDiff: (relPath, repo) =>
     set((s) => {
-      const id = tabId('diff', relPath);
+      const id = tabId('diff', relPath, repo);
+      const named = repo && repo !== '.' ? { repo } : {};
       const tabs = s.tabs.some((t) => t.id === id)
         ? s.tabs
-        : [...s.tabs, { id, kind: 'diff' as const, path: relPath }];
+        : [...s.tabs, { id, kind: 'diff' as const, path: relPath, ...named }];
       return { tabs, activeTabId: id, zenOpen: false };
     }),
   closeTab: (id) =>

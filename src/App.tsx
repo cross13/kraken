@@ -108,6 +108,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleAssistant, togglePanel, toggleExplorer, closeOverlay]);
 
+  // The repositories the workspace is made of — git is read once per repository.
+  const repoKey = useWorkspace((s) => s.repos.map((r) => r.path).join('\n'));
   // Keep the working tree's change list fresh: on open, on a slow poll, when
   // the window regains focus (you committed in a terminal), and whenever a run
   // finishes (an agent just edited files).
@@ -124,7 +126,7 @@ export default function App() {
       window.removeEventListener('focus', refresh);
       unsub();
     };
-  }, [root]);
+  }, [root, repoKey]);
 
   // Mirror the live run registry to the Travel Display (the wide second window).
   // The main window is authoritative; we push a serialized snapshot whenever the
@@ -233,7 +235,7 @@ export default function App() {
                         lineNonce={activeTab.nonce}
                       />
                     ) : (
-                      <DiffEditor key={activeTab.id} path={activeTab.path} />
+                      <DiffEditor key={activeTab.id} path={activeTab.path} repo={activeTab.repo} />
                     )}
                   </div>
                 )}

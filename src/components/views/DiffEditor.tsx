@@ -3,6 +3,8 @@ import { ArrowDown, ArrowUp, FileCode2, MessageSquareWarning, RefreshCw, Undo2, 
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { useGit } from '../../stores/git';
+import type { ChangedFile } from '../../stores/git';
+import { IMPLICIT_REPO_ID, specRepoState } from '../../../electron/shared/repos';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
 import { fixFindingPrompt, parseReview, SEVERITY_META } from '../../lib/codeReview';
@@ -111,14 +113,20 @@ function Code({ text, mark, cls }: { text: string; mark?: [number, number]; cls:
   );
 }
 
-export function DiffEditor({ path }: { path: string }) {
+const NO_FILES: ChangedFile[] = [];
+
+export function DiffEditor({ path, repo }: { path: string; repo?: string }) {
   const t = useT();
-  const root = useWorkspace((s) => s.root);
+  // `wsRoot` holds the spec documents; `root` is where git runs for this file —
+  // the same folder unless the workspace is made of several repositories.
+  const wsRoot = useWorkspace((s) => s.root);
+  const repoId = repo ?? IMPLICIT_REPO_ID;
+  const root = useGit((s) => s.repos[repoId]?.path) ?? wsRoot;
   const openFile = useUi((s) => s.openFile);
   // The change list is the cheapest "the working tree moved" signal there is.
-  const files = useGit((s) => s.files);
+  const files = useGit((s) => s.repos[repoId]?.files ?? NO_FILES);
   const refreshGit = useGit((s) => s.refresh);
-  const author = useGit((s) => s.authors[path]);
+  const author = useGit((s) => s.repos[repoId]?.authors[path]);
   const openOverlay = useUi((s) => s.openOverlay);
   const openSpec = useUi((s) => s.openSpec);
   const stamp = useMemo(() => {
@@ -154,19 +162,25 @@ export function DiffEditor({ path }: { path: string }) {
 
   // The last code review of the spec whose branch this is, narrowed to this
   // file. Advisory, and possibly older than the code on screen — it says so.
-  const branch = useGit((s) => s.branch);
+  const branch = useGit((s) => s.repos[repoId]?.branch ?? null);
   const reviewed = useWorkspace((s) =>
-    branch ? s.specs.find((sp) => sp.branch === branch && sp.review) : undefined
+    branch
+      ? s.specs.find((sp) => {
+          const st = specRepoState(sp, repoId);
+          return st.branch === branch && st.review;
+        })
+      : undefined
   );
+  const reviewedAt = reviewed ? specRepoState(reviewed, repoId).review?.at : undefined;
   const [findings, setFindings] = useState<ReviewFinding[]>([]);
   useEffect(() => {
-    if (!root || !reviewed) {
+    if (!wsRoot || !reviewed) {
       setFindings([]);
       return;
     }
     let cancelled = false;
     window.octo.specs
-      .readReview(root, reviewed.id)
+      .readReview(wsRoot, reviewed.id, repo)
       .then((md) => {
         if (cancelled || !md) return;
         setFindings(parseReview(md, `branch:${branch}`).findings.filter((f) => f.file === path));
@@ -177,7 +191,7 @@ export function DiffEditor({ path }: { path: string }) {
     return () => {
       cancelled = true;
     };
-  }, [root, reviewed?.id, reviewed?.review?.at, branch, path]);
+  }, [wsRoot, reviewed?.id, reviewedAt, branch, path, repo]);
   const [at, setAt] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
 

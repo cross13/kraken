@@ -75,6 +75,10 @@ editor area (`EditorTabs` over a surface — Home · Spec · Activity · Library
 diff tab) with the panel under it (Runs · Terminal · History — the only place those live), the Assistant (⌘J) on the right, a `StatusBar`, and a
 slide-over `OverlayPanel` for detail views that are not files. See [`renderer.md`](./renderer.md).
 
+> **A workspace can be several repositories.** The renderer still passes the workspace root on
+> every call, but git, GitHub and task runs take the *repository* they act in — see
+> [`subsystems.md`](./subsystems.md) → Multi-repo workspaces.
+
 ## Two TypeScript projects
 
 They compile independently — `npm run typecheck` runs both:

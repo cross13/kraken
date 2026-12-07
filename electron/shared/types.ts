@@ -36,6 +36,118 @@ export interface SpecMeta {
   ticket?: SpecTicketLink;
   /** The last code review of this spec's branch (`review.md` holds the findings). */
   review?: SpecReviewStamp;
+  /**
+   * Git / PR / review state **per repository**, keyed by `WorkspaceRepo.id` —
+   * only in a workspace made of several repositories. The fields above stay the
+   * state of the implicit single repo; read either through `specRepoState`.
+   */
+  repos?: Record<string, SpecRepoState>;
+}
+
+/** What a spec knows about its work in one repository. */
+export interface SpecRepoState {
+  branch?: string;
+  committedAt?: string;
+  lastCommitHash?: string;
+  lastCommitPushed?: boolean;
+  prNumber?: number;
+  prUrl?: string;
+  prState?: 'open' | 'closed' | 'merged';
+  review?: SpecReviewStamp;
+}
+
+// ---------- A Claude run (`claude:stream`) ----------
+
+/** What the renderer sends to start a run. One declaration for both sides of the bridge. */
+export interface ClaudeStreamPayload {
+  requestId: string;
+  messages: { role: 'user' | 'assistant'; content: string }[];
+  system?: string;
+  model?: string;
+  maxTokens?: number;
+  /** Where the subprocess starts. The workspace folder, or one of its repositories. */
+  cwd?: string | null;
+  /**
+   * The workspace this run belongs to, when `cwd` is not it (a task running
+   * inside one repository, a review inside a worktree). History, steering and
+   * pins are keyed by this; it defaults to `cwd`.
+   */
+  workspaceRoot?: string | null;
+  /** The repository the run works in (`WorkspaceRepo.id`) — multi-repo workspaces only. */
+  repoId?: string | null;
+  /** More directories the run may read and write, beyond `cwd` (CLI `--add-dir`). */
+  addDirs?: string[];
+  source?: string;
+  specId?: string | null;
+  agent?: string | null;
+  /** file paths relevant to this run, used for steering fileMatch inclusion */
+  fileHints?: string[];
+  /** #names of manual-inclusion steering files to force-include */
+  manualRefs?: string[];
+  // ----- routing/audit metadata captured for the agent graph -----
+  skill?: string | null;
+  skillScope?: string | null;
+  routeReason?: string | null;
+  agentScope?: string | null;
+  kind?: string | null;
+  taskId?: string | null;
+  wave?: string | null;
+  dependsOn?: string[];
+  /** A chat thread's id. Turns that share it continue one CLI session (`--resume`). */
+  conversation?: string;
+  /** read-only run (a code review): Read/Glob/Grep only, no edit auto-accept */
+  readOnly?: boolean;
+}
+
+// ---------- Workspace repositories (electron/workspaceRepos.ts) ----------
+
+/** One entry of `.octo/workspace.json`, as written on disk. */
+export interface WorkspaceRepoEntry {
+  /** Stable handle: the `[id]` on a task line, the key in `SpecMeta.repos`. Never renamed. */
+  id: string;
+  /** Relative to the workspace root when inside it, absolute otherwise. */
+  path: string;
+  /** One line on what this repository is — given to Claude so a plan lands work in the right one. */
+  role?: string;
+}
+
+export interface WorkspaceManifest {
+  version: 1;
+  repos: WorkspaceRepoEntry[];
+}
+
+/**
+ * A repository of the open workspace, resolved. A workspace with no manifest
+ * has exactly one — the folder itself, id `IMPLICIT_REPO_ID` — and behaves as
+ * it always has.
+ */
+export interface WorkspaceRepo {
+  id: string;
+  /** What the UI calls it: the id, or the folder name for the implicit repo. */
+  name: string;
+  /** Absolute path as configured. */
+  path: string;
+  /** The same with symlinks resolved — tool calls may report either form. */
+  realPath: string;
+  role?: string;
+  /** This folder is the top level of a git repository (not merely inside one). */
+  isGit: boolean;
+  /** Lives outside the workspace folder. */
+  external: boolean;
+  /** The folder is gone. Shown as such; never removed from the manifest on its own. */
+  missing: boolean;
+}
+
+export interface RepoCandidate {
+  path: string;
+  /** Suggested id, unique among the workspace's repos. */
+  id: string;
+}
+
+export interface WorkspaceRepoResult {
+  ok: boolean;
+  error?: string;
+  repos: WorkspaceRepo[];
 }
 
 /** Enough about the last review for Ship to say whether it is still current. */
@@ -220,6 +332,12 @@ export interface SkillMeta {
   name: string;
   description: string;
   scope: 'workspace' | 'global';
+  /**
+   * The repository whose `.claude/` this came from (`WorkspaceRepo.id`), in a
+   * multi-repo workspace. Absent for the workspace's own and the global ones.
+   * A run inside that repository prefers it; no other run sees it.
+   */
+  repo?: string;
   path: string;
   /** the skill's markdown instructions (SKILL.md body), for prompt injection */
   body?: string;
@@ -231,6 +349,12 @@ export interface AgentMeta {
   model?: string;
   tools?: string[];
   scope: 'workspace' | 'global';
+  /**
+   * The repository whose `.claude/` this came from (`WorkspaceRepo.id`), in a
+   * multi-repo workspace. Absent for the workspace's own and the global ones.
+   * A run inside that repository prefers it; no other run sees it.
+   */
+  repo?: string;
   path: string;
   body: string;
 }
@@ -303,7 +427,12 @@ export type ModelSource =
 
 export interface RunRow {
   id: string;
+  /** The workspace the run belongs to — not necessarily where it ran (see `cwd`). */
   workspace_path: string | null;
+  /** The repository it worked in; null in a single-repo workspace and for workspace-level runs. */
+  repo_id?: string | null;
+  /** Where the subprocess started; null means `workspace_path`. */
+  cwd?: string | null;
   spec_id: string | null;
   backend: 'cli' | 'api';
   model: string | null;

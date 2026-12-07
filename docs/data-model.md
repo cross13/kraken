@@ -21,6 +21,7 @@ A spec is a **directory** under the workspace at `.octo/specs/<id>/`:
   tasks.md         # DERIVED from plan.md at the Plan gate — the live, tickable copy
   summary.md       # the Ship completion summary (CompletionSummary)
   review.md        # the last code review of the spec's branch (Ship › Code review)
+  review-<repo>.md # the same, one per repository in a multi-repo workspace
 ```
 
 `review.md` is a header comment (`<!-- octo:review target=… head=<sha> at=… -->`), a `## Summary`
@@ -62,6 +63,16 @@ workflow state written back by Ship and the Repository panel: `branch`, `committ
 SpecReviewStamp` (`{at, sha, counts}`) — enough for Ship and the PR composer to show the tally and
 whether HEAD has moved since.
 
+### The workspace manifest
+
+`.octo/workspace.json` — `{ "version": 1, "repos": [{ "id": "api", "path": "api", "role": "REST API" }] }`
+— exists only in a workspace made of several repositories (`WorkspaceManifest`; resolved into
+`WorkspaceRepo[]` by `electron/workspaceRepos.ts`). Without it the folder is the one repository,
+id `'.'`. In a multi-repo workspace `spec.json` gains `repos: Record<repoId, SpecRepoState>`
+(`branch`, `committedAt`, `lastCommitHash`, `lastCommitPushed`, `prNumber`, `prUrl`, `prState`,
+`review`); the top-level fields of the same names stay the implicit repository's and a single-repo
+spec never has the key. See [`subsystems.md`](./subsystems.md) → Multi-repo workspaces.
+
 ## Starting clean
 
 Library › Settings › **Danger zone** (`DangerZone` in `SettingsView`, IPC `data:reset`) wipes the
@@ -86,6 +97,10 @@ everything under `.claude/` and `.octo/{hooks,steering}`. Losing those is losing
 
 Parsing lives in `src/lib/tasks.ts`; agent precedence (per-task `@agent` > chat override >
 action default) is in `src/lib/agentRouter.ts`. See [`subsystems.md`](./subsystems.md).
+
+In a multi-repo workspace every task also names its repository, in brackets after the id:
+`- [ ] T1 [api] @backend-expert: Add GET /health`. The tag (`[a-z0-9][a-z0-9._-]*`, so `[WIP]` is
+not one) becomes `ParsedTask.repo` and is kept out of `description`. `setTaskRepo` writes it.
 
 The line parser tolerates markdown emphasis the model sometimes adds around the id
 (`- [ ] **T1**: …`, `__T1__`, fully-bold lines) — the markers are stripped so the id, `@agent`,
@@ -189,7 +204,7 @@ an edited `CREATE`. Tables:
 | --- | --- | --- |
 | `specs` | Mirror of on-disk specs | PK `(workspace_path, id)`; `name`, `kind`, `phase`, `fs_path`, `created_at`, `updated_at` |
 | `spec_events` | Phase-advance audit trail | PK `id`; `workspace_path`, `spec_id`, `event_type`, `from_phase`, `to_phase`, `file`, `metadata`, `created_at` |
-| `runs` | Every Claude invocation | PK `id`; workspace context (`workspace_path`, `spec_id`), timing (`started_at`, `ended_at`, `duration_ms`), invocation (`backend`, `model`, `agent`, `source`, `status`, `prompt`, `system`, `response`, `error`), routing/audit cols (`skill`, `skill_scope`, `route_reason`, `agent_scope`, `kind`, `task_id`, `wave`, `depends_on`), execution cols (`command`, `tools`, `permission_mode`, `model_source`, `resolved_model`), usage cols filled from the backend's own report (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd`, `num_turns` — totals for the run — plus `context_tokens`, the largest prompt the model was handed on the main thread, and `context_window`; all `NULL` on runs older than the columns) |
+| `runs` | Every Claude invocation | PK `id`; workspace context (`workspace_path` — always the workspace root —, `spec_id`, and for a run that stood inside one repository of several `repo_id` + `cwd`), timing (`started_at`, `ended_at`, `duration_ms`), invocation (`backend`, `model`, `agent`, `source`, `status`, `prompt`, `system`, `response`, `error`), routing/audit cols (`skill`, `skill_scope`, `route_reason`, `agent_scope`, `kind`, `task_id`, `wave`, `depends_on`), execution cols (`command`, `tools`, `permission_mode`, `model_source`, `resolved_model`), usage cols filled from the backend's own report (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd`, `num_turns` — totals for the run — plus `context_tokens`, the largest prompt the model was handed on the main thread, and `context_window`; all `NULL` on runs older than the columns) |
 | `errors` | Categorized error log | PK `id`; `run_id`, `workspace_path`, `category`, `message`, `details`, `created_at` |
 | `run_files` | Files a run touched | PK `id`; `run_id`, `workspace_path`, `path`, `tool`, `op`, `count`, `first_at`, `last_at`; UNIQUE `(run_id, path, tool)` |
 | `hook_runs` | Hook-triggered run log | PK `id`; `workspace_path`, `hook_id`, `trigger`, `run_id`, `spec_id`, `status`, `created_at` |

@@ -21,7 +21,7 @@ import type { HookConfig } from './shared/types.js';
  * per workspace and skips the whole scan when it already matches, so opening a
  * workspace costs nothing once its library is current.
  */
-export const LIBRARY_VERSION = 4;
+export const LIBRARY_VERSION = 5;
 
 /** Skills — written to `.claude/skills/<name>/SKILL.md`. */
 export function defaultSkillsLibrary(): Record<string, string> {
@@ -241,7 +241,19 @@ parsable task line is treated as absent and **blocks the gate**.
 
 Task lines: a plain checkbox, the bare id, then a colon. Never wrap the id or the
 checkbox in emphasis - \`- [ ] **T1**: ...\` does not parse. Name a specialist when the
-task clearly belongs to one: \`- [ ] T4 @frontend-implementer: ...\`.
+task clearly belongs to one: \`- [ ] T4 @frontend-expert: ...\`.
+
+## When the workspace has several repositories
+
+Octo says so at the top of the prompt, with each repository's id. Then, and only then:
+
+- Paths in \`## Affected files\` are written \`<repo-id>/<path>:<line>\` -
+  \`\` \`api/src/routes/orders.ts:88\` \`\`.
+- Every task names its one repository in brackets right after the id:
+  \`- [ ] T1 [api]: ...\`, \`- [ ] T2 [web] @frontend-expert: ...\`. A task with no tag,
+  or with an id that is not in the list, cannot run and **blocks the gate**.
+- A change that crosses repositories is one task per repository, the dependent one in
+  a later wave. Write the contract between them once, as code, in an area section.
 
 ## 7. \`## Open Questions\`, then \`## Critical Decisions\`
 
@@ -268,7 +280,7 @@ parse simply does not exist as far as Build is concerned.
 
 \`\`\`
 - [ ] T1: Add the format skill bodies - _outcome: four SKILL.md files seeded_
-- [ ] T4 @frontend-implementer: Render the format-check strip above the gate bar
+- [ ] T4 @frontend-expert: Render the format-check strip above the gate bar
 - [x] T2: Extract the default library into its own module
 \`\`\`
 
@@ -277,6 +289,10 @@ parse simply does not exist as far as Build is concerned.
   \`- [ ] **T1**: ...\` is not a task.
 - Optionally \`@agent-name\` right after the id, and nowhere else - an \`@name\` later in
   the sentence is ignored.
+- In a workspace of several repositories (Octo says so, and lists their ids), the task's
+  one repository in brackets right after the id: \`- [ ] T5 [api] @backend-expert: ...\`.
+  The run starts inside that repository; a task with no tag does not run. Leave the tag
+  out entirely when the workspace is a single repository.
 - Then \`:\` and the description. End with \`- _outcome: ..._\` so the run knows what
   finishing looks like.
 

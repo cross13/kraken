@@ -80,8 +80,8 @@ export type TicketEvent =
   | { kind: 'spec-created' }
   | { kind: 'plan-approved'; plan: string; criteria: string[] }
   | { kind: 'phase-advanced'; phase: string }
-  | { kind: 'branch-created'; branch: string }
-  | { kind: 'pr-opened'; url: string; number?: number }
+  | { kind: 'branch-created'; branch: string; repo?: string }
+  | { kind: 'pr-opened'; url: string; number?: number; repo?: string }
   | { kind: 'spec-done'; summary?: string };
 
 /** A stable id per event, so the same advance never fires twice. */
@@ -90,7 +90,7 @@ export function eventId(ev: TicketEvent): string {
     case 'phase-advanced':
       return `phase-advanced:${ev.phase}`;
     case 'branch-created':
-      return `branch-created:${ev.branch}`;
+      return ev.repo ? `branch-created:${ev.repo}:${ev.branch}` : `branch-created:${ev.branch}`;
     case 'pr-opened':
       return `pr-opened:${ev.url}`;
     default:
@@ -169,7 +169,7 @@ function trackerActions(
           capability: 'link-branch',
           tool: t,
           args: { task: key, branch: ev.branch },
-          summary: `Link branch ${ev.branch} to ${key}`,
+          summary: `Link branch ${ev.branch}${ev.repo ? ` (${ev.repo})` : ''} to ${key}`,
         },
       ];
     }
@@ -181,7 +181,7 @@ function trackerActions(
           capability: 'link-pr',
           tool: t,
           args: { task: key, pull_request: ev.url },
-          summary: `Link the pull request to ${key} and move it to review`,
+          summary: `Link the pull request${ev.repo ? ` of ${ev.repo}` : ''} to ${key} and move it to review`,
         },
       ];
     }
