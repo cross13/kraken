@@ -128,7 +128,13 @@ one this tracker maps to create, because the action comes back from the renderer
 are read from the answer with `parseTicketRef`.
 `call({root, providerId, tool, args})` is the escape hatch for one-off tool calls.
 `listOpen({root, limit})` calls each enabled tracker's mapped `search` tool and returns the
-not-done tickets **per provider**, so one unreachable tracker never hides the others.
+not-done tickets **per provider**, so one unreachable tracker never hides the others. The status
+filter is sent **to the server** (`searchArgs`: the tracker's four open statuses, Jira's
+`statusCategory != Done`) and only repeated client-side — the cap is applied by the server, so an
+unfiltered page was mostly finished tickets and the open ones past it never arrived.
+`search({root, query, limit})` (`tickets:search`) is the same call with the tracker's own text
+search (`query` / JQL `text ~` plus `key =` for key-shaped text) and **no status filter**: it is
+how a picker finds a ticket the open list does not hold, in whatever state it is.
 `link({root, specId, ticket, applied?})` attaches an existing ticket to a spec and marks
 `spec-created` already applied — the ticket is what the spec came from, so proposing to create
 another would be backwards. `applied` adds further event ids: *Run a plan › From a ticket* passes

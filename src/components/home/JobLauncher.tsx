@@ -38,7 +38,7 @@ import { isMod } from '../../lib/shortcut';
 import { cn } from '../../lib/cn';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { JobScene, prefersStill, type JobId } from './JobScenes';
-import type { TicketGroup } from '../views/TicketInbox';
+import { useTicketSearch, type TicketGroup } from '../views/TicketInbox';
 import type {
   SpecKind,
   SpecMeta,
@@ -654,14 +654,15 @@ function PlanForm({
   }, [handoff]);
 
   // Only tickets nobody has started on: one with a spec is on the board already.
-  const open = useMemo(() => {
-    const taken = new Set(specs.map((s) => s.ticket?.key).filter(Boolean));
-    const q = query.trim().toLowerCase();
-    return groups
-      .flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider })))
-      .filter(({ tk }) => !taken.has(tk.key))
-      .filter(({ tk }) => !q || `${tk.key} ${tk.title}`.toLowerCase().includes(q));
-  }, [groups, specs, query]);
+  const taken = useMemo(() => new Set(specs.map((s) => s.ticket?.key).filter(Boolean)), [specs]);
+  const listed = useMemo(
+    () => groups.flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider }))),
+    [groups]
+  );
+  // Typing also asks the trackers: the list is a capped page of what is open.
+  const found = useTicketSearch(root, query, listed);
+  const open = useMemo(() => found.hits.filter(({ tk }) => !taken.has(tk.key)), [found.hits, taken]);
+  const covered = query.trim() ? found.hits.find(({ tk }) => taken.has(tk.key)) : undefined;
   const chosen = open.find(({ tk }) => tk.key === picked) ?? open[0];
 
   const kind: SpecKind = kindOverride ?? specKindFromText(text);
@@ -757,18 +758,17 @@ function PlanForm({
                   <TrackerMark provider={provider} size={12} />
                   <span className="font-mono text-[11.5px] text-dim shrink-0">{tk.key}</span>
                   <span className="text-[13px] text-ink-50 truncate">{tk.title}</span>
+                  <TicketState tk={tk} />
                 </button>
               );
             })}
-            {open.length === 0 && (
-              <p className="m-0 py-3 text-[12.5px] text-faint">
-                {loading
-                  ? t('Reading the trackers…', 'Leyendo los trackers…')
-                  : query
-                    ? t('No open ticket matches.', 'Ningún ticket abierto coincide.')
-                    : t('No open tickets without a spec.', 'No hay tickets abiertos sin spec.')}
-              </p>
-            )}
+            <PickerNote
+              empty={open.length === 0}
+              loading={loading}
+              searching={found.searching}
+              query={query}
+              covered={covered?.tk.key}
+            />
           </div>
           <button
             className={cn(primary, 'mt-auto')}
@@ -934,6 +934,47 @@ function PlanForm({
   );
 }
 
+/** The ticket's own status word — a search can find a closed one, and the row should say so. */
+function TicketState({ tk }: { tk: TicketSummary }) {
+  const label = tk.statusLabel ?? tk.status;
+  return label ? <span className="ml-auto shrink-0 text-[11.5px] text-faint">{label}</span> : null;
+}
+
+/** The line under a ticket picker: still asking, nothing found, or why not. */
+function PickerNote({
+  empty,
+  loading,
+  searching,
+  query,
+  covered,
+}: {
+  empty: boolean;
+  loading: boolean;
+  searching: boolean;
+  query: string;
+  covered?: string;
+}) {
+  const t = useT();
+  const q = query.trim();
+  if (searching || (empty && loading))
+    return (
+      <p className="m-0 py-1.5 flex items-center gap-2 text-[12.5px] text-faint" aria-live="polite">
+        <Loader2 size={12} className="animate-spin" />
+        {q ? t('Searching the trackers…', 'Buscando en los trackers…') : t('Reading the trackers…', 'Leyendo los trackers…')}
+      </p>
+    );
+  if (!empty) return null;
+  return (
+    <p className="m-0 py-3 text-[12.5px] text-faint" aria-live="polite">
+      {covered
+        ? t(`${covered} already has a spec — it is on the board.`, `${covered} ya tiene un spec — está en el tablero.`)
+        : q
+          ? t('No ticket matches in the trackers.', 'Ningún ticket coincide en los trackers.')
+          : t('No open tickets without a spec.', 'No hay tickets abiertos sin spec.')}
+    </p>
+  );
+}
+
 // ───────────────────────────── 03 · Run a plan ─────────────────────────────
 
 /**
@@ -1063,25 +1104,26 @@ function RunForm({
 
   // A ticket with a spec is on the board already — and, once approved, in the
   // other list. What is left here is work whose plan exists only in the tracker.
-  const open = useMemo(() => {
-    const taken = new Set(specs.map((s) => s.ticket?.key).filter(Boolean));
-    return groups
-      .flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider })))
-      .filter(({ tk }) => !taken.has(tk.key));
-  }, [groups, specs]);
+  const taken = useMemo(() => new Set(specs.map((s) => s.ticket?.key).filter(Boolean)), [specs]);
+  const listed = useMemo(
+    () => groups.flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider }))),
+    [groups]
+  );
+  // Typing also asks the trackers: the list is a capped page of what is open.
+  const found = useTicketSearch(root, query, listed);
+  const open = useMemo(() => found.hits.filter(({ tk }) => !taken.has(tk.key)), [found.hits, taken]);
+  const covered = query.trim() ? found.hits.find(({ tk }) => taken.has(tk.key)) : undefined;
   const probes = usePlanProbes(
     root,
     useMemo(() => open.map((o) => o.tk), [open]),
     source === 'tickets'
   );
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
     const rank = (p?: PlanProbe) => (p?.state === 'plan' ? 0 : p ? 2 : 1);
     return open
       .map((o) => ({ ...o, probe: probes[`${o.tk.provider}:${o.tk.key}`] }))
-      .filter(({ tk }) => !q || `${tk.key} ${tk.title}`.toLowerCase().includes(q))
       .sort((a, b) => rank(a.probe) - rank(b.probe));
-  }, [open, probes, query]);
+  }, [open, probes]);
   const row = rows.find(({ tk }) => `${tk.provider}:${tk.key}` === pickedTicket) ?? rows[0];
   const probe = row?.probe;
   const plan = probe?.state === 'plan' ? probe : null;
@@ -1203,15 +1245,13 @@ function RunForm({
                 </button>
               );
             })}
-            {rows.length === 0 && (
-              <p className="m-0 py-3 text-[12.5px] text-faint">
-                {loading
-                  ? t('Reading the trackers…', 'Leyendo los trackers…')
-                  : query
-                    ? t('No open ticket matches.', 'Ningún ticket abierto coincide.')
-                    : t('No open tickets without a spec.', 'No hay tickets abiertos sin spec.')}
-              </p>
-            )}
+            <PickerNote
+              empty={rows.length === 0}
+              loading={loading}
+              searching={found.searching}
+              query={query}
+              covered={covered?.tk.key}
+            />
           </div>
 
           {row && (
