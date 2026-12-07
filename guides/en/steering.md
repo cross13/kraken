@@ -24,7 +24,7 @@ Steering docs are markdown files in `.octo/steering/` that are placed at the sta
 6. To put a doc that is not **Always** into every run for a while, open it and press **Pin to every run**. Pins are saved per project; **Unpin** when you're done.
 7. Open the **What a run receives** tab to see the exact text a run would get. If you have a **For matching files** doc, type a path into the field to try the pattern.
 
-Your root `CLAUDE.md` and `AGENTS.md` show up in the list marked **not managed here**: they are always included. Edit them with **Edit file**, which opens the file in an editor tab.
+Your root `CLAUDE.md` and `AGENTS.md` show up in the list marked **not managed here**: they are always included. With the local Claude CLI, `CLAUDE.md` is read by the CLI itself, so Octo does not add it a second time. Edit them with **Edit file**, which opens the file in an editor tab.
 
 ## Why it matters
 

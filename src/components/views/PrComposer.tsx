@@ -1,3 +1,4 @@
+import { useModels } from '../../stores/models';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   GitBranch,
@@ -188,6 +189,8 @@ export function PrComposer({
 
     window.octo.claude.stream({
       requestId,
+      // a short one-shot write: the light model is enough for it
+      model: useModels.getState().modelFor('light'),
       system:
         'You write the opening of a pull request description: what changed and why, for a reviewer who has not seen the spec. Output GitHub-flavored markdown, two short paragraphs at most, no heading, no preamble, no bullet list. Do not edit any files.',
       messages: [

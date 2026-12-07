@@ -21,6 +21,7 @@ import {
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { ContextChart, fmtCost, fmtTokens } from './ContextChart';
 import { useT, type Translate } from '../../lib/i18n';
 import type {
   SpecMeta,
@@ -497,7 +498,7 @@ function SpecDetail({
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
-    window.octo.history.listRuns({ workspacePath: root, specId: spec.id, limit: 20 }).then(setRuns);
+    window.octo.history.listRuns({ workspacePath: root, specId: spec.id, limit: 400 }).then(setRuns);
     window.octo.history.listSpecEvents(root, spec.id).then(setEvents);
   }, [root, spec.id]);
 
@@ -584,6 +585,17 @@ function SpecDetail({
         )}
       </div>
 
+      {/* context per task */}
+      <ModuleSection
+        title={t('Context used per task', 'Contexto usado por tarea')}
+        desc={t(
+          'How full each task’s run got the model’s window, and what this spec has cost so far.',
+          'Cuánto llenó la ventana del modelo el run de cada tarea, y cuánto lleva gastado este spec.'
+        )}
+      >
+        <ContextChart runs={runs} onOpen={(runId) => openOverlay({ kind: 'run', runId })} />
+      </ModuleSection>
+
       {/* recent runs */}
       <ModuleSection
         title={t('Recent runs', 'Runs recientes')}
@@ -593,7 +605,7 @@ function SpecDetail({
           <Callout>{t('No runs recorded for this spec yet.', 'Todavía no hay runs registrados de este spec.')}</Callout>
         ) : (
           <div className="space-y-1">
-            {runs.map((r) => (
+            {runs.slice(0, 20).map((r) => (
               <button
                 key={r.id}
                 onClick={() => openOverlay({ kind: 'run', runId: r.id })}
@@ -608,6 +620,14 @@ function SpecDetail({
                 {r.agent && (
                   <span className="text-[10.5px] text-faint truncate max-w-[120px] hidden sm:block">
                     {r.agent}
+                  </span>
+                )}
+                {r.context_tokens != null && r.context_tokens > 0 && (
+                  <span
+                    className="text-[10.5px] text-faint shrink-0 tabular-nums"
+                    title={t('Context used · cost', 'Contexto usado · costo')}
+                  >
+                    {fmtTokens(r.context_tokens)} · {fmtCost(r.cost_usd)}
                   </span>
                 )}
                 <span className="text-[10.5px] text-faint shrink-0">{fmtDuration(r.duration_ms)}</span>

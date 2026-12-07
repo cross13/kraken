@@ -812,6 +812,14 @@ changed** (`review/DiffFiles.tsx`, GitHub-style diff with findings inline) and *
 findings, the confirm-then-post step); kept mounted so a review in flight survives a tab switch)
 and **Graph** (`AgentGraphView`).
 
+A spec's detail in Analytics opens with **Context used per task** (`views/ContextChart.tsx`): one
+bar per task for the largest prompt its last run handed the model (`runs.context_tokens`), with the
+share of that model's window in the label, a *nearly full* mark past 75%, and the spec's measured
+tokens in / out, cache share and cost above it. The axis ends at the window once any task uses a
+quarter of it; below that it zooms to the largest task and says so, because bars drawn against a
+1M window would all be one pixel. A bar opens its run. Runs recorded before the usage columns
+existed are simply absent.
+
 **Runs, History and Terminals are not here.** They live in the panel under the editor (see *The
 IDE shell*). `OrchestratorView` — a status strip with Stop all (confirmed in place) and the
 concurrency control, live runs as a `.k-cards` grid, the recent-activity log in a `.k-split` side

@@ -67,6 +67,8 @@ import {
   beginRun,
   updateRunCommand,
   updateRunResolvedModel,
+  updateRunUsage,
+  taskFilesSinceHook,
   recordRunFile,
   listRunFiles,
   runFileCounts,
@@ -194,6 +196,12 @@ interface StoreSchema {
   recentWorkspaces?: string[];
   backend?: Backend;
   allowedTools?: string[];
+  /**
+   * Whether a run loads the user's MCP servers. Off by default: Octo's own
+   * prompts never call one, and their tool definitions are paid for on every
+   * run whether or not anything uses them.
+   */
+  runMcp?: boolean;
   permissionMode?: PermissionMode;
   allowBash?: boolean;
   maxConcurrency?: number;
@@ -235,6 +243,7 @@ const store = new Store<StoreSchema>({
     allowedTools: DEFAULT_TOOLS,
     permissionMode: 'acceptEdits',
     allowBash: false,
+    runMcp: false,
     maxConcurrency: 2,
   },
 });
@@ -569,6 +578,9 @@ function registerIpc() {
     (_e, root: string, opts: { files?: string[]; manualRefs?: string[] }) =>
       composeSteeringSystem(root, {
         files: opts?.files,
+        // The preview shows what Octo adds; on the CLI backend CLAUDE.md is not
+        // part of that — the CLI brings it itself.
+        cliLoadsClaudeMd: (store.get('backend') ?? 'cli') === 'cli',
         manualRefs: [...getSteeringPins(root), ...(opts?.manualRefs ?? [])],
       })
   );
@@ -898,13 +910,20 @@ function registerIpc() {
     allowedTools: store.get('allowedTools') ?? DEFAULT_TOOLS,
     permissionMode: store.get('permissionMode') ?? 'acceptEdits',
     allowBash: store.get('allowBash') ?? false,
+    runMcp: store.get('runMcp') ?? false,
   }));
   ipcMain.handle(
     'settings:set-permissions',
     (
       _e,
-      perms: { allowedTools?: string[]; permissionMode?: PermissionMode; allowBash?: boolean }
+      perms: {
+        allowedTools?: string[];
+        permissionMode?: PermissionMode;
+        allowBash?: boolean;
+        runMcp?: boolean;
+      }
     ) => {
+      if (perms.runMcp !== undefined) store.set('runMcp', perms.runMcp);
       if (perms.allowedTools) store.set('allowedTools', perms.allowedTools);
       if (perms.permissionMode) store.set('permissionMode', perms.permissionMode);
       if (perms.allowBash !== undefined) store.set('allowBash', perms.allowBash);
@@ -1961,7 +1980,7 @@ async function listSteering(root: string): Promise<SteeringFile[]> {
  */
 async function composeSteeringSystem(
   root: string | null | undefined,
-  opts: { files?: string[]; manualRefs?: string[] } = {}
+  opts: { files?: string[]; manualRefs?: string[]; cliLoadsClaudeMd?: boolean } = {}
 ): Promise<string> {
   if (!root) return '';
   let steering: SteeringFile[];
@@ -1978,6 +1997,9 @@ async function composeSteeringSystem(
   const autoMenu: string[] = [];
 
   for (const s of steering) {
+    // The CLI reads the workspace's CLAUDE.md by itself, from the run's cwd.
+    // Injecting it here as well sent it twice on every run.
+    if (opts.cliLoadsClaudeMd && s.path === path.join(root, 'CLAUDE.md')) continue;
     // A pinned/manual-referenced doc is force-included regardless of its mode —
     // "keep this in context now". This is what the Steering Studio's pin does.
     if (manualRefs.includes(s.name)) {
@@ -2197,7 +2219,11 @@ function composeHookSystem(hook: HookConfig, ctx: HookFireContext, agentBody: st
     );
   }
   if (ctx.fileHints && ctx.fileHints.length) {
-    parts.push(`Changed/relevant files:\n${ctx.fileHints.map((f) => `- ${f}`).join('\n')}`);
+    parts.push(
+      `Changed/relevant files:\n${ctx.fileHints.map((f) => `- ${f}`).join('\n')}\n\n` +
+        `Keep to these files. Read something else only when one of them calls into it and you ` +
+        `cannot judge the change without it — do not survey the repository.`
+    );
   }
   if (hook.instructions) parts.push(`## Instructions\n\n${hook.instructions}`);
   return parts.join('\n\n---\n\n');
@@ -2265,6 +2291,18 @@ async function fireHook(hook: HookConfig, trigger: HookTrigger, ctx: HookFireCon
   // ask-claude
   const sender = getMainSender();
   if (!sender) return;
+  // A hook that follows task work is told which files that work wrote, so it
+  // reviews those instead of rediscovering them. The caller's own hints win.
+  if (!ctx.fileHints?.length && ctx.specId && (trigger === 'wave-complete' || trigger === 'task-complete')) {
+    try {
+      const files = taskFilesSinceHook(root, ctx.specId, hook.id)
+        .map((f) => (path.isAbsolute(f) ? path.relative(root, f) : f))
+        .filter((f) => f && !f.startsWith('..') && !f.startsWith(path.join('.octo', 'specs')));
+      if (files.length) ctx = { ...ctx, fileHints: files.slice(0, 80) };
+    } catch {
+      // best-effort: the hook still runs, just without the list
+    }
+  }
   let agentBody = '';
   if (hook.agent) {
     try {
@@ -3007,6 +3045,8 @@ interface ClaudePayload {
   wave?: string | null;
   dependsOn?: string[];
   /** read-only run (a code review): Read/Glob/Grep only, no edit auto-accept */
+  /** A chat thread's id. Turns that share it continue one CLI session (`--resume`). */
+  conversation?: string;
   readOnly?: boolean;
 }
 
@@ -3022,6 +3062,7 @@ async function streamClaude(sender: Electron.WebContents, payload: ClaudePayload
   try {
     const steering = await composeSteeringSystem(payload.cwd, {
       files: payload.fileHints,
+      cliLoadsClaudeMd: backend === 'cli',
       // Force-include any docs the user pinned in the Steering Studio, on top of
       // per-run manual refs — so pins apply to every run (chat/task/hook/spec).
       manualRefs: [...getSteeringPins(payload.cwd), ...(payload.manualRefs ?? [])],
@@ -3151,6 +3192,15 @@ function emit(
   }
 }
 
+/**
+ * The CLI session behind each chat thread, by the renderer's thread id. Memory
+ * only: after a restart the first turn retells the thread, which is correct.
+ */
+const chatSessions = new Map<
+  string,
+  { sessionId: string; cwd: string; systemHash: string; model: string | null; turns: number }
+>();
+
 function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
   const detect = detectCli();
   if (!detect.found || !detect.binary) {
@@ -3166,13 +3216,35 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     return;
   }
 
-  // Compose a single prompt: system + conversation history.
+  // A conversation the CLI already holds is continued, not retold: the next
+  // turn sends only the new message with `--resume`, so the earlier turns come
+  // from the session (and its prompt cache) instead of being pasted again as
+  // text. Anything that would make the stored session the wrong one — another
+  // system prompt, another folder, a history that is not exactly one exchange
+  // longer — starts a fresh one with the whole history, as before.
+  const cwd = payload.cwd && existsSync(payload.cwd) ? payload.cwd : app.getPath('home');
+  const systemHash = createHash('sha1').update(payload.system ?? '').digest('hex');
+  const held = payload.conversation ? chatSessions.get(payload.conversation) : undefined;
+  const last = payload.messages[payload.messages.length - 1];
+  const resume =
+    held &&
+    held.cwd === cwd &&
+    held.systemHash === systemHash &&
+    held.model === (payload.model ?? null) &&
+    payload.messages.length === held.turns + 2 &&
+    last?.role === 'user'
+      ? held.sessionId
+      : null;
+
+  // Otherwise compose a single prompt: system + conversation history.
   const history = payload.messages
     .map((m) => `<${m.role}>\n${m.content}\n</${m.role}>`)
     .join('\n\n');
-  const prompt = payload.system
-    ? `${payload.system}\n\n---\n\n${history}`
-    : history;
+  const prompt = resume
+    ? last.content
+    : payload.system
+      ? `${payload.system}\n\n---\n\n${history}`
+      : history;
 
   const allowedTools = payload.readOnly ? READ_ONLY_TOOLS : getEffectiveTools();
   // acceptEdits would auto-approve a Write that --allowedTools never listed.
@@ -3188,13 +3260,21 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     '--allowedTools',
     allowedTools.join(','),
   ];
+  // A run is launched with only what it can use. Left to its defaults the CLI
+  // loads every MCP server, every built-in tool and every installed skill into
+  // the prompt of every run — about 30k tokens before the first word of ours,
+  // against about 10k like this. Skills are safe to drop because Octo injects
+  // the ones a run needs as text; MCP is the one a user may want back.
+  args.push('--tools', allowedTools.join(','), '--disable-slash-commands');
+  if (!(store.get('runMcp') ?? false)) args.push('--strict-mcp-config');
   if (payload.readOnly) args.push('--disallowedTools', WRITE_TOOLS.join(','));
   if (payload.model) {
     args.push('--model', payload.model);
   }
 
+  if (resume) args.push('--resume', resume);
+
   const env = { ...process.env, PATH: expandedPath() };
-  const cwd = payload.cwd && existsSync(payload.cwd) ? payload.cwd : app.getPath('home');
 
   let child;
   try {
@@ -3232,9 +3312,25 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
   // run; the process exiting is only the fallback. Waiting for 'close' alone
   // hung runs whose tools left a grandchild holding stdout open.
   let finished = false;
+  let sessionId: string | null = null;
   const finish = (type: 'done' | 'error', error?: string) => {
     if (finished) return;
     finished = true;
+    if (payload.conversation) {
+      // A failed turn leaves the session in an unknown state: forget it, so the
+      // next turn retells the conversation rather than resuming a broken one.
+      if (type === 'done' && sessionId) {
+        chatSessions.set(payload.conversation, {
+          sessionId,
+          cwd,
+          systemHash,
+          model: payload.model ?? null,
+          turns: payload.messages.length,
+        });
+      } else {
+        chatSessions.delete(payload.conversation);
+      }
+    }
     emit(sender, payload.requestId, type, undefined, error, payload.cwd ?? null);
     activeStreams.delete(payload.requestId);
   };
@@ -3247,6 +3343,7 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     } catch {
       return; // ignore non-JSON lines
     }
+    if (evt.session_id) sessionId = evt.session_id;
     const end = forwardCliEvent(sender, payload.requestId, evt, payload.cwd ?? null);
     if (!end) return;
     finish(end.type, end.error);
@@ -3313,14 +3410,32 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
   });
 }
 
+/** Token counts as the Messages API reports them, on a message or on a run's result. */
+interface CliUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
 interface ClaudeCliEvent {
   type?: string;
   subtype?: string;
+  /** the CLI's id for this conversation, on every event — what `--resume` takes */
+  session_id?: string;
+  /** set on messages that belong to a subagent — their context is not the run's */
+  parent_tool_use_id?: string | null;
+  /** on `result`: totals for the whole run */
+  usage?: CliUsage;
+  total_cost_usd?: number;
+  num_turns?: number;
+  modelUsage?: Record<string, { contextWindow?: number }>;
   /** present on the `system`/`init` event — the model Claude Code actually uses */
   model?: string;
   tools?: string[];
   message?: {
     model?: string;
+    usage?: CliUsage;
     content?: Array<{
       type: string;
       text?: string;
@@ -3414,6 +3529,23 @@ function forwardCliEvent(
     return;
   }
   if (evt.type === 'assistant' && evt.message?.content) {
+    // The prompt this message was answered from is the context in use at that
+    // moment: fresh input plus both cache halves. Subagent messages have their
+    // own window, so only the main thread counts.
+    const mu = evt.message.usage;
+    if (mu && !evt.parent_tool_use_id) {
+      const context =
+        (mu.input_tokens ?? 0) +
+        (mu.cache_read_input_tokens ?? 0) +
+        (mu.cache_creation_input_tokens ?? 0);
+      if (context > 0) {
+        try {
+          updateRunUsage(requestId, { contextTokens: context });
+        } catch {
+          // usage is best-effort
+        }
+      }
+    }
     for (const block of evt.message.content) {
       if (block.type === 'text' && block.text) {
         emit(sender, requestId, 'delta', block.text, undefined, workspacePath, 'text');
@@ -3475,6 +3607,22 @@ function forwardCliEvent(
   }
   // `result` is the CLI's last word: it ends the run (the caller emits it once).
   if (evt.type === 'result') {
+    try {
+      const windows = Object.values(evt.modelUsage ?? {})
+        .map((m) => m.contextWindow ?? 0)
+        .filter(Boolean);
+      updateRunUsage(requestId, {
+        inputTokens: evt.usage?.input_tokens,
+        outputTokens: evt.usage?.output_tokens,
+        cacheReadTokens: evt.usage?.cache_read_input_tokens,
+        cacheWriteTokens: evt.usage?.cache_creation_input_tokens,
+        contextWindow: windows.length ? Math.max(...windows) : undefined,
+        costUsd: evt.total_cost_usd,
+        numTurns: evt.num_turns,
+      });
+    } catch {
+      // usage is best-effort; a failed write must not fail the run
+    }
     if (!evt.subtype || evt.subtype === 'success') return { type: 'done' };
     const msg =
       typeof evt.error === 'string'
@@ -3510,7 +3658,10 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
   activeStreams.set(payload.requestId, { abort: controller });
 
   const client = new Anthropic({ apiKey });
-  const model = payload.model ?? store.get('model') ?? 'claude-opus-4-7';
+  // A bare alias (`haiku`) is something only the CLI resolves; this backend
+  // needs a full id, so an alias falls back to the default model.
+  const asked = payload.model && payload.model.startsWith('claude-') ? payload.model : undefined;
+  const model = asked ?? store.get('model') ?? 'claude-opus-4-7';
 
   // Record the exact invocation for audit (no prompt duplication — it's stored
   // in its own column). The requested model is also the resolved one for the API
@@ -3541,6 +3692,27 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
       if (event.type === 'message_start' && event.message?.model) {
         try {
           updateRunResolvedModel(payload.requestId, event.message.model);
+          const u = event.message.usage as CliUsage | undefined;
+          const input =
+            (u?.input_tokens ?? 0) +
+            (u?.cache_read_input_tokens ?? 0) +
+            (u?.cache_creation_input_tokens ?? 0);
+          // One request per run on this backend, so its prompt is the context.
+          updateRunUsage(payload.requestId, {
+            inputTokens: u?.input_tokens,
+            cacheReadTokens: u?.cache_read_input_tokens,
+            cacheWriteTokens: u?.cache_creation_input_tokens,
+            contextTokens: input || undefined,
+            numTurns: 1,
+          });
+        } catch {
+          // best-effort
+        }
+      }
+      if (event.type === 'message_delta') {
+        try {
+          const out = (event.usage as CliUsage | undefined)?.output_tokens;
+          if (out) updateRunUsage(payload.requestId, { outputTokens: out });
         } catch {
           // best-effort
         }

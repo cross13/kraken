@@ -1,3 +1,4 @@
+import { useModels } from '../stores/models';
 import { useOrchestrator } from '../stores/orchestrator';
 import { specKindFromText, specNameFromText } from './specActions';
 import type { SpecKind } from '../../electron/shared/types';
@@ -71,6 +72,8 @@ export function draftTicket(
     });
     window.octo.claude.stream({
       requestId,
+      // a short one-shot write: the light model is enough for it
+      model: useModels.getState().modelFor('light'),
       system: SYSTEM,
       messages: [{ role: 'user', content: `The request:\n\n${brief.trim()}` }],
       cwd: root,

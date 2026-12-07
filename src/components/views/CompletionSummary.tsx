@@ -1,3 +1,4 @@
+import { useModels } from '../../stores/models';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { FilePlus2, FilePen, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
@@ -141,6 +142,8 @@ ${fileList}`;
 
     window.octo.claude.stream({
       requestId,
+      // a short one-shot write: the light model is enough for it
+      model: useModels.getState().modelFor('light'),
       system,
       messages: [{ role: 'user', content: userText }],
       cwd: root,

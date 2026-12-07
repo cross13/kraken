@@ -166,6 +166,7 @@ export function ChatPanel() {
       skill: skillName,
       model,
       routeReason: selectedAgent ? 'chat-override' : null,
+      conversation: useChat.getState().threadId,
     });
   };
 

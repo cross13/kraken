@@ -295,6 +295,11 @@ Fire Claude runs automatically on app-level events.
   via `getMainSender()`.
 - **Loop guard:** hook runs write through the **CLI, not the `fs:write` IPC**, so they can't
   retrigger file-save hooks; plus a per-hook **cooldown** (`hookCooldown`).
+- **A hook after task work is told what that work wrote.** For `wave-complete` / `task-complete`
+  with no `fileHints` from the caller, `fireHook` fills them from `taskFilesSinceHook` (`db.ts`: the
+  files this spec's task/refine runs wrote since that hook last ran for it), and
+  `composeHookSystem` adds *keep to these files*. Without the list a review hook had no way to know
+  what the wave touched and read its way around the repository.
 - **Defaults:** `seedDefaultHooks` ships `code-validate-improve` (wave-complete) and
   `docs-changelog` (spec-done).
 - **NL authoring:** `hooks.generateFromNl(root, description)` asks Claude to draft a hook config.
@@ -305,7 +310,8 @@ Fire Claude runs automatically on app-level events.
 ## Steering — project context injection
 
 - **Source:** markdown in `.octo/steering/*.md` (+ global), **plus** root `AGENTS.md` /
-  `CLAUDE.md` as implicit `always` context.
+  `CLAUDE.md` as implicit `always` context — except that on the CLI backend `CLAUDE.md` is left
+  out of the injection, because the CLI already loads it from the run's cwd (see `backends.md`).
 - **Inclusion modes** (`SteeringInclusion`): `always | fileMatch | manual | auto`.
 - **`composeSteeringSystem`** resolves which files apply and is prepended to `payload.system`
   **inside `streamClaude`** — so every run (chat, task, hook) gets steering uniformly. A doc whose
@@ -323,6 +329,13 @@ Fire Claude runs automatically on app-level events.
   Preview tab. Mounted at Library › Steering (also reachable via ⌘K).
 
 ## Multi-agent orchestration
+
+**A task run is briefed, not handed the documents.** `lib/taskContext.ts` → `taskBrief` builds what
+`buildExecutorSystem` / `buildRefineSystem` say about the spec: the task's own line, the criteria it
+cites (looked up by id in requirements.md), the tasks it depends on with their state, the lines of
+plan.md that name it, and **line-numbered outlines** of plan.md and requirements.md — with the
+instruction to `Read` one section or `Grep` an id rather than a document top to bottom. Pasting the
+three documents cost ≈14k tokens per task on a real spec (56.7k characters → 4k with the brief).
 
 - **Stores/UI:** `src/stores/orchestrator.ts` + `views/TaskRunner.tsx` (waves inline in the
   Spec flow's Build step) + `OrchestratorView` (the Runs tab of the panel under the editor).
@@ -381,6 +394,12 @@ Fire Claude runs automatically on app-level events.
   (the old dialog's spec-based *Generate with Claude* is gone with the dialog).
 
 ## Code review (`src/lib/codeReview.ts` + `src/components/review/`)
+
+**The prompt carries a bounded patch, not the whole diff.** `PATCH_BUDGET` (100k characters) is
+spent smallest file first; a file that does not fit is handed over as its changed line ranges
+(`hunkRanges`) for the reviewer to `Read` with `offset`/`limit` — on a branch review and on a
+checked-out PR alike. Only a PR that could not be checked out still gets *not shown, do not report
+on it*. The spec's documents are named, not pasted, and the reviewer is told to `Grep` them.
 
 One review run, two targets. **Ship › Code review** (`CodeReviewPanel`, the optional third step
 of Ship's stepper) reviews the spec's committed branch via `git.branchDiff` — the same

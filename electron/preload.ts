@@ -324,11 +324,14 @@ const api = {
         allowedTools: string[];
         permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions';
         allowBash: boolean;
+        runMcp: boolean;
       }>,
     setPermissions: (perms: {
       allowedTools?: string[];
       permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions';
       allowBash?: boolean;
+      /** load the user's MCP servers into every run (off by default) */
+      runMcp?: boolean;
     }) => ipcRenderer.invoke('settings:set-permissions', perms) as Promise<void>,
   },
   cli: {
@@ -581,6 +584,8 @@ const api = {
       wave?: string | null;
       dependsOn?: string[];
       /** read-only run (code review): Read/Glob/Grep only */
+      /** a chat thread's id — turns that share it continue one CLI session */
+      conversation?: string;
       readOnly?: boolean;
     }) => ipcRenderer.send('claude:stream', payload),
     cancel: (requestId: string) =>

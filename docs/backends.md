@@ -39,7 +39,8 @@ Active child processes are tracked in **`activeStreams`** (keyed by `requestId`)
 - Flattens system + message history into a **single prompt**.
 - Spawns:
   ```
-  claude -p --output-format stream-json --verbose --permission-mode <mode> --allowedTools <…>
+  claude -p --output-format stream-json --verbose --permission-mode <mode> --allowedTools <…> \
+         --tools <the same list> --disable-slash-commands [--strict-mcp-config]
   ```
 - The subprocess **`cwd` is the workspace**, so Claude sees the user's code and `CLAUDE.md`.
 - **`expandedPath()`** augments `PATH` (`~/.claude/local/`, `/opt/homebrew/bin`, etc.) because
@@ -57,6 +58,34 @@ Active child processes are tracked in **`activeStreams`** (keyed by `requestId`)
   named.
 - `emit()` skips `sender.send` when the window is gone (it throws on a destroyed `webContents`)
   but still mirrors into SQLite and finishes the run row.
+
+### A run is launched with only what it can use
+
+Left to its defaults the CLI loads every MCP server, every built-in tool and every installed skill
+into the prompt of every run. Measured on a machine with 13 MCP servers and 47 skills, a run that
+answers one word cost about **30k input tokens and 4.2 s**; with the three flags below, about
+**10k and 2.1 s**.
+
+- `--tools <list>` — the built-in tools that exist at all, the same list as `--allowedTools`
+  (`Read,Glob,Grep` on a `readOnly` run). A run therefore has no subagents and no todo list.
+- `--disable-slash-commands` — the CLI's own skills. Safe because Octo injects the skills a run
+  needs as text in the prompt (see `renderer.md` → skills).
+- `--strict-mcp-config` — no MCP servers, unless the **`runMcp`** setting is on
+  (Library › Settings › Advanced, *Load my MCP servers in runs*; off by default).
+
+**`CLAUDE.md` is not injected on this backend.** The CLI reads the workspace's `CLAUDE.md` from the
+run's cwd by itself, so `composeSteeringSystem` skips it when `cliLoadsClaudeMd` is set
+(`streamClaude` and `steering:preview` both pass it for the CLI backend). `AGENTS.md`, which the
+CLI does not read, is still injected, and so is `CLAUDE.md` on the API backend.
+
+### Usage
+
+`forwardCliEvent` records what a run consumed through `updateRunUsage` (`electron/db.ts`): every
+main-thread `assistant` message's `usage` raises `context_tokens` (input + both cache halves — the
+prompt that message was answered from; subagent messages are skipped, their window is their own),
+and the closing `result` event gives the totals, `total_cost_usd`, `num_turns` and the model's
+`contextWindow`. `streamViaApi` fills the same columns from `message_start` / `message_delta`.
+Activity › Analytics draws them (`ContextChart`).
 
 ## `streamViaApi`
 
@@ -104,12 +133,30 @@ routing/audit metadata that ends up on the run row and the agent graph: `source`
 `taskId`, `wave`, `dependsOn`. Populate these when starting a run so History/Orchestrator/Graph
 stay accurate. See the exact shape in `electron/preload.ts` → `claude.stream`.
 
+`conversation` is a chat thread's id (`chat.threadId`, new on *clear*). On the CLI backend, turns
+that share it **continue one CLI session**: `streamViaCli` keeps `chatSessions` (thread → session
+id, cwd, system hash, model, turn count) and, when the next turn is exactly one exchange longer
+with the same system prompt, folder and model, sends only the new message with `--resume <id>`
+instead of re-flattening the whole history. Anything else — a new skill or `pendingContext` in the
+system prompt, an errored turn, an app restart — starts a fresh session with the full history, so
+resuming is an optimisation that can only fall back to the old behaviour.
+
 ## Permissions & model
 
-- `settings.getPermissions()` → `{ allowedTools, permissionMode, allowBash }` feeds the CLI flags
+- `settings.getPermissions()` → `{ allowedTools, permissionMode, allowBash, runMcp }` feeds the CLI flags
   and constrains the API tool set.
 - Model resolution is surfaced for transparency via `ModelSource`
   (`explicit | settings-default | cli-default | api-default`) and `resolved_model` on the run row.
+
+### Models per step
+
+`models.modelFor(step)` returns the model a run passes as `payload.model`, or `undefined` to
+inherit the global default. Two overrides exist: the **planning model** (requirements / plan /
+tasks / audit) and the **model for short runs** (`'light'`, stored in `octo.lightModel`), used by
+the runs that write one short thing and stop — the completion summary, the PR description, a ticket
+draft, the open-questions list. It defaults to the CLI alias `haiku`; `LIGHT_INHERIT` switches it
+off. `streamViaApi` ignores a bare alias (anything not starting with `claude-`) and uses the
+default model, because only the CLI resolves aliases.
 
 ## Model discovery (`models:list`)
 

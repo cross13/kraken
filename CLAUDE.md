@@ -77,7 +77,17 @@ Everything is registered in `registerIpc()`. Key responsibilities living here:
   IPC messages (`delta` / `done` / `error`) via the shared `emit()`, which also mirrors
   output into SQLite.
 - **CLI integration** — `streamViaCli` flattens system + message history into one prompt
-  and spawns `claude -p --output-format stream-json --verbose --permission-mode ... --allowedTools ...`.
+  and spawns `claude -p --output-format stream-json --verbose --permission-mode ... --allowedTools ...`
+  plus `--tools` (the same list), `--disable-slash-commands` and — unless the `runMcp` setting is
+  on — `--strict-mcp-config`: a run loads only what it can use (≈10k fixed tokens instead of ≈30k).
+  The CLI reads `CLAUDE.md` itself, so steering does not inject it on this backend. Each run's
+  tokens, cost and peak context are recorded on its `runs` row (`updateRunUsage`) and drawn in
+  Activity › Analytics (*Context used per task*). Chat turns of one thread continue one CLI
+  session (`--resume`, keyed by `payload.conversation`) instead of re-sending the history. **Prompts
+  point, they do not paste:** a task run gets `taskBrief` (its criteria, its plan lines, outlines
+  with line numbers) rather than the three documents, a review gets a bounded patch plus line
+  ranges, a wave hook gets the files its wave wrote. Short one-shot runs (summary, PR description,
+  ticket draft, open questions) use the *model for short runs* (`haiku` by default).
   The subprocess `cwd` is the workspace so Claude sees the user's code and `CLAUDE.md`.
   `expandedPath()` augments PATH (`~/.claude/local/`, `/opt/homebrew/bin`, etc.) because
   Electron's inherited PATH is too narrow to find the binary. Active children are tracked

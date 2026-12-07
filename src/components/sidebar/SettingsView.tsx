@@ -31,7 +31,7 @@ import { SidebarHeader } from '../SidebarShell';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
 import { useWorkspace } from '../../stores/workspace';
-import { useModels } from '../../stores/models';
+import { useModels, LIGHT_DEFAULT, LIGHT_INHERIT } from '../../stores/models';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useUi } from '../../stores/ui';
 import type {
@@ -55,12 +55,15 @@ interface Permissions {
   allowedTools: string[];
   permissionMode: PermissionMode;
   allowBash: boolean;
+  runMcp: boolean;
 }
 
 export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page' } = {}) {
   const t = useT();
   const planningModel = useModels((s) => s.planningModel);
   const setPlanningModel = useModels((s) => s.setPlanningModel);
+  const lightModel = useModels((s) => s.lightModel);
+  const setLightModel = useModels((s) => s.setLightModel);
   const available = useModels((s) => s.available);
   const discovery = useModels((s) => s.discovery);
   const modelsLoading = useModels((s) => s.loading);
@@ -403,6 +406,48 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
             ))}
           </div>
         </section>
+
+        <section>
+          <Sub icon={<Cpu size={12} />}>{t('Model for short runs', 'Modelo para runs cortos')}</Sub>
+          <p className="text-[10.5px] text-ink-500 leading-snug mb-2">
+            {t(
+              'For the runs that write one short thing and stop: the completion summary, a pull request description, a ticket draft, the list of open questions. Haiku is faster and costs a fraction; nothing that writes code or a spec document uses it.',
+              'Para los runs que escriben una cosa corta y terminan: el resumen de cierre, la descripción de un pull request, el borrador de un ticket, la lista de preguntas abiertas. Haiku es más rápido y cuesta una fracción; nada que escriba código o un documento del spec lo usa.'
+            )}
+          </p>
+          <div className={cn(box, 'p-1')}>
+            <button
+              onClick={() => setLightModel(LIGHT_DEFAULT)}
+              aria-pressed={lightModel === LIGHT_DEFAULT}
+              className={cn(
+                'w-full flex items-center justify-between text-xs px-2 py-1.5 rounded',
+                lightModel === LIGHT_DEFAULT ? 'bg-accent/20 text-ink-50' : 'text-ink-300 hover:bg-ink-800/60'
+              )}
+            >
+              <span>{t('Haiku (default)', 'Haiku (por defecto)')}</span>
+              {lightModel === LIGHT_DEFAULT && <Check size={12} className="text-accent" />}
+            </button>
+            <button
+              onClick={() => setLightModel(LIGHT_INHERIT)}
+              aria-pressed={lightModel === LIGHT_INHERIT}
+              className={cn(
+                'w-full flex items-center justify-between text-xs px-2 py-1.5 rounded',
+                lightModel === LIGHT_INHERIT ? 'bg-accent/20 text-ink-50' : 'text-ink-300 hover:bg-ink-800/60'
+              )}
+            >
+              <span>{t('Same as the model', 'El mismo que el modelo')}</span>
+              {lightModel === LIGHT_INHERIT && <Check size={12} className="text-accent" />}
+            </button>
+            {available.map((m) => (
+              <ModelRow
+                key={m.id}
+                model={m}
+                selected={lightModel === m.id}
+                onSelect={() => setLightModel(m.id)}
+              />
+            ))}
+          </div>
+        </section>
       </Group>
 
       <Group
@@ -607,6 +652,16 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
                 enabled={perms.allowBash}
                 onToggle={(v) => savePerms({ allowBash: v })}
                 tone="warn"
+              />
+              <ToggleRow
+                icon={<TerminalSquare size={13} />}
+                title={t('Load my MCP servers in runs', 'Cargar mis servidores MCP en los runs')}
+                description={t(
+                  'Off by default: every connected server adds its tool definitions to every run, used or not. Turn it on if your tasks need one — a database, a browser.',
+                  'Apagado por defecto: cada servidor conectado suma las definiciones de sus herramientas a cada run, se usen o no. Encendelo si tus tareas necesitan alguno — una base de datos, un navegador.'
+                )}
+                enabled={perms.runMcp}
+                onToggle={(v) => savePerms({ runMcp: v })}
               />
               <div>
                 <div
