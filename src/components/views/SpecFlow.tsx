@@ -156,6 +156,16 @@ export function SpecFlow({ specId }: { specId: string }) {
     load();
   }, [root, specId]);
 
+  // A phase can move with no run finishing after it — *Run a plan › From a
+  // ticket* and Quick plan advance the spec themselves and then navigate. The
+  // workspace store hears about it (`refreshAll`); without this the flow kept
+  // its old phase and showed "Build is locked" over a spec already in Build.
+  const storePhase = useWorkspace((s) => s.specs.find((x) => x.id === specId)?.phase);
+  useEffect(() => {
+    if (storePhase && !dirtyRef.current) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storePhase]);
+
   // Agents edit spec files from anywhere (Home drafts, hooks, the Assistant).
   // Reload from disk whenever any Claude run finishes, unless the user has
   // unsaved local edits. Reloading is all this does — it never navigates.

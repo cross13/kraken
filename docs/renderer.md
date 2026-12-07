@@ -752,6 +752,9 @@ bar's status line says the run wrote nothing and that the next draft will not st
 sets `planAsked`, as does a question finder that came back empty, and from then on the gate bar's
 Draft passes `noStops` — the asking round is spent, so pressing Draft again cannot loop. It only
 ever stops once, and Revise / Improve / Quick Plan (`noStops`) never stop at all.
+`SpecFlow` also reloads when **the workspace store's phase for this spec changes**, not only when
+a run finishes: `runPlanFromTicket` and Quick plan advance the spec themselves and then navigate,
+and a flow still holding the old phase showed *Build is locked* over a spec already in Build.
 `parseOpenQuestions` is tolerant for the same reason: a numbered or un-boxed item counts when it
 is a question (`1. Which store?`), and `- [ ] None` / `N/A` / *Ninguna* is a filled-in empty
 section, not a question that sends a simple spec to Clarify to answer the word "None". The plan's own shape (areas +
