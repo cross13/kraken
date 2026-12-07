@@ -605,6 +605,18 @@ over MCP and only fills it. Deciding the layout from the slow one makes the boar
 seconds after paint. The hook also returns `error`: a failed load is shown as the real error with
 **Retry** (and per-tracker errors with Retry / Configure), not as "no open tickets".
 
+The open list is a **capped page** (100 per tracker), so a picker's *Find a ticket…* field does
+not only filter it: **`useTicketSearch(root, query, local)`** (same file) also asks the trackers
+(`tickets.search`, debounced 300 ms, from two characters) and appends what they return *after* the
+local matches, so the rows on screen do not move when the answer lands. Both of Home's pickers —
+*Make a plan › From a ticket* and *Run a plan › From a ticket* — use it; a hit that already has a
+spec is not offered again, and the note under the list says so (*WAL-35 already has a spec*).
+The **Inbox** has the same field above its lanes: the hits are regrouped per tracker and go
+through `buildLanes` unchanged, so a found ticket keeps its row, its **Plan** / **Quick plan**
+buttons and — when a spec covers it — its place in *Already has a spec*. While a query is typed
+every lane with a match is open, lanes with none are hidden, the header counts *n found*, and
+Esc or the ✕ clears it. A search can return a closed ticket; its status chip says so.
+
 **Every tracker wears its own mark** (`lib/trackerBrand.tsx`). Octo lists work from several
 trackers side by side, and a label alone makes them a uniform grey list you have to *read* to tell
 apart. `trackerBrand(provider)` returns an icon plus the service's hue, keyed on the MCP server's

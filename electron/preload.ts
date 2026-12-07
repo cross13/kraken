@@ -215,6 +215,11 @@ const api = {
       ipcRenderer.invoke('tickets:list-open', args) as Promise<
         { provider: TicketProviderConfig; tickets: TicketSummary[]; error?: string }[]
       >,
+    /** The tracker's own search, by key or words, in any state — not capped like `listOpen`. */
+    search: (args: { root: string; query: string; limit?: number }) =>
+      ipcRenderer.invoke('tickets:search', args) as Promise<
+        { provider: TicketProviderConfig; tickets: TicketSummary[]; error?: string }[]
+      >,
     /** The clients / projects this tracker scopes tickets by. */
     listScopes: (args: { root: string; providerId: string }) =>
       ipcRenderer.invoke('tickets:list-scopes', args) as Promise<{

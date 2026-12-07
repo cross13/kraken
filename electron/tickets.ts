@@ -954,18 +954,40 @@ export const JIRA_LIST_FIELDS = [
   'description',
 ];
 
-/** The arguments a search call gets, which is the one place presets differ much. */
-export function searchArgs(cfg: TicketProviderConfig, limit: number): Record<string, unknown> {
+/** The tracker's own not-done statuses — see `searchArgs`. */
+const TRACKER_OPEN_STATUSES = ['backlog', 'todo', 'in_progress', 'in_review'];
+
+/** `"` and `\` are the two characters that end or escape a JQL string. */
+function jqlString(value: string): string {
+  return `"${value.replace(/[\\"]/g, '\\$&')}"`;
+}
+
+/**
+ * The arguments a search call gets, which is the one place presets differ much.
+ *
+ * Two modes. Without `query` this is *what is open*: the status filter has to
+ * go to the server, because the cap is applied there — the tracker orders by
+ * priority, so an unfiltered page of 30 was 27 finished tickets and the open
+ * ones past it never arrived to be filtered here. With `query` it is *find this
+ * ticket*: the tracker's own search, and no status filter, because someone who
+ * types `WAL-35` wants WAL-35 whatever state it is in.
+ */
+export function searchArgs(cfg: TicketProviderConfig, limit: number, query?: string): Record<string, unknown> {
+  const q = query?.trim();
   if (cfg.preset === 'jira') {
     // `statusCategory != Done` is the only status filter that holds across
     // projects — every workflow names its statuses differently, but they all
     // roll up to the same three categories.
     const project = cfg.defaults?.projectKey;
-    const jql = [
-      project ? `project = "${project}"` : '',
-      'statusCategory != Done',
-      'ORDER BY updated DESC',
-    ]
+    // `key = "…"` with something that is not a key is a JQL *error*, not an
+    // empty result, so the clause is only added for text shaped like one.
+    const key = q && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(q) ? q.toUpperCase() : null;
+    const match = !q
+      ? 'statusCategory != Done'
+      : key
+        ? `(key = ${jqlString(key)} OR text ~ ${jqlString(q)})`
+        : `text ~ ${jqlString(q)}`;
+    const jql = [project ? `project = "${project}"` : '', match, 'ORDER BY updated DESC']
       .filter(Boolean)
       .join(' AND ')
       .replace(' AND ORDER BY', ' ORDER BY');
@@ -975,10 +997,10 @@ export function searchArgs(cfg: TicketProviderConfig, limit: number): Record<str
     // Only the client and a cap. An earlier version also sent `mission: "active"`,
     // which is incoherent without a client — the server cannot resolve *whose*
     // active mission — and narrowed the list to one mission even when it could.
-    // Everything not-done is what this list is for; `isDoneStatus` filters it.
-    return { ...(cfg.defaults?.client ? { client: cfg.defaults.client } : {}), limit };
+    const scope = cfg.defaults?.client ? { client: cfg.defaults.client } : {};
+    return q ? { ...scope, query: q, limit } : { ...scope, status: TRACKER_OPEN_STATUSES, limit };
   }
-  return { ...(cfg.defaults ?? {}), limit };
+  return { ...(cfg.defaults ?? {}), limit, ...(q ? { query: q } : {}) };
 }
 
 /**

@@ -666,42 +666,14 @@ function registerIpc() {
     return next;
   });
   // Everything open across the configured trackers, for starting a spec from.
-  // Per provider, so one unreachable tracker never hides the others.
-  ipcMain.handle('tickets:list-open', async (_e, args: { root: string; limit?: number }) => {
-    const out: Array<{
-      provider: TicketProviderConfig;
-      tickets: TicketSummary[];
-      error?: string;
-    }> = [];
-    for (const cfg of ticketProviders(args.root)) {
-      if (!cfg.enabled) continue;
-      const gap = missingConfig(cfg);
-      if (gap) {
-        out.push({ provider: cfg, tickets: [], error: gap });
-        continue;
-      }
-      const tool = cfg.tools?.search ?? JIRA_TOOLS.search!;
-      try {
-        const { conn } = await ticketConnection(args.root, cfg.id);
-        const res = await mcpCallTool(conn, tool, searchArgs(cfg, args.limit ?? 25));
-        if (!res.ok) {
-          out.push({ provider: cfg, tickets: [], error: res.text || `${tool} failed.` });
-          continue;
-        }
-        // `cloudId` is often the site URL itself, which is the only thing on
-        // hand that can turn a Jira key into a link — the server sends none.
-        const all = normalizeTicketList(res.structured, res.text, {
-          id: cfg.id,
-          label: cfg.label,
-          site: cfg.defaults?.cloudId,
-        });
-        out.push({ provider: cfg, tickets: all.filter((t) => !isDoneStatus(t.status)) });
-      } catch (err) {
-        out.push({ provider: cfg, tickets: [], ...failure(err) });
-      }
-    }
-    return out;
-  });
+  ipcMain.handle('tickets:list-open', (_e, args: { root: string; limit?: number }) =>
+    listTickets(args.root, args.limit ?? 100)
+  );
+  // Finding one ticket by key or words, through the tracker's own search — the
+  // open list is capped, so filtering it locally cannot find what is past the cap.
+  ipcMain.handle('tickets:search', (_e, args: { root: string; query: string; limit?: number }) =>
+    listTickets(args.root, args.limit ?? 25, args.query)
+  );
 
   // The clients / projects this tracker scopes tickets by, for the picker.
   ipcMain.handle('tickets:list-scopes', async (_e, args: { root: string; providerId: string }) => {
@@ -2478,6 +2450,48 @@ async function listMcpServers(root?: string | null): Promise<McpServerMeta[]> {
 }
 
 // ---------- Tickets: MCP-backed trackers ----------
+
+/**
+ * One search call per enabled tracker. Per provider, so one unreachable tracker
+ * never hides the others. Without `query` it is the open list (done tickets
+ * dropped); with one it is whatever the tracker's search matched, in any state.
+ */
+async function listTickets(root: string, limit: number, query?: string) {
+  const q = query?.trim();
+  const out: Array<{
+    provider: TicketProviderConfig;
+    tickets: TicketSummary[];
+    error?: string;
+  }> = [];
+  for (const cfg of ticketProviders(root)) {
+    if (!cfg.enabled) continue;
+    const gap = missingConfig(cfg);
+    if (gap) {
+      out.push({ provider: cfg, tickets: [], error: gap });
+      continue;
+    }
+    const tool = cfg.tools?.search ?? JIRA_TOOLS.search!;
+    try {
+      const { conn } = await ticketConnection(root, cfg.id);
+      const res = await mcpCallTool(conn, tool, searchArgs(cfg, limit, q));
+      if (!res.ok) {
+        out.push({ provider: cfg, tickets: [], error: res.text || `${tool} failed.` });
+        continue;
+      }
+      // `cloudId` is often the site URL itself, which is the only thing on
+      // hand that can turn a Jira key into a link — the server sends none.
+      const all = normalizeTicketList(res.structured, res.text, {
+        id: cfg.id,
+        label: cfg.label,
+        site: cfg.defaults?.cloudId,
+      });
+      out.push({ provider: cfg, tickets: q ? all : all.filter((t) => !isDoneStatus(t.status)) });
+    } catch (err) {
+      out.push({ provider: cfg, tickets: [], ...failure(err) });
+    }
+  }
+  return out;
+}
 
 function ticketProviders(root: string): TicketProviderConfig[] {
   return (store.get('ticketProviders') ?? {})[root] ?? [];

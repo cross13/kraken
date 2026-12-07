@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, RotateCcw, AlertTriangle, ChevronRight, Link2, Eye, Zap } from 'lucide-react';
+import { Loader2, RotateCcw, AlertTriangle, ChevronRight, Link2, Eye, Zap, Search, X } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
@@ -59,7 +59,7 @@ export function useTicketGroups(root: string | null) {
     setLoading(true);
     setError(null);
     try {
-      setGroups(await window.octo.tickets.listOpen({ root, limit: 30 }));
+      setGroups(await window.octo.tickets.listOpen({ root, limit: 100 }));
     } catch (e) {
       setGroups([]);
       setError(e instanceof Error ? e.message : String(e));
@@ -73,6 +73,59 @@ export function useTicketGroups(root: string | null) {
   }, [reload]);
 
   return { groups, hasProviders, loading, stale, error, reload };
+}
+
+export interface TicketHit {
+  tk: TicketSummary;
+  provider: TicketProviderConfig;
+}
+
+/**
+ * Finding a ticket the open list does not hold.
+ *
+ * The list is a capped page of what is open, so filtering it can only find what
+ * already arrived. Typing asks the trackers themselves (`tickets.search`, by
+ * key or words, in any state), debounced, and the answer is merged *after* the
+ * local matches — the rows already on screen do not move when it lands.
+ */
+export function useTicketSearch(root: string | null, query: string, local: TicketHit[]) {
+  const q = query.trim();
+  const [remote, setRemote] = useState<{ q: string; hits: TicketHit[] }>({ q: '', hits: [] });
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    if (!root || q.length < 2 || !bridgeReady('tickets', 'search')) {
+      setSearching(false);
+      return;
+    }
+    let live = true;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      window.octo.tickets
+        .search({ root, query: q })
+        .then((groups) => {
+          if (!live) return;
+          setRemote({ q, hits: groups.flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider }))) });
+        })
+        .catch(() => live && setRemote({ q, hits: [] }))
+        .finally(() => live && setSearching(false));
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [root, q]);
+
+  const hits = useMemo(() => {
+    if (!q) return local;
+    const needle = q.toLowerCase();
+    const mine = local.filter(({ tk }) => `${tk.key} ${tk.title}`.toLowerCase().includes(needle));
+    if (remote.q !== q) return mine;
+    const seen = new Set(mine.map(({ tk }) => `${tk.provider}:${tk.key}`));
+    return [...mine, ...remote.hits.filter(({ tk }) => !seen.has(`${tk.provider}:${tk.key}`))];
+  }, [local, remote, q]);
+
+  return { hits, searching };
 }
 
 interface Lane {
@@ -209,9 +262,37 @@ export function TicketInbox({ groups, loading, stale, error, reload, onStart, st
   const openLibrary = useUi((s) => s.openLibrary);
   const openOverlay = useUi((s) => s.openOverlay);
 
+  // The pane holds a capped page of what is open, so its search field also asks
+  // the trackers (`useTicketSearch`) — the hits come back regrouped per tracker
+  // and go through the same lanes, covered ones included.
+  const root = useWorkspace((s) => s.root);
+  const [query, setQuery] = useState('');
+  const q = query.trim();
+  const listed = useMemo(
+    () => groups.flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider }))),
+    [groups]
+  );
+  const found = useTicketSearch(root, query, listed);
+  const shown = useMemo(
+    () =>
+      q
+        ? groups.map((g) => ({
+            ...g,
+            tickets: found.hits.filter((h) => h.provider.id === g.provider.id).map((h) => h.tk),
+          }))
+        : groups,
+    [groups, found.hits, q]
+  );
+
   // `lang` is a dependency because the covered-tickets lane is labelled here.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const lanes = useMemo(() => buildLanes(groups, specs), [groups, specs, lang]);
+  // While searching, a lane with no match and no error is only noise.
+  const lanes = useMemo(
+    () =>
+      buildLanes(shown, specs).filter((l) => !q || l.error || l.open.length + l.linked.length > 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown, specs, lang, q]
+  );
+  const matches = lanes.reduce((n, l) => n + l.open.length + l.linked.length, 0);
 
   const onInspect = (ticket: TicketSummary) =>
     openOverlay({
@@ -235,7 +316,9 @@ export function TicketInbox({ groups, loading, stale, error, reload, onStart, st
           {t('Inbox', 'Entrada')}
         </h2>
         <span className="text-[11.5px] text-ink-600">
-          {t(`${openCount} not started`, `${openCount} sin empezar`)}
+          {q
+            ? t(`${matches} found`, `${matches} encontrados`)
+            : t(`${openCount} not started`, `${openCount} sin empezar`)}
         </span>
         <div className="flex-1" />
         <button
@@ -249,6 +332,32 @@ export function TicketInbox({ groups, loading, stale, error, reload, onStart, st
         </button>
       </div>
 
+      <div className="relative mb-3 shrink-0">
+        <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
+        <input
+          className="w-full h-8 rounded-[8px] border border-ink-800 bg-ink-950 pl-8 pr-8 text-[12.5px] text-ink-50 placeholder:text-faint outline-none focus:border-accent/60 transition"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && query && (e.stopPropagation(), setQuery(''))}
+          aria-label={t('Find a ticket', 'Buscar un ticket')}
+          placeholder={t('Find a ticket — key or words…', 'Buscar un ticket — clave o palabras…')}
+        />
+        {found.searching ? (
+          <Loader2 size={12} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-faint animate-spin" />
+        ) : (
+          query && (
+            <button
+              onClick={() => setQuery('')}
+              title={t('Clear the search', 'Limpiar la búsqueda')}
+              aria-label={t('Clear the search', 'Limpiar la búsqueda')}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 grid place-items-center text-ink-600 hover:text-ink-200 transition"
+            >
+              <X size={12} />
+            </button>
+          )
+        )}
+      </div>
+
       {stale && (
         <p className="flex gap-2 text-[11.5px] text-warn leading-snug mb-3">
           <AlertTriangle size={12} className="shrink-0 mt-0.5" />
@@ -260,7 +369,7 @@ export function TicketInbox({ groups, loading, stale, error, reload, onStart, st
         {lanes.map((lane) => {
           const isLinked = lane.id === '__linked';
           const count = isLinked ? lane.linked.length : lane.open.length;
-          const shut = !!closed[lane.id];
+          const shut = !q && !!closed[lane.id];
           return (
             <div key={lane.id} className="flex flex-col shrink-0">
               <button
@@ -468,10 +577,14 @@ export function TicketInbox({ groups, loading, stale, error, reload, onStart, st
         )}
 
         {lanes.length === 0 && !error && !stale && (
-          <p className="text-[11.5px] text-ink-600 shrink-0">
-            {loading
-              ? t('Looking for tickets…', 'Buscando tickets…')
-              : t('No tracker returned open tickets.', 'Ningún tracker devolvió tickets abiertos.')}
+          <p className="text-[11.5px] text-ink-600 shrink-0" aria-live="polite">
+            {loading || found.searching
+              ? q
+                ? t('Searching the trackers…', 'Buscando en los trackers…')
+                : t('Looking for tickets…', 'Buscando tickets…')
+              : q
+                ? t('No ticket matches in the trackers.', 'Ningún ticket coincide en los trackers.')
+                : t('No tracker returned open tickets.', 'Ningún tracker devolvió tickets abiertos.')}
           </p>
         )}
 
