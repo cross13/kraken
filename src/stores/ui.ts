@@ -17,16 +17,23 @@ import type { GuideLang } from '../../guides/guides';
 export type Surface = 'home' | 'spec' | 'activity' | 'library' | 'learn';
 
 /**
- * What `openActivity` accepts. Only `specs` (shown as **Analytics**), `reviews`
- * and `graph` are tabs of the Activity surface; `runs`, `history` and
+ * What `openActivity` accepts. Only `specs` (shown as **Analytics**), `context`,
+ * `reviews` and `graph` are tabs of the Activity surface; `runs`, `history` and
  * `terminals` live in the panel under the editor and are kept here so every
  * older call site (`openActivity('runs')`, the guides' `activity:runs`) still
  * lands on the right thing — the store redirects them to the panel.
  */
-export type ActivityTab = 'runs' | 'history' | 'specs' | 'reviews' | 'terminals' | 'graph';
+export type ActivityTab =
+  | 'runs'
+  | 'history'
+  | 'specs'
+  | 'context'
+  | 'reviews'
+  | 'terminals'
+  | 'graph';
 
 /** The tabs the Activity surface really has, in order. */
-export const ACTIVITY_VIEWS = ['specs', 'reviews', 'graph'] as const;
+export const ACTIVITY_VIEWS = ['specs', 'context', 'reviews', 'graph'] as const;
 export type ActivityView = (typeof ACTIVITY_VIEWS)[number];
 
 function isPanelTab(tab: ActivityTab): tab is PanelTab {
@@ -117,6 +124,7 @@ export const PANEL_LABEL: Record<PanelTab, Label> = {
 
 export const ACTIVITY_LABEL: Record<ActivityView, Label> = {
   specs: ['Analytics', 'Analíticas'],
+  context: ['Context', 'Contexto'],
   reviews: ['Reviews', 'Reviews'],
   graph: ['Graph', 'Grafo'],
 };

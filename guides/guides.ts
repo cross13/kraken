@@ -45,6 +45,7 @@ export const GUIDE_GOTOS = [
   'activity:runs',
   'activity:history',
   'activity:specs',
+  'activity:context',
   'activity:reviews',
   'activity:terminals',
   'activity:graph',
@@ -71,6 +72,7 @@ export const GOTO_PLACE: Partial<Record<GuideGoto, string>> = {
   'activity:history': 'Panel › History',
   'activity:terminals': 'Panel › Terminal',
   'activity:specs': 'Activity › Analytics',
+  'activity:context': 'Activity › Context',
 };
 
 /**

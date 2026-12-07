@@ -16,6 +16,7 @@ import type {
   SpecFileChange,
   FileAuthor,
 } from './shared/types.js';
+import type { RunUsageRow } from './shared/context.js';
 
 export type {
   RunRow,
@@ -749,6 +750,26 @@ export function listRuns(opts: {
   } ORDER BY started_at DESC LIMIT ?`;
   params.push(opts.limit ?? 100);
   return d.prepare(sql).all(...params) as RunRow[];
+}
+
+/**
+ * Usage of the most recent runs **without their text** — the Context view reads
+ * a few hundred of these at once, and a run's prompt + response can be megabytes.
+ */
+export function listRunUsage(workspacePath: string, limit = 300): RunUsageRow[] {
+  const d = require_db();
+  return d
+    .prepare(
+      `SELECT id, spec_id, kind, source, agent, skill, task_id, status, model, resolved_model,
+              started_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+              context_tokens, context_window, cost_usd, num_turns,
+              LENGTH(system) AS system_chars, LENGTH(prompt) AS prompt_chars
+         FROM runs
+        WHERE workspace_path IS ?
+        ORDER BY started_at DESC
+        LIMIT ?`
+    )
+    .all(workspacePath, Math.max(1, Math.min(2000, Math.floor(limit)))) as RunUsageRow[];
 }
 
 export function getRun(id: string): RunRow | null {

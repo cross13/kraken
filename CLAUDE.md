@@ -112,8 +112,8 @@ Everything is registered in `registerIpc()`. Key responsibilities living here:
 
 ### Preload — `electron/preload.ts`
 Context-isolated bridge. Exposes a single typed object on `window.octo` (namespaced:
-`workspace`, `specs`, `data`, `skills`, `agents`, `fs`, `settings`, `cli`, `git`, `history`,
-`claude`).
+`workspace`, `specs`, `data`, `skills`, `agents`, `context`, `fs`, `settings`, `cli`, `git`,
+`history`, `claude`).
 `OctoApi` (its `typeof`) is the contract the renderer types against. **When you add or
 change an IPC handler in `main.ts`, you must update the matching method here**, or the
 renderer can't reach it. Streaming is fire-and-forget: `claude.stream(payload)` sends, and
@@ -146,7 +146,8 @@ results arrive through `claude.onEvent(handler)`.
   work, ONE orange accent for what waits on you, so `accent` is ink and `agent` is the orange —
   plus Signal, Abyss, Bioluminescent, Daylight) selected by `<html data-theme>`
   (see `docs/renderer.md` → Theming). Two token groups are defined for every theme: `--actbar*`
-  (the activity bar's ground) and `--diff-*` (GitHub's green/red, full colours, never the accent). `--accent-fg` is themeable; fonts are Hanken Grotesk (body) /
+  (the activity bar's ground) and `--diff-*` (GitHub's green/red, full colours, never the accent); a third, `--ctx-*`, gives each kind of
+  context in Activity › Context its own hue and follows only the light/dark side. `--accent-fg` is themeable; fonts are Hanken Grotesk (body) /
   Space Grotesk (`font-display`, headings only) / JetBrains Mono — the Brasa palettes swap the
   first two for Inter —, all **bundled** via
   `@fontsource-variable/*` (no CDN — the CSP allows no remote origin) with the stacks defined once
@@ -289,7 +290,10 @@ results arrive through `claude.onEvent(handler)`.
   stepper in the order you act** — Branch → Commit → Code review (optional) → Pull request →
   Tracker — shows one current step with the one filled button, finished steps folded to their
   result. **Activity** (`ActivitySurface`) is **Analytics** = `SpecsStudio`, the per-spec run
-  analytics · **Reviews** = `PrReviewStudio` · **Graph**; live runs, history and terminals are in
+  analytics · **Context** = `ContextStudio`, what every run carries before its prompt (the CLI's own
+  load + Octo's steering/agent/skills, sized from disk by `context:inventory`) against what the
+  runs measured, with deterministic advice on where to cut · **Reviews** = `PrReviewStudio` ·
+  **Graph**; live runs, history and terminals are in
   the panel. **Library** (`LibrarySurface`) consolidates config: Agents · Skills · Hooks ·
   Steering · Tickets · Appearance (`SyntaxStudio`: the **app theme** picker, then code syntax) ·
   Settings (four headed groups: Connection — the API key is checked on save — / Models incl. the
