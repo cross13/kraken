@@ -397,6 +397,10 @@ three documents cost ≈14k tokens per task on a real spec (56.7k characters →
   derived from. `spec-doctor` audits those entries against the rest of the plan.
 - `runWave` / `pump` schedule with **failure isolation**. **Autopilot** ("Run all") runs all
   waves autonomously, waiting for blocking hooks between waves and advancing to `done` at the end.
+  It **stops when a task's run ends cleanly but leaves its box unticked** in `tasks.md` — the
+  drain loop re-reads the file each round, so without that stop it started the same task again
+  and again (one billable run each) for as long as the run kept ending the same way. The strip
+  names the tasks; a failed run and an unticked one are different stops with different words.
   It can be **asked for from Home**: *Run a plan* calls `ui.requestAutopilot(specId)` and opens
   Build; `TaskRunner` takes the request once (`takeAutopilot`) when it mounts for that spec in
   `build` with tasks, and starts only if something is left to run and nothing is running — so a
