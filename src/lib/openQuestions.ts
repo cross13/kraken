@@ -44,9 +44,15 @@ export interface ParsedQuestionsDoc {
 
 const HEADING_RE = /^#{1,6}\s+/;
 const SECTION_RE = /^#{2,6}\s+Open Questions\s*$/i;
-const ITEM_RE = /^(\s*)-\s*\[( |x|X)\]\s*(.*)$/;
+// The checkbox is the convention, not a guarantee: a run that stops to ask
+// writes `1. …?` or a bare `- …?` often enough, and a question the parser
+// cannot see leaves the plan undrafted with nothing on Clarify to answer.
+const ITEM_RE = /^(\s*)(?:[-*]|\d{1,2}[.)])\s+(?:\[( |x|X)\]\s*)?(.*)$/;
+/** "None", "N/A", "Ninguna" — a filled-in empty section, not a question. */
+const PLACEHOLDER_RE =
+  /^[_*\s]*(none|n\/?a|nothing|ningun[ao]s?|nada|no (open )?(questions|decisions)|sin preguntas)\b[^?]{0,40}$/i;
 /** Any list item — a question (with checkbox) or an option (indented, plain). */
-const ANY_ITEM_RE = /^(\s*)[-*]\s+(.*)$/;
+const ANY_ITEM_RE = /^(\s*)(?:[-*]|\d{1,2}[.)])\s+(.*)$/;
 // "<question> — **Resolved:** <answer>" (accepts a few dash/arrow separators)
 const RESOLVED_RE = /^(.*?)\s*(?:—|→|->|--)\s*\*\*Resolved:\*\*\s*(.*)$/;
 /** A stray checkbox on an option line. */
@@ -98,8 +104,12 @@ export function parseOpenQuestions(md: string): ParsedQuestionsDoc {
 
     const m = line.match(ITEM_RE);
     if (!m) continue;
+    // Without a checkbox only a real question counts; with one, anything but
+    // the word "None" does.
+    if (m[2] === undefined && !m[3].includes('?')) continue;
+    if (PLACEHOLDER_RE.test(m[3].trim())) continue;
 
-    const resolved = m[2].toLowerCase() === 'x';
+    const resolved = (m[2] ?? ' ').toLowerCase() === 'x';
     let text = m[3].trim();
     let answer: string | undefined;
     const rm = text.match(RESOLVED_RE);
@@ -134,7 +144,7 @@ export function updateQuestionLine(
 ): string {
   const lines = md.split('\n');
   if (lineIndex < 0 || lineIndex >= lines.length) return md;
-  const indent = lines[lineIndex].match(/^(\s*)-/)?.[1] ?? '';
+  const indent = lines[lineIndex].match(/^(\s*)\S/)?.[1] ?? '';
   lines[lineIndex] = indent + serializeQuestion(q);
   return lines.join('\n');
 }

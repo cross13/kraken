@@ -218,6 +218,8 @@ export function TaskRunner({
   }, [runLog, meta.id, doc.tasks]);
   /** Why autopilot stopped by itself, so "Run all" turning back on is explained. */
   const [autopilotNote, setAutopilotNote] = useState<string | null>(null);
+  /** That note is about a run that *succeeded* without ticking its task — no failure to key it on. */
+  const [autopilotStalled, setAutopilotStalled] = useState(false);
 
   /** Stop one task's run and leave the rest of the wave alone. */
   const stopTask = (taskId: string) => {
@@ -658,6 +660,7 @@ export function TaskRunner({
     if (!root) return;
     setAutopilotOn(true);
     setAutopilotNote(null);
+    setAutopilotStalled(false);
     stoppedTasksRef.current.clear();
     autopilotCancelRef.current = false;
     try {
@@ -693,6 +696,31 @@ export function TaskRunner({
                       )
                 );
             }
+            return;
+          }
+          // A run can end cleanly and leave its box unticked — it asked a
+          // question, judged the task impossible, or just forgot. The drain
+          // loop above would start it again, and again: an unbounded string of
+          // billable runs that each end the same way. Finishing without the
+          // tick is a stop, and the person decides what it means.
+          if (autopilotCancelRef.current) return;
+          const after = await readFreshTasks();
+          const unticked = batch
+            .filter((t) => !after.tasks.find((x) => x.id === t.id)?.done)
+            .map((t) => t.id);
+          if (unticked.length > 0) {
+            setAutopilotStalled(true);
+            setAutopilotNote(
+              unticked.length === 1
+                ? tr(
+                    `Run all stopped: ${unticked[0]} finished without ticking its box in tasks.md. Read what it did, then start it again or tick it by hand.`,
+                    `Run all se detuvo: ${unticked[0]} terminó sin marcar su casilla en tasks.md. Leé lo que hizo y después arrancala de nuevo o marcala a mano.`
+                  )
+                : tr(
+                    `Run all stopped: ${unticked.join(', ')} finished without ticking their boxes in tasks.md. Read what they did, then start them again or tick them by hand.`,
+                    `Run all se detuvo: ${unticked.join(', ')} terminaron sin marcar sus casillas en tasks.md. Leé lo que hicieron y después arrancalas de nuevo o marcalas a mano.`
+                  )
+            );
             return;
           }
         }
@@ -1042,7 +1070,7 @@ export function TaskRunner({
           </div>
         </div>
 
-        {autopilotNote && failedTasks.size > 0 && !autopilotOn && (
+        {autopilotNote && (failedTasks.size > 0 || autopilotStalled) && !autopilotOn && (
           <div
             role="alert"
             className="flex items-center gap-2 text-[12px] text-bad bg-bad/10 rounded-lg px-2.5 py-1.5"
@@ -1050,7 +1078,10 @@ export function TaskRunner({
             <AlertTriangle size={13} className="shrink-0" />
             <span className="flex-1">{autopilotNote}</span>
             <button
-              onClick={() => setAutopilotNote(null)}
+              onClick={() => {
+                setAutopilotNote(null);
+                setAutopilotStalled(false);
+              }}
               className="text-[11px] text-dim hover:text-ink-100"
             >
               {t('Dismiss', 'Descartar')}

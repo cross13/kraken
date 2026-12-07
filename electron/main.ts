@@ -142,6 +142,10 @@ import {
   type TicketDraft,
   parseTicketRef,
   searchArgs,
+  type FoundPlan,
+  planFromSubtask,
+  planInTicket,
+  planSubtaskRef,
   ticketDetail,
   ticketReadArgs,
   ticketRefArgs,
@@ -739,11 +743,9 @@ function registerIpc() {
       const fallback = ticketSeed(args.ticket, null, args.kind);
       try {
         const { cfg, conn } = await ticketConnection(args.root, args.providerId);
-        const tool = cfg.tools?.get;
-        if (!tool) return { ok: false, seed: fallback, error: 'No "get" tool is mapped.' };
-        const res = await mcpCallTool(conn, tool, ticketReadArgs(cfg, args.ticket.key));
-        if (!res.ok) return { ok: false, seed: fallback, error: res.text || `${tool} failed.` };
-        return { ok: true, seed: ticketSeed(args.ticket, res, args.kind) };
+        const read = await readTicket(cfg, conn, args.ticket.key);
+        if (!read.res) return { ok: false, seed: fallback, error: read.error };
+        return { ok: true, seed: ticketSeed(args.ticket, read.res, args.kind, read.plan) };
       } catch (err) {
         return { ok: false, seed: fallback, ...failure(err) };
       }
@@ -753,26 +755,21 @@ function registerIpc() {
   // One ticket, read in full — for **looking at it without starting anything**.
   // Deliberately separate from `tickets:seed`: that one exists to write
   // documents, this one exists so the answer to "is this the work I think it
-  // is?" does not require creating a spec to find out.
+  // is?" does not require creating a spec to find out. Home's *Run a plan* asks
+  // it the same question about the plan: does this ticket carry one, and where.
   ipcMain.handle(
     'tickets:detail',
     async (_e, args: { root: string; providerId: string; ticket: TicketSummary }) => {
       try {
         const { cfg, conn } = await ticketConnection(args.root, args.providerId);
         const site = cfg.defaults?.cloudId;
-        const tool = cfg.tools?.get ?? (cfg.preset === 'jira' ? JIRA_TOOLS.get : undefined);
+        const read = await readTicket(cfg, conn, args.ticket.key);
         // No `get` tool is not an error: the row already holds a title, a status
         // and often a summary, and showing that beats showing a failure.
-        if (!tool) return { ok: true, detail: ticketDetail(args.ticket, null, site) };
-        const res = await mcpCallTool(conn, tool, ticketReadArgs(cfg, args.ticket.key));
-        if (!res.ok) {
-          return {
-            ok: false,
-            detail: ticketDetail(args.ticket, null, site),
-            error: res.text || `${tool} failed.`,
-          };
+        if (!read.res) {
+          return { ok: !read.error, detail: ticketDetail(args.ticket, null, site), error: read.error };
         }
-        return { ok: true, detail: ticketDetail(args.ticket, res, site) };
+        return { ok: true, detail: ticketDetail(args.ticket, read.res, site, read.plan) };
       } catch (err) {
         return { ok: false, detail: ticketDetail(args.ticket, null), ...failure(err) };
       }
@@ -784,7 +781,7 @@ function registerIpc() {
   // the duplicate this whole design exists to avoid.
   ipcMain.handle(
     'tickets:link',
-    (_e, args: { root: string; specId: string; ticket: TicketSummary }) =>
+    (_e, args: { root: string; specId: string; ticket: TicketSummary; applied?: string[] }) =>
       patchSpecMeta(args.root, args.specId, {
         ticket: {
           provider: args.ticket.provider,
@@ -793,7 +790,9 @@ function registerIpc() {
           title: args.ticket.title,
           status: args.ticket.status,
           linkedAt: new Date().toISOString(),
-          applied: ['spec-created'],
+          // `applied` adds to it: a plan that was *read from* the ticket is not
+          // news to the ticket, so running it must not offer to post it back.
+          applied: [...new Set(['spec-created', ...(args.applied ?? [])])],
         },
       })
   );
@@ -2596,6 +2595,41 @@ async function ticketConnection(root: string, providerId: string) {
   // declares — see `TicketProviderConfig.url`.
   const resolved = cfg.url ? { ...server, url: cfg.url, type: 'http' as const } : server;
   return { cfg, conn: { server: resolved, token: await mcpCredential(resolved) } };
+}
+
+/**
+ * Read one ticket in full, and its plan from wherever this tracker keeps it.
+ *
+ * One call for the tracker, whose task carries its plan. Up to two for Jira:
+ * an approved plan hangs off the issue as a sub-task, which the first response
+ * only names, so that sub-task is read as well. A failed second read costs the
+ * plan and nothing else — the ticket is still the ticket.
+ */
+async function readTicket(
+  cfg: TicketProviderConfig,
+  conn: Awaited<ReturnType<typeof ticketConnection>>['conn'],
+  key: string
+): Promise<{ res: McpCallResult | null; plan: FoundPlan | null; error?: string }> {
+  const tool = cfg.tools?.get ?? (cfg.preset === 'jira' ? JIRA_TOOLS.get : undefined);
+  if (!tool) return { res: null, plan: null };
+  const res = await mcpCallTool(conn, tool, ticketReadArgs(cfg, key));
+  if (!res.ok) return { res: null, plan: null, error: res.text || `${tool} failed.` };
+
+  const own = planInTicket(res);
+  // The tracker's own field wins; a sub-task beats a comment because it is
+  // where Octo files the plan by default and the one a person can keep editing.
+  if (own?.source === 'ticket') return { res, plan: own };
+  const ref = planSubtaskRef(res);
+  if (ref && ref !== key) {
+    try {
+      const sub = await mcpCallTool(conn, tool, ticketReadArgs(cfg, ref));
+      const plan = sub.ok ? planFromSubtask(sub, ref) : null;
+      if (plan) return { res, plan };
+    } catch {
+      // fall through to whatever the ticket itself holds
+    }
+  }
+  return { res, plan: own };
 }
 
 /**

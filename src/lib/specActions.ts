@@ -13,6 +13,7 @@ import {
   type SpecDocFile,
 } from './agentRouter';
 import { resolveAgent, resolveSkill } from './verifyLibrary';
+import { extractTasksSection } from '../../electron/shared/planTasks';
 import type { SkillMeta, SpecKind, SpecMeta, TicketSummary } from '../../electron/shared/types';
 
 // Declared next to the router that dispatches on it; re-exported here because
@@ -454,7 +455,9 @@ export async function planSpec(text: string, kind?: SpecKind): Promise<SpecMeta>
  */
 export async function planSpecFromTicket(
   ticket: TicketSummary,
-  kind?: SpecKind
+  kind?: SpecKind,
+  /** `stay`: seed and link the spec but leave the navigation to the caller */
+  opts: { stay?: boolean } = {}
 ): Promise<SpecMeta | null> {
   const ws = useWorkspace.getState();
   const root = ws.root;
@@ -491,7 +494,7 @@ export async function planSpecFromTicket(
 
   await window.octo.tickets.link({ root, specId: spec.id, ticket }).catch(() => null);
   await ws.refreshAll();
-  useUi.getState().openSpec(spec.id, 'define');
+  if (!opts.stay) useUi.getState().openSpec(spec.id, 'define');
   return spec;
 }
 
@@ -584,6 +587,93 @@ export async function makePlanFromTicket(ticket: TicketSummary): Promise<SpecMet
   const root = useWorkspace.getState().root;
   if (!spec || !root) return spec;
   await runQuickPlan(spec, root, spec.brief ?? `${ticket.key}: ${ticket.title}`, spec.kind, true);
+  return spec;
+}
+
+/** What the one Claude run in `runPlanFromTicket` is asked to do, and nothing more. */
+const ADD_TASKS_ONLY = `This plan was written on the ticket and is already agreed. Do NOT rewrite, reorder or reword any of it. Only append a \`## Tasks\` section (and an empty \`## Critical Decisions\` heading after it) that breaks the plan's own steps into dependency-ordered waves, in the exact task-line format. Every task must come from something the plan already says; add no scope.`;
+
+/**
+ * Home's *Run a plan*, from a ticket: the plan is **read from the tracker**,
+ * not drafted, and Build runs it.
+ *
+ * The ticket's text becomes the first document and its plan becomes `plan.md`,
+ * both copied in. Nothing is approved here because nothing was written here —
+ * the plan was agreed where it lives — so the spec is advanced straight to
+ * Build and *Run all* is requested. `plan-approved` is marked applied for the
+ * same reason: offering to post the ticket's own plan back to it would be the
+ * duplicate the sync list exists to avoid.
+ *
+ * The one thing a ticket's plan may lack is the shape Build executes. A plan
+ * with no `## Tasks` gets a single run that adds the waves and touches nothing
+ * else; if that still leaves no task list the spec stops on Plan, where the
+ * gate says the same thing, and this throws so the caller can report it.
+ */
+export async function runPlanFromTicket(ticket: TicketSummary): Promise<SpecMeta | null> {
+  const ws = useWorkspace.getState();
+  const root = ws.root;
+  if (!root) return null;
+  const spec = await planSpecFromTicket(ticket, undefined, { stay: true });
+  if (!spec) return null;
+  const ui = useUi.getState();
+
+  let { meta, files } = await window.octo.specs.read(root, spec.id);
+  if (!files.plan?.trim()) {
+    ui.openSpec(spec.id, 'define');
+    throw new Error(
+      tr(
+        `${ticket.key} carries no plan to run. The spec was created from the ticket — draft its plan first.`,
+        `${ticket.key} no trae un plan para ejecutar. Se creó el spec desde el ticket — redactá su plan primero.`
+      )
+    );
+  }
+
+  // Onto the Plan step: the plan exists, and that is where its gate lives if
+  // the task list cannot be derived.
+  if (meta.phase === 'requirements') await window.octo.specs.advance(root, spec.id);
+  await ws.refreshAll();
+  ui.openSpec(spec.id, 'plan');
+
+  if (extractTasksSection(files.plan) === null) {
+    ({ meta, files } = await window.octo.specs.read(root, spec.id));
+    await draftSpecDoc({ meta, files, file: 'plan', feedback: ADD_TASKS_ONLY });
+    ({ meta, files } = await window.octo.specs.read(root, spec.id));
+    if (extractTasksSection(files.plan ?? '') === null) {
+      throw new Error(
+        tr(
+          `The plan on ${ticket.key} has no task list and Claude could not derive one. It is open on Plan — add the waves there and approve.`,
+          `El plan de ${ticket.key} no tiene lista de tareas y Claude no pudo derivarla. Quedó abierto en Plan — agregá las waves ahí y aprobá.`
+        )
+      );
+    }
+  }
+
+  await window.octo.specs.advance(root, spec.id);
+  await window.octo.tickets
+    .link({ root, specId: spec.id, ticket, applied: ['plan-approved'] })
+    .catch(() => null);
+  await ws.refreshAll();
+  ui.requestAutopilot(spec.id);
+  ui.openSpec(spec.id, 'build');
+  return spec;
+}
+
+/**
+ * A ticket whose plan is written but **not approved in the tracker**: seeded
+ * like any other, then left on the plan's approval bar. Approving it there is
+ * the ordinary gate, and the ticket panel then offers the approval back.
+ */
+export async function reviewPlanFromTicket(ticket: TicketSummary): Promise<SpecMeta | null> {
+  const ws = useWorkspace.getState();
+  const root = ws.root;
+  if (!root) return null;
+  const spec = await planSpecFromTicket(ticket, undefined, { stay: true });
+  if (!spec) return null;
+  const { meta, files } = await window.octo.specs.read(root, spec.id);
+  const hasPlan = Boolean(files.plan?.trim());
+  if (hasPlan && meta.phase === 'requirements') await window.octo.specs.advance(root, spec.id);
+  await ws.refreshAll();
+  useUi.getState().openSpec(spec.id, hasPlan ? 'plan' : 'define');
   return spec;
 }
 

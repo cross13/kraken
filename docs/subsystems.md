@@ -201,6 +201,23 @@ writes. `ticketReadArgs` is separate from `ticketRefArgs` because `getJiraIssue`
 and `getTransitionsForJiraIssue` does not — and `comment` has to be named in `fields` or Jira's
 comments never come back at all.
 
+**A plan is read from wherever the tracker keeps it** (`readTicket` in `main.ts`, shared by
+`tickets:detail` and `tickets:seed`). The tracker models a plan as a field, so `planOf` finds it
+in the one response. Jira has no such field: an approved plan is where `plan-approved` put it —
+a **sub-task** named `Plan · <spec>` (the default) or a comment opening with *Plan approved in
+Octo.* — so `ticketReadArgs` also asks for `subtasks`, `planSubtaskRef` picks the child whose
+summary starts with *Plan*, and that issue is read with a second call (`planFromSubtask`).
+Failing a sub-task, `planInTicket` takes the newest comment Octo posted, then any comment or the
+description itself **only when it holds a usable `## Tasks` list** (`extractTasksSection`) —
+prose that mentions a plan is not one. `unwrapPostedPlan` strips Octo's opening line and splits
+the `**Acceptance criteria**` block back into criteria. Jira returns rich text as ADF, and
+`adfText` flattens away exactly the `##` and `- [ ]` a plan is made of, so plan, description and
+comment bodies go through **`adfMarkdown`** instead. The result rides on `TicketDetail` as
+`plan` + `planSource` (`ticket` / `subtask` / `comment` / `description`) + `planRef`. This is
+what Home's *Run a plan › From a ticket* executes: `runPlanFromTicket` copies that plan into
+`plan.md`, advances to Build and requests Run all, and links the ticket with `plan-approved`
+already applied — a plan read from the ticket is not news to it.
+
 **Two readers that were quietly wrong**, both found by probing the live servers:
 
 - **`plan` is a state sentence, not a plan.** The tracker's `plan` field says `"plan aprobado"` /
@@ -380,6 +397,10 @@ three documents cost ≈14k tokens per task on a real spec (56.7k characters →
   derived from. `spec-doctor` audits those entries against the rest of the plan.
 - `runWave` / `pump` schedule with **failure isolation**. **Autopilot** ("Run all") runs all
   waves autonomously, waiting for blocking hooks between waves and advancing to `done` at the end.
+  It **stops when a task's run ends cleanly but leaves its box unticked** in `tasks.md` — the
+  drain loop re-reads the file each round, so without that stop it started the same task again
+  and again (one billable run each) for as long as the run kept ending the same way. The strip
+  names the tasks; a failed run and an unticked one are different stops with different words.
   It can be **asked for from Home**: *Run a plan* calls `ui.requestAutopilot(specId)` and opens
   Build; `TaskRunner` takes the request once (`takeAutopilot`) when it mounts for that spec in
   `build` with tasks, and starts only if something is left to run and nothing is running — so a

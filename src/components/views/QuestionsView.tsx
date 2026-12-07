@@ -367,7 +367,7 @@ export function QuestionsView({
               <code className="text-dim">{reqLabel}</code>{t(' yet.', '.')}
             </div>
           ) : questions.length === 0 ? (
-            <EmptyState generating={generating} onGenerate={generate} note={genNote} />
+            <EmptyState generating={generating} onGenerate={generate} note={genNote} quiet={stage && planEmpty} />
           ) : (
             <div className="space-y-3">
               {questions.map((q) => (
@@ -468,6 +468,19 @@ export function QuestionsView({
                   ? t('Apply 1 decision and open the plan', 'Aplicar 1 decisión y abrir el plan')
                   : t(`Apply ${n} decisions and open the plan`, `Aplicar ${n} decisiones y abrir el plan`)}
             </button>
+          ) : questions.length === 0 && planEmpty ? (
+            // Nothing to answer is not a dead end: the step's one way forward
+            // is still the plan, so it is offered here instead of a screen away.
+            <button
+              onClick={onDone}
+              title={t(
+                'Starts one Claude run that drafts plan.md. It will not stop to ask.',
+                'Inicia una corrida de Claude que redacta plan.md. No va a frenar a preguntar.'
+              )}
+              className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition"
+            >
+              <Sparkles size={13} /> {t('Draft the plan', 'Redactar el plan')}
+            </button>
           ) : (
             <button
               onClick={onSkip}
@@ -507,10 +520,13 @@ function EmptyState({
   generating,
   onGenerate,
   note,
+  quiet,
 }: {
   generating: boolean;
   onGenerate: () => void;
   note: string | null;
+  /** the footer holds the filled button, so this one steps back */
+  quiet?: boolean;
 }) {
   const t = useT();
   return (
@@ -531,7 +547,12 @@ function EmptyState({
       <button
         onClick={onGenerate}
         disabled={generating}
-        className="inline-flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+        className={cn(
+          'inline-flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg transition disabled:opacity-50',
+          quiet
+            ? 'bg-elev text-ink-100 hover:bg-line'
+            : 'bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow'
+        )}
       >
         {generating ? (
           <Loader2 size={13} className="animate-spin" />

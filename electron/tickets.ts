@@ -18,6 +18,7 @@
 //    never seen.
 
 import { JIRA_TOOLS } from './shared/jira.js';
+import { extractTasksSection } from './shared/planTasks.js';
 import type {
   SpecKind,
   McpToolMeta,
@@ -586,6 +587,130 @@ function isAdf(v: unknown): boolean {
   return Boolean(v) && typeof v === 'object' && (v as Record<string, unknown>).type === 'doc';
 }
 
+/**
+ * Atlassian Document Format → markdown, for text whose *structure* is the point.
+ *
+ * `adfText` is right for a card and a brief, and wrong for a plan: it drops the
+ * `##` off a heading and the checkbox off a task line, and those are exactly
+ * what `extractTasksSection` reads to decide whether a plan can be run. A plan
+ * Octo posted as markdown comes back from Jira as a node tree, so reading it
+ * back means rebuilding the markdown it was written in.
+ */
+function adfMarkdown(node: unknown, depth = 0): string {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map((n) => adfMarkdown(n, depth)).join('');
+  if (!node || typeof node !== 'object' || depth > 16) return '';
+  const n = node as Record<string, unknown>;
+  const attrs = (n.attrs ?? {}) as Record<string, unknown>;
+  const kids = Array.isArray(n.content) ? (n.content as unknown[]) : [];
+  const inline = () => kids.map((k) => adfMarkdown(k, depth + 1)).join('');
+  const blocks = () =>
+    kids
+      .map((k) => adfMarkdown(k, depth + 1).replace(/\n+$/, ''))
+      .filter(Boolean)
+      .join('\n\n');
+  /** One list item: its first line after the marker, the rest indented under it. */
+  const item = (marker: string, k: unknown) => {
+    const body = adfMarkdown(k, depth + 1).replace(/\n+$/, '');
+    const [first = '', ...rest] = body.split('\n');
+    return [`${marker}${first}`, ...rest.map((l) => (l ? `  ${l}` : l))].join('\n');
+  };
+
+  switch (n.type) {
+    case 'doc':
+      return `${blocks()}\n`;
+    case 'text': {
+      let text = typeof n.text === 'string' ? n.text : '';
+      const marks = Array.isArray(n.marks) ? (n.marks as Record<string, unknown>[]) : [];
+      const has = (type: string) => marks.some((m) => m?.type === type);
+      if (has('code')) return `\`${text}\``;
+      if (has('strong')) text = `**${text}**`;
+      if (has('em')) text = `_${text}_`;
+      const link = marks.find((m) => m?.type === 'link');
+      const href = (link?.attrs as Record<string, unknown> | undefined)?.href;
+      return typeof href === 'string' && href !== text ? `[${text}](${href})` : text;
+    }
+    case 'hardBreak':
+      return '\n';
+    case 'mention':
+    case 'emoji':
+      return typeof attrs.text === 'string' ? attrs.text : '';
+    case 'inlineCard':
+      return typeof attrs.url === 'string' ? attrs.url : '';
+    case 'paragraph':
+      return `${inline()}\n`;
+    case 'heading': {
+      const level = Math.min(6, Math.max(1, Number(attrs.level) || 1));
+      return `${'#'.repeat(level)} ${inline()}\n`;
+    }
+    case 'rule':
+      return '---\n';
+    case 'codeBlock': {
+      const lang = typeof attrs.language === 'string' ? attrs.language : '';
+      return `\`\`\`${lang}\n${kids.map((k) => adfText(k)).join('')}\n\`\`\`\n`;
+    }
+    case 'blockquote':
+    case 'panel':
+      return `${blocks()
+        .split('\n')
+        .map((l) => (l ? `> ${l}` : '>'))
+        .join('\n')}\n`;
+    case 'bulletList':
+      return `${kids.map((k) => item('- ', k)).join('\n')}\n`;
+    case 'orderedList': {
+      const start = Number(attrs.order) || 1;
+      return `${kids.map((k, i) => item(`${start + i}. `, k)).join('\n')}\n`;
+    }
+    // Jira's own checkbox list. Markdown `- [ ] T1: …` may be stored as this
+    // or as a bullet whose text starts with `[ ]`; both come out the same.
+    case 'taskList':
+      return `${kids
+        .map((k) => {
+          const state = ((k as Record<string, unknown>)?.attrs as Record<string, unknown> | undefined)?.state;
+          return item(state === 'DONE' ? '- [x] ' : '- [ ] ', k);
+        })
+        .join('\n')}\n`;
+    case 'taskItem':
+      return `${inline()}\n`;
+    case 'listItem':
+      return `${kids.map((k) => adfMarkdown(k, depth + 1).replace(/\n+$/, '')).join('\n')}\n`;
+    case 'table': {
+      const rows = kids.map((row) => {
+        const cells = Array.isArray((row as Record<string, unknown>)?.content)
+          ? ((row as Record<string, unknown>).content as unknown[])
+          : [];
+        return `| ${cells
+          .map((c) => adfMarkdown(c, depth + 1).trim().replace(/\n+/g, ' ').replace(/\|/g, '\\|'))
+          .join(' | ')} |`;
+      });
+      if (rows.length) {
+        const width = rows[0].split(' | ').length;
+        rows.splice(1, 0, `|${' --- |'.repeat(width)}`);
+      }
+      return `${rows.join('\n')}\n`;
+    }
+    case 'tableHeader':
+    case 'tableCell':
+      return blocks();
+  }
+  return kids.length ? blocks() : '';
+}
+
+/** `str` for long text: a string as it is, an ADF document as markdown. */
+function md(scopes: Record<string, unknown>[], ...names: string[]): string | undefined {
+  for (const s of scopes) {
+    for (const n of names) {
+      const v = s[n];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+      if (isAdf(v)) {
+        const out = adfMarkdown(v).trim();
+        if (out) return out;
+      }
+    }
+  }
+  return undefined;
+}
+
 function str(row: Record<string, unknown>, ...names: string[]): string | undefined {
   for (const n of names) {
     const v = row[n];
@@ -877,7 +1002,8 @@ export function ticketRefArgs(cfg: TicketProviderConfig, key: string): Record<st
 export function ticketReadArgs(cfg: TicketProviderConfig, key: string): Record<string, unknown> {
   const ref = ticketRefArgs(cfg, key);
   if (cfg.preset !== 'jira') return ref;
-  return { ...ref, fields: [...JIRA_LIST_FIELDS, 'reporter', 'created', 'comment'] };
+  // `subtasks` is where an approved plan hangs — see `planSubtaskRef`.
+  return { ...ref, fields: [...JIRA_LIST_FIELDS, 'reporter', 'created', 'comment', 'subtasks'] };
 }
 
 /**
@@ -956,9 +1082,12 @@ export function ticketBrief(
 export function ticketDetail(
   ticket: TicketSummary,
   detail: { text?: string; structured?: unknown } | null,
-  site?: string
+  site?: string,
+  /** a plan read from somewhere other than this response — its sub-task */
+  elsewhere?: FoundPlan | null
 ): TicketDetail {
   const at = detailScopes(detail?.structured);
+  const found = elsewhere ?? planInTicket(detail);
   const raw = detail?.text?.trim() ?? '';
 
   // The detail response is richer than the row it came from, so anything it
@@ -977,15 +1106,17 @@ export function ticketDetail(
   };
 
   const body =
-    pick(at, 'description', 'body', 'details', 'content') ?? ticket.description?.trim() ?? '';
+    md(at, 'description', 'body', 'details', 'content') ?? ticket.description?.trim() ?? '';
 
   return {
     ticket: merged,
     body,
-    plan: planOf(at) ?? undefined,
+    plan: found?.text,
+    planSource: found?.source,
+    planRef: found?.ref,
     planApproved: boolOf(at, 'plan_approved', 'planApproved', 'approved'),
     planApprovedBy: pick(withPlanScopes(at), 'approved_by', 'approvedBy'),
-    criteria: criteriaOf(...at),
+    criteria: ticketCriteria(at, found),
     comments: commentsOf(at),
     history: historyOf(at),
     reporter: pick(at, 'reporter', 'creator', 'created_by', 'author'),
@@ -1032,7 +1163,7 @@ function commentsOf(scopes: Record<string, unknown>[]): TicketDetail['comments']
       .map((r) => ({
         author: str(r, 'author', 'updateAuthor', 'actor', 'user', 'by'),
         when: str(r, 'created', 'occurred_at', 'createdAt', 'when', 'updated'),
-        body: str(r, 'body', 'text', 'content', 'comment') ?? '',
+        body: md([r], 'body', 'text', 'content', 'comment') ?? '',
       }))
       .filter((c) => c.body);
     if (out.length) return out;
@@ -1084,11 +1215,14 @@ export interface TicketSeed {
 export function ticketSeed(
   ticket: { key: string; title: string; description?: string; url?: string },
   detail: { text?: string; structured?: unknown } | null,
-  kind: 'feature' | 'bugfix'
+  kind: 'feature' | 'bugfix',
+  /** a plan read from somewhere other than this response — its sub-task */
+  elsewhere?: FoundPlan | null
 ): TicketSeed {
   const brief = ticketBrief(ticket, detail);
   const at = detailScopes(detail?.structured);
-  const criteria = criteriaOf(...at);
+  const found = elsewhere ?? planInTicket(detail);
+  const criteria = ticketCriteria(at, found);
   const body =
     pick(at, 'description', 'body', 'details', 'content') ??
     ticket.description?.trim() ??
@@ -1115,7 +1249,7 @@ export function ticketSeed(
     }
   }
 
-  const planBody = planOf(at);
+  const planBody = found?.text;
   const plan = planBody
     ? [`# Plan — ${ticket.title || ticket.key}`, '', origin, '', planBody, ''].join('\n')
     : null;
@@ -1195,6 +1329,114 @@ export function criteriaOf(...sources: Record<string, unknown>[]): TicketCriteri
     if (out.length) return out;
   }
   return [];
+}
+
+/** Where on the ticket its plan was read from. */
+export interface FoundPlan {
+  text: string;
+  source: 'ticket' | 'subtask' | 'comment' | 'description';
+  /** the sub-task's own key, when that is where it lives */
+  ref?: string;
+  /** the criteria that were posted under the plan, split back off it */
+  criteria?: string[];
+}
+
+/** The line Octo opens a posted plan with — see `jiraActions` / `genericActions`. */
+const POSTED_PLAN = /^\s*(\*\*Plan approved in Octo\.\*\*|Octo: plan approved\.)\s*/i;
+/** The block `plan-approved` appends under the plan on Jira. */
+const POSTED_CRITERIA = /\n+\*\*Acceptance criteria\*\*\s*\n((?:\s*[-*] .*(?:\n|$))+)\s*$/i;
+
+/** Undo what posting did to the plan: Octo's opening line, the criteria block. */
+function unwrapPostedPlan(text: string): { text: string; criteria?: string[] } {
+  let body = text.replace(POSTED_PLAN, '').trim();
+  const m = body.match(POSTED_CRITERIA);
+  if (!m) return { text: body };
+  body = body.slice(0, m.index).trim();
+  const criteria = m[1]
+    .split('\n')
+    .map((l) => l.replace(/^\s*[-*]\s+/, '').trim())
+    .filter(Boolean);
+  return { text: body, criteria };
+}
+
+/**
+ * The plan a ticket carries **in its own read response**, wherever this tracker
+ * keeps one — or nothing.
+ *
+ * Three places, in the order they can be trusted. The tracker models a plan as
+ * a field (`planOf`). A tracker with no such field has it where Octo put it on
+ * approval: a comment that opens with Octo's own line. Failing both, a comment
+ * or the description itself counts only when it holds a `## Tasks` list Build
+ * could run — "we should plan this" in a description is not a plan.
+ *
+ * Jira's default home for a plan is neither: it is a **sub-task**, a second
+ * issue, which this response only names. `planSubtaskRef` finds it and
+ * `planFromSubtask` reads it, with the call in between made by whoever owns the
+ * connection.
+ */
+export function planInTicket(
+  detail: { text?: string; structured?: unknown } | null | undefined
+): FoundPlan | null {
+  const at = detailScopes(detail?.structured);
+  const own = planOf(at);
+  if (own) return { text: own, source: 'ticket' };
+
+  // Newest last in every tracker seen so far, so the latest posted plan wins.
+  const comments = commentsOf(at).map((c) => c.body);
+  const posted = [...comments].reverse().find((c) => POSTED_PLAN.test(c));
+  if (posted) return { ...unwrapPostedPlan(posted), source: 'comment' };
+  const runnable = [...comments].reverse().find((c) => extractTasksSection(c) !== null);
+  if (runnable) return { ...unwrapPostedPlan(runnable), source: 'comment' };
+
+  const body = md(at, 'description', 'body', 'details', 'content');
+  if (body && extractTasksSection(body) !== null) {
+    return { ...unwrapPostedPlan(body), source: 'description' };
+  }
+  return null;
+}
+
+/**
+ * The key of the sub-task that holds this ticket's plan, when it has one.
+ *
+ * Octo names it `Plan · <spec name>`; a person filing one by hand writes
+ * "Plan", "Plan técnico", "Implementation plan". Anything else under the ticket
+ * is ordinary child work and is left alone. The newest wins.
+ */
+export function planSubtaskRef(
+  detail: { structured?: unknown } | null | undefined
+): string | null {
+  for (const s of detailScopes(detail?.structured)) {
+    const rows = s.subtasks ?? s.subTasks ?? s.children;
+    if (!Array.isArray(rows)) continue;
+    const hits = rows
+      .filter((r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object')
+      .filter((r) => /^\s*(implementation\s+)?plan\b/i.test(pick(rowScopes(r), 'summary', 'title', 'name') ?? ''))
+      .map((r) => str(r, 'key', 'identifier', 'id'))
+      .filter((k): k is string => Boolean(k));
+    if (hits.length) return hits[hits.length - 1];
+  }
+  return null;
+}
+
+/** The plan out of that sub-task's own read: its description, as markdown. */
+export function planFromSubtask(
+  detail: { text?: string; structured?: unknown } | null | undefined,
+  ref: string
+): FoundPlan | null {
+  const body = md(detailScopes(detail?.structured), 'description', 'body', 'details', 'content');
+  if (!body) return null;
+  return { ...unwrapPostedPlan(body), source: 'subtask', ref };
+}
+
+/** The ticket's criteria; failing those, the ones posted under its plan. */
+function ticketCriteria(
+  scopes: Record<string, unknown>[],
+  found: FoundPlan | null | undefined
+): TicketCriterion[] {
+  const own = criteriaOf(...scopes);
+  if (own.length) return own;
+  // Posted as `AC-3 text`; the seed numbers them again, so the id comes off.
+  return (found?.criteria ?? []).map((text) => ({ text: text.replace(/^AC-\d+[:.]?\s+/i, '') }));
 }
 
 /**

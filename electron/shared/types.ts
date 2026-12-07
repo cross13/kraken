@@ -171,6 +171,14 @@ export interface TicketDetail {
   body: string;
   /** A plan the ticket already carries — the document, never a state word. */
   plan?: string;
+  /**
+   * Where the plan was read from. The tracker keeps it on the ticket; Jira has
+   * no plan field, so it is the sub-task (`planRef`) or the comment Octo posted
+   * on approval, or a description that already holds a `## Tasks` list.
+   */
+  planSource?: 'ticket' | 'subtask' | 'comment' | 'description';
+  /** The sub-task's own key, when `planSource` is `subtask`. */
+  planRef?: string;
   /** Whether that plan has been signed off, when the tracker models it. */
   planApproved?: boolean;
   planApprovedBy?: string;

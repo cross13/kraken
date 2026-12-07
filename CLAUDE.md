@@ -225,7 +225,11 @@ results arrive through `claude.onEvent(handler)`.
   `SpecMeta.brief`) and **Ask** (to the Assistant — an explicit action, there is no trailing-`?`
   rule); `focusComposer(draft)` lands on that box. *Run a plan* lists the specs in `build` with
   their task counts and the agents-at-once control, and **Run …** hands Build a one-shot
-  `ui.autopilotFor` request that `TaskRunner` takes to start Run all. *Bugfix / Hotfix*
+  `ui.autopilotFor` request that `TaskRunner` takes to start Run all; its second source, **From a
+  ticket**, lists the open tickets with no spec and what plan each carries (read via
+  `tickets:detail` — the tracker task's plan, or in Jira the ticket's *Plan* sub-task / posted
+  comment), and **Run KEY** (`runPlanFromTicket`) copies that plan into a linked spec and runs it
+  without drafting it again — an unapproved tracker plan lands on the plan's approval bar instead. *Bugfix / Hotfix*
   (`startFix`) is the short path: always a bugfix spec, both documents with no stops, landing on
   Build; **Hotfix** first cuts `hotfix/<slug>` from `main` (else `master`; `git:create-branch` with `fromMain`), and a branch git refuses
   is reported while the drafting goes on. The surface scrolls; under the jobs sits the board:
@@ -274,7 +278,8 @@ results arrive through `claude.onEvent(handler)`.
   plan itself follows the Cursor Plan Mode shape (diagram → affected files → changes **by area**
   with literal contracts → waves) and **clarifies before drafting**: approving Requirements lands
   on the **Clarify** step (`QuestionsView variant="stage"`) **only when there are open
-  questions** — with none it goes to Plan, whose empty state offers *Draft plan with Claude* and
+  questions** — with none it goes to Plan **and starts the plan draft** (the button says
+  *→ draft the plan*); an empty Plan reached any other way offers *Draft plan with Claude* and
   *Find open decisions first*. On Clarify every question is a card with **pre-loaded options** as
   one-click chips (1–9 from the keyboard), *Other…* for free text and *Ask Claude* to pick one;
   *Apply N decisions and draft the plan* writes `## Resolved Decisions` and drafts. A Plan run

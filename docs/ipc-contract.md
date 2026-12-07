@@ -129,9 +129,10 @@ are read from the answer with `parseTicketRef`.
 `call({root, providerId, tool, args})` is the escape hatch for one-off tool calls.
 `listOpen({root, limit})` calls each enabled tracker's mapped `search` tool and returns the
 not-done tickets **per provider**, so one unreachable tracker never hides the others.
-`link({root, specId, ticket})` attaches an existing ticket to a spec and marks `spec-created`
-already applied — the ticket is what the spec came from, so proposing to create another would be
-backwards. `listScopes({root, providerId})` reads the clients / projects a tracker scopes tickets
+`link({root, specId, ticket, applied?})` attaches an existing ticket to a spec and marks
+`spec-created` already applied — the ticket is what the spec came from, so proposing to create
+another would be backwards. `applied` adds further event ids: *Run a plan › From a ticket* passes
+`['plan-approved']`, because a plan read from the ticket must not be offered back to it. `listScopes({root, providerId})` reads the clients / projects a tracker scopes tickets
 by, so the picker offers them instead of asking for an identifier typed from memory.
 `authStatus(server)` → `{mode: 'none'|'manual'|'oauth', account?, expiresAt?}`.
 `signIn({root, server, scope?})` runs the whole OAuth flow and **resolves only when the browser
@@ -139,7 +140,10 @@ redirect lands** — the pending promise is the completion signal, so there is n
 to. `signOut(server)` drops the stored record.
 `seed({root, providerId, ticket, kind})` fetches the ticket through the `get` capability and
 returns `{brief, requirements, plan}` — the markdown a spec starts from, with `plan` null unless
-the ticket carries one.
+the ticket carries one. `detail({root, providerId, ticket})` → `{ok, detail: TicketDetail, error?}`
+reads the same ticket for looking at, and writes nothing. Both go through `readTicket`, so both
+find the plan wherever the tracker keeps it — on Jira that can cost a second `get` for the
+ticket's *Plan* sub-task — and `detail` reports where as `planSource` / `planRef`.
 
 ### `settings`
 `getModel`/`setModel`, `hasApiKey`/`setApiKey`/`clearApiKey`, `getBackend`/`setBackend`
