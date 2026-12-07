@@ -1,7 +1,8 @@
-import { Workflow, BarChart3, FileSearch, type LucideIcon } from 'lucide-react';
+import { Workflow, BarChart3, FileSearch, Gauge, type LucideIcon } from 'lucide-react';
 import { useUi, ACTIVITY_VIEWS, ACTIVITY_LABEL, type ActivityView } from '../../stores/ui';
 import { AgentGraphView } from './AgentGraphView';
 import { SpecsStudio } from './SpecsStudio';
+import { ContextStudio } from './ContextStudio';
 import { PrReviewStudio } from '../review/PrReviewStudio';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
@@ -9,12 +10,14 @@ import { useT } from '../../lib/i18n';
 /** The surface's tabs — also what ⌘K lists, so the two cannot drift. */
 export const ACTIVITY_ICON: Record<ActivityView, LucideIcon> = {
   specs: BarChart3,
+  context: Gauge,
   reviews: FileSearch,
   graph: Workflow,
 };
 
 /**
  * Activity — what the runs added up to: **Analytics** (per-spec run analytics),
+ * **Context** (what every run carries before its prompt, against what it used),
  * **Reviews** (code review of open pull requests) and the agent **Graph**.
  *
  * Live runs, their history and the terminals are *not* here: they have one
@@ -65,6 +68,12 @@ export function ActivitySurface() {
         {tab === 'specs' && (
           <div className="absolute inset-0">
             <SpecsStudio />
+          </div>
+        )}
+        {/* Mounted only while open, like Analytics: it reads files and the DB on mount. */}
+        {tab === 'context' && (
+          <div className="absolute inset-0">
+            <ContextStudio />
           </div>
         )}
         {/* Kept mounted so a review in flight survives switching tabs. */}

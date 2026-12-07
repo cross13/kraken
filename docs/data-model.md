@@ -198,6 +198,8 @@ Rows are surfaced to the renderer as typed `*Row` interfaces in `shared/types.ts
 (`RunRow`, `ErrorRow`, `RunFileRow`, `RunFileCount`, `SpecEventRow`, `HookRunRow`, …), read via
 the `history` IPC namespace. `specRunStats(root)` returns a `SpecRunStat[]` aggregate (one row per
 `spec_id`: `runs`, `errors`, `cancelled`, `total_duration_ms`, `last_run_at`) for Activity › Analytics.
+`listRunUsage(workspacePath, limit)` returns `RunUsageRow` (`electron/shared/context.ts`): a run's
+usage columns plus `system_chars` / `prompt_chars`, never the text — for Activity › Context.
 
 **Deleting a spec** (`deleteSpec`, exposed via `specs:delete`) is a single transaction that clears
 every table for that `spec_id` — `errors`/`run_files` for its runs, then `runs`, `spec_events`,

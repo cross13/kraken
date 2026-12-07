@@ -53,6 +53,17 @@ module.exports = {
         panel: v('--panel'),
         dim: v('--dim'),
         faint: v('--faint'),
+        // Context types (Activity › Context) — see `--ctx-*` in styles.css.
+        ctx: {
+          memory: v('--ctx-memory'),
+          'memory-text': v('--ctx-memory-text'),
+          steering: v('--ctx-steering'),
+          'steering-text': v('--ctx-steering-text'),
+          agent: v('--ctx-agent'),
+          'agent-text': v('--ctx-agent-text'),
+          skills: v('--ctx-skills'),
+          'skills-text': v('--ctx-skills-text'),
+        },
         good: v('--good'),
         ok: v('--good'),
         warn: v('--warn'),

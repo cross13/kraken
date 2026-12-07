@@ -378,6 +378,34 @@
   --diff-del-num: rgba(248, 81, 73, 0.3);
   --diff-del-text: #f85149;
 }
+/* Context types (Activity › Context): one hue per kind of thing that fills a
+   run's window — memory files, steering, the agent, skills. Like the diff
+   colours they follow only the theme's light/dark side: a hue that names a
+   category has to stay the same hue in every palette. None is orange — that one
+   is spoken for (`--agent`: what waits on you). The CLI itself is ink and MCP
+   is grey, so they need no token. Channels, so Tailwind's alpha works.
+   `-text` is the same hue dark enough to read on its own 12% tint. */
+:root {
+  --ctx-memory: 96 165 250;
+  --ctx-memory-text: 147 197 253;
+  --ctx-steering: 45 212 191;
+  --ctx-steering-text: 94 234 212;
+  --ctx-agent: 167 139 250;
+  --ctx-agent-text: 196 181 253;
+  --ctx-skills: 244 114 182;
+  --ctx-skills-text: 249 168 212;
+}
+:root[data-theme='daylight'],
+:root[data-theme='brasa'] {
+  --ctx-memory: 37 99 235;
+  --ctx-memory-text: 30 64 175;
+  --ctx-steering: 15 118 110;
+  --ctx-steering-text: 15 95 89;
+  --ctx-agent: 124 58 237;
+  --ctx-agent-text: 91 33 182;
+  --ctx-skills: 190 24 93;
+  --ctx-skills-text: 157 23 77;
+}
 :root[data-theme='daylight'],
 :root[data-theme='brasa'] {
   --diff-add-bg: #e6ffec;

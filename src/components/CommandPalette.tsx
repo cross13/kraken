@@ -237,6 +237,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             ? t('runs and time per spec', 'runs y tiempo por spec')
             : id === 'reviews'
               ? t('review a pull request', 'revisar un pull request')
+              : id === 'context'
+                ? t('what every run carries · where to cut', 'qué lleva cada run · dónde recortar')
               : undefined,
         icon: <Icon size={15} />,
         group: goTo,

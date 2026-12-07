@@ -89,6 +89,14 @@ The renderer refreshes the workspace store afterwards.
 (pins merged in). `getPins(root)` / `setPins(root, names)` — pinned doc names (force-included in
 every run), persisted per workspace in `electron-store`.
 
+### `context`
+`inventory(root)` → `ContextInventory` (`electron/shared/context.ts`): everything a run carries
+before its prompt, sized — the CLI's own load (its base, `CLAUDE.md` up the tree, `.claude/rules`,
+`@imports`, auto memory), Octo's steering as `composeSteeringSystem` would include it, and the
+configured MCP servers with the `runMcp` setting. **Reads files only**: it never starts a run or an
+MCP server, so MCP tool schemas are reported as unmeasured. Built in `electron/contextInventory.ts`.
+Feeds Activity › Context.
+
 ### `hooks`
 `list`, `read`, `write`, `delete`, `toggle`, `fire(trigger, ctx)`, `fireOne(root, id, ctx)`,
 `seedDefaults`, `generateFromNl(root, description)`, `listRuns(opts)`, and `onEvent(handler)`
@@ -215,6 +223,9 @@ directory, and **throws while any run is active** so nothing writes a spec back 
 `specRunStats(root)` returns per-spec run aggregates (`runs`, `errors`, `cancelled`,
 `total_duration_ms`, `last_run_at`) powering Activity › Analytics. See
 [`data-model.md`](./data-model.md).
+`runUsage(workspacePath, limit = 300)` → `RunUsageRow[]`: the most recent runs' measured usage
+**without their text** (`LENGTH(system)` / `LENGTH(prompt)` instead of the columns) — Activity ›
+Context reads hundreds at once, and `listRuns` would ship every prompt and response with them.
 `fileAuthors(workspacePath)` → `FileAuthor[]`: for every file a run in this workspace wrote, the
 run that wrote it **last** (`run_id`, `spec_id`, `task_id`, `agent`, `kind`, `source`, `last_at`).
 File-level, last-writer-wins. Feeds the Changes view's *By task* grouping and the diff editor's

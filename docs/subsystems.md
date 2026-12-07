@@ -328,6 +328,33 @@ Fire Claude runs automatically on app-level events.
   editor: name, description, inclusion mode, fileMatch glob, scope, body, pin) and an Injection
   Preview tab. Mounted at Library › Steering (also reachable via ⌘K).
 
+## Context inventory (`electron/contextInventory.ts` + `electron/shared/context.ts`)
+
+A run's window is filled by two parties, and Octo only writes one of them. The **Claude CLI** reads
+its memory on its own from the run's cwd — Octo never sees that text — so the only way to know it
+is there is to look at the same paths. `buildContextInventory` does, and lists each source as a
+`ContextSource` (`group`, `load: always | conditional | off`, `loader: cli | octo`, a
+`ContextReason`, estimated `tokens`):
+
+| Source | Loader | Notes |
+| --- | --- | --- |
+| CLI base (`CLI_BASE_TOKENS`, ≈10k) | cli | System prompt + the schemas of the allowed tools. A rule of thumb, flagged `approximate`; CLI backend only |
+| `~/.claude/CLAUDE.md`, `~/.claude/rules/**` | cli | User memory |
+| `CLAUDE.md` / `CLAUDE.local.md` in every parent folder | cli | The CLI walks up from the cwd |
+| `<root>/CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/**` | cli | A rule with `paths:` front matter is `conditional` |
+| `@path` imports of any of those | cli | Followed to depth 5, each file once; code spans skipped; only paths that exist |
+| `~/.claude/projects/<slug>/memory/MEMORY.md` | cli | Auto memory, first 200 lines |
+| Steering docs | octo | The same decisions as `composeSteeringSystem`: always / pinned → `always`; fileMatch / manual → `conditional`; `auto` → `always` for its one menu line |
+| MCP servers (`.mcp.json`, `~/.claude.json`) | cli | `off` unless `runMcp`; `unmeasured` — a schema's size is unknown without starting the server |
+
+A file that reaches the prompt by two paths (an `@AGENTS.md` import *and* the implicit `AGENTS.md`
+steering) is listed twice, the second with `duplicateOf`. On the API backend the CLI rows are
+absent and the root `CLAUDE.md` appears as steering, which is what really happens there.
+
+The inventory **reads files only**. It is exposed as `context:inventory` and drawn by Activity ›
+Context (`docs/renderer.md` → Context viewer), which adds the agents and skills per step and the
+measured side from `history:run-usage`.
+
 ## Multi-agent orchestration
 
 **A task run is briefed, not handed the documents.** `lib/taskContext.ts` → `taskBrief` builds what

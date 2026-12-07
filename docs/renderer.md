@@ -100,7 +100,8 @@ App                      (the FRAME: title bar + activity bar + canvas; panels f
 │   │                  Analytics deep-links to Activity › Analytics.
 │   ├─ SpecFlow        one continuous guided flow per spec (step row → document → gate bar →
 │   │                  inline tasks → Ship). See "The spec flow" below.
-│   ├─ ActivitySurface Analytics (SpecsStudio — per-spec run analytics) · Reviews
+│   ├─ ActivitySurface Analytics (SpecsStudio — per-spec run analytics) · Context
+│   │                  (ContextStudio — what every run carries) · Reviews
 │   │                  (PrReviewStudio) · Graph (AgentGraphView).
 │   ├─ LibrarySurface  left sub-nav → Agents / Skills / Hooks / Steering / Tickets /
 │   │                  Appearance / Settings, then Routing under "Advanced".
@@ -802,11 +803,11 @@ the same chat/orchestrator registration as before.
 
 ## Activity (`views/ActivitySurface.tsx`)
 
-Three tabs, generated from `ACTIVITY_VIEWS`: **Analytics** (`SpecsStudio`: where the effort went —
+Four tabs, generated from `ACTIVITY_VIEWS`: **Analytics** (`SpecsStudio`: where the effort went —
 counts by phase and kind, run totals, error rate and time spent from the `runs` table, plus a
 per-spec detail with recent runs, the phase-advance timeline and a delete confirmed in place.
 Mounted only while the tab is open, because it queries the history DB on mount and Activity stays
-mounted for the whole session), **Reviews** (`review/PrReviewStudio.tsx`: open PRs on the
+mounted for the whole session), **Context** (`ContextStudio` — see *Context viewer* below), **Reviews** (`review/PrReviewStudio.tsx`: open PRs on the
 left-hand list; the selected PR — checked out into a local worktree — under two tabs, **Files
 changed** (`review/DiffFiles.tsx`, GitHub-style diff with findings inline) and **Review** (summary,
 findings, the confirm-then-post step); kept mounted so a review in flight survives a tab switch)
@@ -819,6 +820,40 @@ tokens in / out, cache share and cost above it. The axis ends at the window once
 quarter of it; below that it zooms to the largest task and says so, because bars drawn against a
 1M window would all be one pixel. A bar opens its run. Runs recorded before the usage columns
 existed are simply absent.
+
+### Context viewer (`views/ContextStudio.tsx` + `lib/contextBudget.ts`)
+
+**Activity › Context** answers *what is loaded, and where can it be cut*. It has two sides that
+never mix: an **estimate** read from disk (`context:inventory` — characters ÷ 3.5, always shown
+with `≈`) and what the backend **measured** (`history:run-usage`). The design lives in the Claude
+Design canvas *Octo — Context viewer*; the screen is that canvas in theme tokens.
+
+- **The window** — the model's whole window to scale, with the 75% compaction line, and under it a
+  *lens*: the loaded sliver opened to full width (a `clip-path` wedge joins the two). Segments are
+  the fixed load by who carries it (Claude CLI · memory files · steering) plus the **agent** and
+  **skills** of the step picked in the selector (Chat · Requirements · Plan · Task · Review),
+  resolved with `explainRoute` / `routeAgent` — the router a real run uses.
+- **Per step** — one row per step on a shared scale: fixed load, the step's agent + skills, a mark
+  at the **median measured peak** of that step's runs (`stepOfRun` classifies by `runs.source`),
+  and a hatched stretch between the two: what the run read with its tools.
+- **Where to cut** — `advise()`: deterministic rules over numbers that are on the screen (a file
+  loaded twice, a memory file past 4k, always-on or pinned steering, an agent body past 2k, MCP on
+  for runs, runs past 75% of the window, a measured floor far above the inventory). No model is
+  called. Each carries a ceiling saving and a link (`openFile` / `openLibrary`).
+- **Sources** — every source with who loads it (**CLI** square tag / **Octo** rounded tag — shape,
+  not colour), when, and its size. **Heaviest runs** — the largest measured peaks; opening one
+  runs `splitSystemPrompt` over the run's stored `system` to show steering / skills / agent /
+  instructions / prompt, and how much of the peak was everything else.
+
+**One colour and one icon per kind of context** (`CTX` in the view, `CtxType` in the lib): Claude
+CLI = ink + `Terminal`, memory = blue + `FileText`, steering = teal + `Compass`, agent = violet +
+`Bot`, skills = pink + `Zap`, MCP = grey + `Plug`. The same pair marks that kind everywhere — a
+segment of the window, its card, a stacked step bar, a suggestion's tile, a source row. The hues are
+the `--ctx-*` tokens in `styles.css` (Tailwind `ctx-*`): like `--diff-*` they follow only the
+theme's light/dark side, because a hue that names a category must not change with the palette. None
+is orange — the accent (`agent`) stays for what waits on the user: the saving pill of an actionable
+suggestion, the compaction line, a duplicate. `splitSystemPrompt` mirrors
+`composeSteeringSystem` and `skillSystemBlock`: change either block's header and update it.
 
 **Runs, History and Terminals are not here.** They live in the panel under the editor (see *The
 IDE shell*). `OrchestratorView` — a status strip with Stop all (confirmed in place) and the

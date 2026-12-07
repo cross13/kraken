@@ -53,6 +53,7 @@ import type {
   FleetSnapshot,
   WideState,
 } from './shared/types';
+import type { ContextInventory, RunUsageRow } from './shared/context';
 
 type StreamHandler = (event: {
   requestId: string;
@@ -134,6 +135,11 @@ const api = {
       ipcRenderer.invoke('steering:get-pins', root) as Promise<string[]>,
     setPins: (root: string, names: string[]) =>
       ipcRenderer.invoke('steering:set-pins', root, names) as Promise<string[]>,
+  },
+  context: {
+    /** What every run carries before its prompt — files read, nothing started. */
+    inventory: (root: string) =>
+      ipcRenderer.invoke('context:inventory', root) as Promise<ContextInventory>,
   },
   hooks: {
     list: (root: string) => ipcRenderer.invoke('hooks:list', root) as Promise<HookConfig[]>,
@@ -534,6 +540,9 @@ const api = {
       ipcRenderer.invoke('history:list-runs', opts) as Promise<RunRow[]>,
     getRun: (id: string) =>
       ipcRenderer.invoke('history:get-run', id) as Promise<RunRow | null>,
+    /** Recent runs' measured usage without their text (Activity › Context). */
+    runUsage: (workspacePath: string, limit?: number) =>
+      ipcRenderer.invoke('history:run-usage', workspacePath, limit) as Promise<RunUsageRow[]>,
     listRunFiles: (runId: string) =>
       ipcRenderer.invoke('history:list-run-files', runId) as Promise<RunFileRow[]>,
     runFileCounts: (opts: { workspacePath?: string | null; specId?: string | null }) =>

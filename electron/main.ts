@@ -56,6 +56,7 @@ import {
   ghCreateReview,
 } from './github.js';
 import { TerminalManager } from './terminal.js';
+import { buildContextInventory } from './contextInventory.js';
 import {
   initDb,
   upsertSpec,
@@ -68,6 +69,7 @@ import {
   updateRunCommand,
   updateRunResolvedModel,
   updateRunUsage,
+  listRunUsage,
   taskFilesSinceHook,
   recordRunFile,
   listRunFiles,
@@ -583,6 +585,19 @@ function registerIpc() {
         cliLoadsClaudeMd: (store.get('backend') ?? 'cli') === 'cli',
         manualRefs: [...getSteeringPins(root), ...(opts?.manualRefs ?? [])],
       })
+  );
+  // Activity › Context: everything a run carries before its prompt, sized.
+  // Reads files only — it never starts a run or an MCP server.
+  ipcMain.handle('context:inventory', async (_e, root: string) =>
+    buildContextInventory({
+      root,
+      home: app.getPath('home'),
+      backend: store.get('backend') ?? 'cli',
+      runMcp: store.get('runMcp') ?? false,
+      tools: getEffectiveTools(),
+      steering: await listSteering(root).catch(() => []),
+      pins: getSteeringPins(root),
+    })
   );
   ipcMain.handle('steering:get-pins', (_e, root: string) => getSteeringPins(root));
   ipcMain.handle('steering:set-pins', (_e, root: string, names: string[]) =>
@@ -1256,6 +1271,9 @@ function registerIpc() {
 
   ipcMain.handle('history:list-runs', (_e, opts) => listRuns(opts ?? {}));
   ipcMain.handle('history:get-run', (_e, id: string) => getRun(id));
+  ipcMain.handle('history:run-usage', (_e, workspacePath: string, limit?: number) =>
+    listRunUsage(workspacePath, limit)
+  );
   ipcMain.handle('history:list-run-files', (_e, runId: string) => listRunFiles(runId));
   ipcMain.handle('history:run-file-counts', (_e, opts) => runFileCounts(opts ?? {}));
   ipcMain.handle('history:list-spec-files', (_e, opts) => listSpecFiles(opts));
