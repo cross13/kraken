@@ -18,6 +18,7 @@ Definís qué modelo de Claude corre tu trabajo y, si querés, un segundo para l
    - **sin verificar** — un modelo que Octo conoce. Probablemente existe; nadie verificó que tu cuenta pueda usarlo.
 3. Elegí uno. Con **Claude en esta computadora** se le pasa al comando `claude` como `--model`, así que los alias que entiende, como `opus` y `sonnet`, también funcionan.
 4. En **Modelo para planificar**, dejá **El mismo que el modelo** o elegí un segundo. Se usa para escribir Requirements, el Plan y sus tareas, y para las auditorías. Correr tareas y el Assistant usan siempre el primer modelo.
+5. En **Modelo para runs cortos**, dejá **Haiku (por defecto)** o elegí otro. Lo usan solo los runs que escriben una cosa corta y terminan: el resumen de cierre, la descripción de un pull request, el borrador de un ticket y la lista de preguntas abiertas. **El mismo que el modelo** lo desactiva.
 
 ## Verificar una API key
 

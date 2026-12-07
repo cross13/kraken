@@ -189,7 +189,7 @@ an edited `CREATE`. Tables:
 | --- | --- | --- |
 | `specs` | Mirror of on-disk specs | PK `(workspace_path, id)`; `name`, `kind`, `phase`, `fs_path`, `created_at`, `updated_at` |
 | `spec_events` | Phase-advance audit trail | PK `id`; `workspace_path`, `spec_id`, `event_type`, `from_phase`, `to_phase`, `file`, `metadata`, `created_at` |
-| `runs` | Every Claude invocation | PK `id`; workspace context (`workspace_path`, `spec_id`), timing (`started_at`, `ended_at`, `duration_ms`), invocation (`backend`, `model`, `agent`, `source`, `status`, `prompt`, `system`, `response`, `error`), routing/audit cols (`skill`, `skill_scope`, `route_reason`, `agent_scope`, `kind`, `task_id`, `wave`, `depends_on`), execution cols (`command`, `tools`, `permission_mode`, `model_source`, `resolved_model`) |
+| `runs` | Every Claude invocation | PK `id`; workspace context (`workspace_path`, `spec_id`), timing (`started_at`, `ended_at`, `duration_ms`), invocation (`backend`, `model`, `agent`, `source`, `status`, `prompt`, `system`, `response`, `error`), routing/audit cols (`skill`, `skill_scope`, `route_reason`, `agent_scope`, `kind`, `task_id`, `wave`, `depends_on`), execution cols (`command`, `tools`, `permission_mode`, `model_source`, `resolved_model`), usage cols filled from the backend's own report (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd`, `num_turns` — totals for the run — plus `context_tokens`, the largest prompt the model was handed on the main thread, and `context_window`; all `NULL` on runs older than the columns) |
 | `errors` | Categorized error log | PK `id`; `run_id`, `workspace_path`, `category`, `message`, `details`, `created_at` |
 | `run_files` | Files a run touched | PK `id`; `run_id`, `workspace_path`, `path`, `tool`, `op`, `count`, `first_at`, `last_at`; UNIQUE `(run_id, path, tool)` |
 | `hook_runs` | Hook-triggered run log | PK `id`; `workspace_path`, `hook_id`, `trigger`, `run_id`, `spec_id`, `status`, `created_at` |
@@ -263,7 +263,7 @@ the IPC bridge and `data:reset` does not touch it. The ones added with the UX pa
 - `octo.commitPush` — `'1'` / `'0'`, the commit box's **Push after commit** choice (default on).
 - `octo.guidesLang` — `'en'` / `'es'`. It began as the guides' language and is now the interface
   language (`lib/i18n.ts`).
-- `octo.homeJob` — `'ticket'` / `'plan'` / `'run'` / `'hotfix'`, the job Home's launcher was last
+- `octo.lightModel` (the model for short one-shot runs; absent = the `haiku` alias, `inherit` = the default model), `octo.homeJob` — `'ticket'` / `'plan'` / `'run'` / `'hotfix'`, the job Home's launcher was last
   on (default `plan`).
 
 `stores/quickStartDock.ts` (whether Quick Start is docked to its pill) persists nothing, and

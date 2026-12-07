@@ -22,6 +22,8 @@ interface ChatStore {
   appendDelta: (id: string, text: string, channel?: StreamChannel) => void;
   finish: (id: string) => void;
   fail: (id: string, error: string) => void;
+  /** Identifies this thread to the backend, so its turns continue one session. New on `clear`. */
+  threadId: string;
   clear: () => void;
   setBusy: (b: boolean, requestId?: string | null) => void;
 }
@@ -94,7 +96,8 @@ export const useChat = create<ChatStore>((set) => ({
       currentRequestId: null,
     })),
 
-  clear: () => set({ messages: [] }),
+  threadId: crypto.randomUUID(),
+  clear: () => set({ messages: [], threadId: crypto.randomUUID() }),
 
   setBusy: (b, requestId) =>
     set({ busy: b, currentRequestId: requestId ?? null }),

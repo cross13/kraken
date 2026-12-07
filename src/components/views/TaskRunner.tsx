@@ -27,6 +27,7 @@ import {
 import { resolveAgent, resolveSkill } from '../../lib/verifyLibrary';
 import { useChat } from '../../stores/chat';
 import { useUi } from '../../stores/ui';
+import { taskBrief } from '../../lib/taskContext';
 import { useWorkspace } from '../../stores/workspace';
 import { useModels } from '../../stores/models';
 import { useOrchestrator, isOrchestrated } from '../../stores/orchestrator';
@@ -1389,8 +1390,8 @@ function buildExecutorSystem(
 **Spec files**: \`${specRel}/${reqLabel}\`, \`${specRel}/plan.md\`, \`${specRel}/tasks.md\`
 
 ## Before editing
-1. Re-read \`${specRel}/${reqLabel}\` and \`${specRel}/plan.md\` to ground yourself.
-2. Locate the target source files in the workspace.
+1. Read the section of \`${specRel}/plan.md\` that covers this task — the outline further down has the line numbers. Do not read the documents whole.
+2. Locate the target source files in the workspace with Glob / Grep.
 
 ## To execute
 - Use **Read / Edit / Write / Glob / Grep** (and Bash if enabled) to make the change.
@@ -1416,14 +1417,7 @@ dependency), record it in the plan so it never drifts from the code:
 - Do not invent behaviors that aren't in the spec.
 - Bias to the simplest implementation that satisfies the task.
 
-## Reference — current ${reqLabel}
-${requirementsMd || '(empty)'}
-
-## Reference — current plan.md
-${planMd || '(empty)'}
-
-## Reference — current tasks.md
-${tasksMd}`;
+${taskBrief({ task, specRel, reqLabel, requirementsMd, planMd, tasksMd })}`;
 }
 
 function buildRefineSystem(
@@ -1459,14 +1453,7 @@ function buildRefineSystem(
 - Do not invent behaviors that aren't in the spec.
 - If the feedback is ambiguous or contradicts the spec, ask the user **one** clarifying question before editing.
 
-## Reference — current ${reqLabel}
-${requirementsMd || '(empty)'}
-
-## Reference — current plan.md
-${planMd || '(empty)'}
-
-## Reference — current tasks.md
-${tasksMd}`;
+${taskBrief({ task, specRel, reqLabel, requirementsMd, planMd, tasksMd })}`;
 }
 
 /** The first non-empty line of an error, capped — a card is not a transcript. */

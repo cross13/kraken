@@ -18,6 +18,7 @@ You set which Claude model runs your work, and optionally a second one for the s
    - **not verified** — a model Octo knows about. It probably exists; nobody has checked that your account can use it.
 3. Pick one. With **Claude on this computer** it is passed to the `claude` command as `--model`, so aliases it understands, like `opus` and `sonnet`, also work.
 4. Under **Planning model**, leave **Same as the model** or pick a second one. It is used for writing Requirements, the Plan and its tasks, and for audits. Running tasks and the Assistant always use the first model.
+5. Under **Model for short runs**, leave **Haiku (default)** or pick another. It is used only by the runs that write one short thing and stop: the completion summary, a pull request description, a ticket draft and the list of open questions. **Same as the model** switches it off.
 
 ## Checking an API key
 

@@ -21,7 +21,7 @@ import type { HookConfig } from './shared/types.js';
  * per workspace and skips the whole scan when it already matches, so opening a
  * workspace costs nothing once its library is current.
  */
-export const LIBRARY_VERSION = 3;
+export const LIBRARY_VERSION = 4;
 
 /** Skills — written to `.claude/skills/<name>/SKILL.md`. */
 export function defaultSkillsLibrary(): Record<string, string> {
@@ -438,7 +438,7 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 ---
 
 You execute exactly one task at a time. Before editing:
-1. Re-read requirements.md / bugfix.md and plan.md.
+1. Read what the task rests on: the criteria it cites and the plan section that covers it. Use Grep for an id and Read with offset/limit for one section — never a spec document top to bottom.
 2. Locate the target files; confirm the change matches the plan.
 
 After editing:
@@ -681,7 +681,7 @@ export function defaultHooksLibrary(): Array<Omit<HookConfig, 'scope' | 'path'>>
       instructions: `A wave of tasks just completed.
 
 1. Run \`npm run typecheck\` via Bash and read the output. (Requires Bash enabled in Settings → Permissions.)
-2. Review the git diff for this wave for correctness, regressions vs the spec's acceptance criteria, and reuse opportunities.
+2. Review the files listed above — the ones this wave's tasks changed — for correctness, regressions vs the spec's acceptance criteria, and reuse opportunities. Read the criteria a change answers with Grep in the spec's documents; do not read the documents whole, and do not review files the wave did not touch.
 3. Apply ONLY safe, mechanical fixes directly with the Edit tool: type errors, obvious bugs, dead code, unused imports.
 4. For anything risky or ambiguous, DO NOT edit — list it in your reply for the developer to decide.
 

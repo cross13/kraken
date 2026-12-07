@@ -24,7 +24,7 @@ Los docs de steering son archivos markdown en `.octo/steering/` que se ponen al 
 6. Para poner un doc que no está en **Siempre** en todos los runs por un rato, abrilo y apretá **Fijar a todos los runs**. Los pins se guardan por proyecto; **Desfijar** cuando termines.
 7. Abrí la pestaña **Qué recibe un run** para ver el texto exacto que recibiría un run. Si tenés un doc **Para archivos que coincidan**, escribí una ruta en el campo para probar el patrón.
 
-Tu `CLAUDE.md` y tu `AGENTS.md` de la raíz aparecen en la lista marcados **no se administra acá**: se incluyen siempre. Editalos con **Editar archivo**, que abre el archivo en una pestaña del editor.
+Tu `CLAUDE.md` y tu `AGENTS.md` de la raíz aparecen en la lista marcados **no se administra acá**: se incluyen siempre. Con el Claude CLI local, `CLAUDE.md` lo lee el propio CLI, así que Octo no lo agrega una segunda vez. Editalos con **Editar archivo**, que abre el archivo en una pestaña del editor.
 
 ## Por qué importa
 
