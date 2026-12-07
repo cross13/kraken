@@ -9,6 +9,7 @@
 
 import type { SpecMeta } from '../../electron/shared/types';
 import { extractCriteria } from './specTrace';
+import { tr } from './i18n';
 
 export type SyncEvent =
   | { kind: 'spec-created' }
@@ -72,16 +73,19 @@ export function pendingEvents(
 export function eventLabel(ev: SyncEvent): string {
   switch (ev.kind) {
     case 'spec-created':
-      return 'Create the ticket';
+      return tr('Create the ticket', 'Crear el ticket');
     case 'plan-approved':
-      return `Publish the plan and ${ev.criteria.length} criteria`;
+      return tr(
+        `Publish the plan and ${ev.criteria.length} criteria`,
+        `Publicar el plan y ${ev.criteria.length} criterios`
+      );
     case 'phase-advanced':
-      return `Note that ${ev.phase} was approved`;
+      return tr(`Note that ${ev.phase} was approved`, `Anotar que se aprobó ${ev.phase}`);
     case 'branch-created':
-      return `Link branch ${ev.branch}`;
+      return tr(`Link branch ${ev.branch}`, `Vincular el branch ${ev.branch}`);
     case 'pr-opened':
-      return 'Link the pull request';
+      return tr('Link the pull request', 'Vincular el pull request');
     case 'spec-done':
-      return 'Move it to review';
+      return tr('Move it to review', 'Pasarlo a revisión');
   }
 }

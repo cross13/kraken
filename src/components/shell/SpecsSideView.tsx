@@ -5,6 +5,7 @@ import { useUi, stageForPhase } from '../../stores/ui';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { SidebarHeader, SidebarButton, SidebarEmpty } from '../SidebarShell';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import type { SpecMeta } from '../../../electron/shared/types';
 
 const PHASES: { phase: SpecMeta['phase']; label: string }[] = [
@@ -21,6 +22,8 @@ const PHASES: { phase: SpecMeta['phase']; label: string }[] = [
  */
 export function SpecsSideView() {
   const root = useWorkspace((s) => s.root);
+  const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
+  const t = useT();
   const specs = useWorkspace((s) => s.specs);
   const activeSpecId = useUi((s) => s.activeSpecId);
   const onSpec = useUi((s) => s.activeTabId === null && s.surface === 'spec');
@@ -53,7 +56,7 @@ export function SpecsSideView() {
         <span className="flex-1 truncate">{s.name || s.id}</span>
         {running && (
           <span
-            title="A run is in flight"
+            title={t('A run is in flight', 'Hay un run en curso')}
             className="w-[7px] h-[7px] rounded-full bg-accent animate-pulse-dot shrink-0"
           />
         )}
@@ -66,18 +69,43 @@ export function SpecsSideView() {
       <SidebarHeader
         title="Specs"
         actions={
-          <SidebarButton onClick={() => focusComposer()} title="New spec">
+          <SidebarButton
+            onClick={() => focusComposer()}
+            title={t('New spec — describe it on Home', 'Nuevo spec — describilo en Home')}
+          >
             <Plus size={13} />
           </SidebarButton>
         }
       />
       <div className="flex-1 overflow-y-auto py-2">
         {!root ? (
-          <SidebarEmpty title="No workspace" description="Open a folder to begin." />
+          <SidebarEmpty
+            title={t('No folder open', 'No hay carpeta abierta')}
+            description={t('Open a folder to see its specs.', 'Abrí una carpeta para ver sus specs.')}
+            action={
+              <button
+                onClick={pickWorkspace}
+                className="text-xs px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90"
+              >
+                {t('Open folder', 'Abrir carpeta')}
+              </button>
+            }
+          />
         ) : specs.length === 0 ? (
           <SidebarEmpty
-            title="No specs yet"
-            description="Describe what to build on Home and it lands here."
+            title={t('No specs yet', 'Todavía no hay specs')}
+            description={t(
+              'Describe what to build on Home and it lands here.',
+              'Describí qué construir en Home y aparece acá.'
+            )}
+            action={
+              <button
+                onClick={() => focusComposer()}
+                className="text-xs px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90"
+              >
+                {t('New spec', 'Nuevo spec')}
+              </button>
+            }
           />
         ) : (
           <>
@@ -98,7 +126,11 @@ export function SpecsSideView() {
                     )}
                     <span className="flex-1">{label}</span>
                     <span className="font-normal text-[11.5px]">
-                      {list.length === 0 ? 'empty' : running && !waiting ? 'running' : list.length}
+                      {list.length === 0
+                        ? t('empty', 'vacío')
+                        : running && !waiting
+                          ? t('running', 'corriendo')
+                          : list.length}
                     </span>
                   </div>
                   {list.map(row)}
@@ -113,7 +145,7 @@ export function SpecsSideView() {
                   className="w-full flex items-center gap-1.5 px-2 py-1.5 text-[12px] font-semibold text-faint hover:text-ink-100"
                 >
                   {doneOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <span className="flex-1 text-left">Shipped</span>
+                  <span className="flex-1 text-left">{t('Shipped', 'Entregado')}</span>
                   <span className="font-normal text-[11.5px]">{done.length}</span>
                 </button>
                 {doneOpen && done.map(row)}

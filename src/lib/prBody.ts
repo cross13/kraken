@@ -18,7 +18,8 @@ import { extractCriteria } from './specTrace';
 const MAX_FILES = 30;
 const MAX_COMMITS = 20;
 
-export function prTitle(meta: SpecMeta): string {
+export function prTitle(meta: SpecMeta | null | undefined, branch?: string | null): string {
+  if (!meta) return branch ?? '';
   return `${meta.kind === 'feature' ? 'feat' : 'fix'}: ${meta.name}`;
 }
 
@@ -67,9 +68,10 @@ function criteriaChecklist(requirementsMd: string): string {
 }
 
 export interface PrBodyInput {
-  meta: SpecMeta;
+  /** null when the PR is opened outside a spec (the Repository panel) */
+  meta: SpecMeta | null;
   /** the spec directory, relative to the workspace root */
-  specRel: string;
+  specRel?: string;
   branch: BranchSummary;
   /** the AI-written paragraph; the rest of the body is derived */
   overview: string;
@@ -90,9 +92,11 @@ export function buildPrBody({
       : 'no committed changes';
   const range = branch.base ? `\`${branch.base}\` → \`${branch.branch}\`` : `\`${branch.branch}\``;
 
+  const opening =
+    overview.trim() || (meta ? `Completes the ${meta.kind} spec **${meta.name}**.` : '');
+
   return [
-    overview.trim() || `Completes the ${meta.kind} spec **${meta.name}**.`,
-    '',
+    ...(opening ? [opening, ''] : []),
     '## What’s in this branch',
     '',
     `${range} — ${branch.commits.length} commit${branch.commits.length === 1 ? '' : 's'}, ${churn}.`,
@@ -101,10 +105,9 @@ export function buildPrBody({
     '',
     fileTable(branch.files),
     criteriaChecklist(requirementsMd ?? ''),
-    '',
-    '---',
-    '',
-    `Spec: \`${specRel}\` — planned and built with Octo.`,
+    ...(meta && specRel
+      ? ['', '---', '', `Spec: \`${specRel}\` — planned and built with Octo.`]
+      : []),
   ].join('\n');
 }
 

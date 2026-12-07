@@ -1,41 +1,32 @@
 import { useEffect, useState } from 'react';
-import {
-  Search,
-  GitBranch,
-  Cpu,
-  Terminal,
-  Cloud,
-  Check,
-  Contrast,
-  MessageSquare,
-  MonitorSmartphone,
-  CircleHelp,
-} from 'lucide-react';
+import { Search, Cpu, Terminal, Cloud, Check, MessageSquare, CircleHelp, FolderOpen } from 'lucide-react';
 import { useUi } from '../stores/ui';
 import { useWorkspace } from '../stores/workspace';
 import { useOrchestrator } from '../stores/orchestrator';
-import { useTheme, THEME_LABEL } from '../stores/theme';
 import { CommandPalette } from './CommandPalette';
 import { cn } from '../lib/cn';
+import { isMod } from '../lib/shortcut';
+import { useT } from '../lib/i18n';
 import { GUIDES, currentGoto, guidesFor } from '../lib/guides';
 
 /**
- * The title bar — part of the dark app frame. A centered project pill opens
- * the ⌘K palette (Kiro-style); the right side keeps the compact status
- * controls: the single live-runs pill, branch (repo drawer), model/backend
- * (Settings), the guides for this screen, theme, and the Assistant toggle.
+ * The title bar — part of the dark app frame. The folder's name, then a search
+ * field that opens the ⌘K palette; on the right only what is said in words: the
+ * live-runs pill (opens the panel on Runs), the model in use (opens Settings),
+ * Guides for this screen, and the Assistant toggle. The branch lives in the
+ * status bar, and the theme and the Travel Display are ⌘K commands.
  */
 export function CommandBar() {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
-  const openActivity = useUi((s) => s.openActivity);
+  const openPanel = useUi((s) => s.openPanel);
   const openLibrary = useUi((s) => s.openLibrary);
   const openOverlay = useUi((s) => s.openOverlay);
+  const closeOverlay = useUi((s) => s.closeOverlay);
   const toggleAssistant = useUi((s) => s.toggleAssistant);
   const assistantOpen = useUi((s) => s.assistantOpen);
-  const overlay = useUi((s) => s.overlay);
-  const theme = useTheme((s) => s.theme);
-  const cycleTheme = useTheme((s) => s.cycleTheme);
+  const guideOpen = useUi((s) => s.overlay?.kind === 'guide');
 
   const running = useOrchestrator(
     (s) =>
@@ -43,8 +34,6 @@ export function CommandBar() {
   );
 
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [wideOpen, setWideOpen] = useState(false);
-  const [branch, setBranch] = useState<string | null>(null);
   const [model, setModel] = useState('');
   const [backend, setBackend] = useState<'cli' | 'api'>('cli');
   const [cliFound, setCliFound] = useState(false);
@@ -53,7 +42,7 @@ export function CommandBar() {
   // ⌘K / Ctrl-K opens the palette from anywhere.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (isMod(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((o) => !o);
       }
@@ -69,36 +58,26 @@ export function CommandBar() {
     window.octo.cli.detect().then((s) => setCliFound(s.found));
   }, []);
 
-  // Reflect whether the Travel Display (wide second window) is currently open.
-  useEffect(() => {
-    window.octo.win.isWideOpen().then(setWideOpen);
-    return window.octo.win.onWideState((s) => setWideOpen(s.open));
-  }, []);
-
-  useEffect(() => {
-    if (!root) {
-      setBranch(null);
-      return;
-    }
-    const read = () =>
-      window.octo.git
-        .status(root)
-        .then((s) => setBranch(s.isRepo ? s.branch : null))
-        .catch(() => setBranch(null));
-    read();
-    const t = setInterval(read, 5000);
-    return () => clearInterval(t);
-  }, [root]);
-
-  // The `?` opens the guide about the screen on display, or the first-hour path
-  // when nothing is written about this one.
-  const openHelp = () => {
+  // Guides opens the one about the screen on display, or the first-hour path
+  // when nothing is written about this one. The guide stays beside the screen,
+  // so the same button is also how you put it away.
+  const toggleHelp = () => {
+    if (guideOpen) return closeOverlay();
     const lang = useUi.getState().guideLang;
     const g = guidesFor(currentGoto(), lang)[0] ?? GUIDES.byLang[lang][0];
     if (g) openOverlay({ kind: 'guide', id: g.id });
   };
 
-  const workspaceName = root ? root.split('/').filter(Boolean).pop() : null;
+  const folderName = root ? root.split('/').filter(Boolean).pop() : null;
+  const backendOk = backend === 'cli' ? cliFound : hasKey;
+  const backendWords =
+    backend === 'cli'
+      ? cliFound
+        ? t('through your local Claude CLI', 'a través de tu Claude CLI local')
+        : t('local Claude CLI not found', 'no se encontró el Claude CLI local')
+      : hasKey
+        ? t('through the Anthropic API', 'a través de la API de Anthropic')
+        : t('Anthropic API key missing', 'falta la API key de Anthropic');
 
   return (
     <>
@@ -106,81 +85,85 @@ export function CommandBar() {
         {/* left: room for the macOS traffic lights */}
         <div className="w-20 shrink-0" />
 
-        {/* centered project pill — the ⌘K front door */}
-        <div className="absolute left-1/2 -translate-x-1/2 titlebar-nodrag">
+        {/* centre: which folder, then the ⌘K front door */}
+        <div className="absolute left-1/2 -translate-x-1/2 titlebar-nodrag flex items-center gap-3">
+          {folderName ? (
+            <span title={root ?? undefined} className="max-w-[18vw] truncate text-[13px] font-medium text-ink-100">
+              {folderName}
+            </span>
+          ) : (
+            <button
+              onClick={pickWorkspace}
+              className="flex items-center gap-1.5 h-[34px] px-3 rounded-[10px] bg-ink-50/[0.08] ring-1 ring-ink-50/[0.08] text-[13px] font-medium text-ink-50 hover:bg-ink-50/[0.12] transition"
+            >
+              <FolderOpen size={14} />
+              {t('Open folder', 'Abrir carpeta')}
+            </button>
+          )}
           <button
-            onClick={() => (workspaceName ? setPaletteOpen(true) : pickWorkspace())}
-            title={root ? `${root}\n⌘K — jump to a spec or run a command` : 'Open a project'}
-            className="flex items-center justify-center gap-2 w-[380px] max-w-[44vw] h-[34px] rounded-[10px] bg-ink-50/[0.05] ring-1 ring-ink-50/[0.05] text-[13px] text-dim hover:bg-ink-50/[0.08] hover:text-ink-100 transition"
+            onClick={() => setPaletteOpen(true)}
+            title={t(
+              'Search specs, screens, commands and guides (⌘K)',
+              'Buscá specs, pantallas, comandos y guías (⌘K)'
+            )}
+            className="flex items-center gap-2 w-[340px] max-w-[36vw] h-[34px] px-3 rounded-[10px] bg-ink-50/[0.05] ring-1 ring-ink-50/[0.05] text-[13px] text-dim hover:bg-ink-50/[0.08] hover:text-ink-100 transition"
           >
-            <Search size={13} className="text-faint" />
-            <span className="truncate">{workspaceName ?? 'Open a project…'}</span>
+            <Search size={13} className="text-faint shrink-0" />
+            <span className="flex-1 truncate text-left">{t('Search or jump to…', 'Buscar o ir a…')}</span>
+            <kbd className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-ink-50/[0.07] text-faint shrink-0">⌘K</kbd>
           </button>
         </div>
 
         <div className="flex-1" />
 
-        {/* right: compact status controls */}
+        {/* right: status and the two panels you call up */}
         <div className="titlebar-nodrag flex items-center gap-1.5">
           {running > 0 && (
             <button
-              onClick={() => openActivity('runs')}
-              title="Open Activity"
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-[11.5px] bg-accent/10 text-accent transition"
+              onClick={() => openPanel('runs')}
+              title={t('Open the panel on Runs (⌘⇧J)', 'Abrir el panel en Runs (⌘⇧J)')}
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] bg-accent/10 text-accent transition"
             >
               <span className="w-[7px] h-[7px] rounded-full bg-accent animate-pulse-dot" />
-              {running}
-            </button>
-          )}
-          {branch && (
-            <button
-              onClick={() => openOverlay({ kind: 'repo' })}
-              title={`${branch} — open the repository panel`}
-              className="flex items-center gap-1.5 font-mono text-[11.5px] text-faint hover:text-ink-100 px-2 py-1.5 rounded-lg hover:bg-ink-50/[0.06] transition max-w-[180px]"
-            >
-              <GitBranch size={12} className="shrink-0" />
-              <span className="truncate">{branch}</span>
+              <span className="tabular-nums">
+                {running} {t('running', 'corriendo')}
+              </span>
             </button>
           )}
           <button
             onClick={() => openLibrary('settings')}
-            title="Open Settings"
+            title={`${t('Model', 'Modelo')}: ${model || 'claude'}, ${backendWords}. ${t(
+              'Click to change it in Settings.',
+              'Hacé clic para cambiarlo en Settings.'
+            )}`}
             className="flex items-center gap-1.5 font-mono text-[11.5px] text-faint hover:text-ink-100 px-2 py-1.5 rounded-lg hover:bg-ink-50/[0.06] transition"
           >
             <Cpu size={12} />
             <span className="max-w-[120px] truncate">{model || 'claude'}</span>
             {backend === 'cli' ? (
-              <Terminal size={11} className={cliFound ? 'text-good' : 'text-warn'} />
+              <Terminal size={11} className={backendOk ? 'text-good' : 'text-warn'} />
             ) : hasKey ? (
               <Check size={11} className="text-good" />
             ) : (
               <Cloud size={11} className="text-warn" />
             )}
           </button>
-          <IconButton
-            active={wideOpen}
-            onClick={() => window.octo.win.toggleWide()}
-            title="Travel Display — a wide run monitor for a second screen"
+          <LabelButton
+            active={guideOpen}
+            onClick={toggleHelp}
+            title={t('The guide for this screen', 'La guía de esta pantalla')}
+            label={t('Guides', 'Guías')}
           >
-            <MonitorSmartphone size={15} />
-          </IconButton>
-          <IconButton
-            active={overlay?.kind === 'guide'}
-            onClick={openHelp}
-            title="Guides for this screen"
-          >
-            <CircleHelp size={15} />
-          </IconButton>
-          <IconButton onClick={cycleTheme} title={`Theme: ${THEME_LABEL[theme]}`}>
-            <Contrast size={15} />
-          </IconButton>
-          <IconButton
+            <CircleHelp size={14} />
+          </LabelButton>
+          <LabelButton
             active={assistantOpen}
             onClick={toggleAssistant}
-            title="Toggle the Assistant (⌘J)"
+            title={t('Show or hide the Assistant (⌘J)', 'Mostrar u ocultar el Assistant (⌘J)')}
+            label="Assistant"
           >
-            <MessageSquare size={15} />
-          </IconButton>
+            <MessageSquare size={14} />
+          </LabelButton>
         </div>
       </header>
 
@@ -189,13 +172,15 @@ export function CommandBar() {
   );
 }
 
-function IconButton({
+function LabelButton({
   children,
+  label,
   active,
   onClick,
   title,
 }: {
   children: React.ReactNode;
+  label: string;
   active?: boolean;
   onClick?: () => void;
   title?: string;
@@ -204,12 +189,14 @@ function IconButton({
     <button
       onClick={onClick}
       title={title}
+      aria-pressed={active}
       className={cn(
-        'w-8 h-8 grid place-items-center rounded-lg transition',
+        'flex items-center gap-1.5 h-8 px-2 rounded-lg text-[12px] transition',
         active ? 'text-accent bg-accent/12' : 'text-faint hover:text-ink-100 hover:bg-ink-50/[0.06]'
       )}
     >
       {children}
+      {label}
     </button>
   );
 }

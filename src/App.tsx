@@ -1,3 +1,4 @@
+import { isEditable, isMod } from './lib/shortcut';
 import { useEffect } from 'react';
 import { CommandBar } from './components/CommandBar';
 import { ActivityBar } from './components/shell/ActivityBar';
@@ -66,37 +67,42 @@ export default function App() {
     });
   }, [restoreLast]);
 
-  // Global shortcuts: ⌘J assistant, ⌘⇧J runs panel, ⌘⇧E explorer, ⌘⇧F search, ⌘W closes
+  // Global shortcuts: ⌘J assistant, ⌘⇧J the panel (opens on Runs), ⌘⇧E explorer, ⌘⇧F search, ⌘W closes
   // the editor tab, esc closes the overlay.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+      if (isMod(e) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         if (e.shiftKey) togglePanel();
         else toggleAssistant();
       }
       // ⌘W closes the tab on screen — and only then swallows the key, so with
       // no tab open it keeps its native meaning.
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'w') {
+      if (isMod(e) && !e.shiftKey && e.key.toLowerCase() === 'w') {
         const { activeTabId: id, closeTab } = useUi.getState();
         if (id) {
           e.preventDefault();
           closeTab(id);
         }
       }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+      if (isMod(e) && e.shiftKey && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         toggleExplorer();
       }
       // ⌘⇧F always lands in the search box, whatever the side bar was showing.
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      if (isMod(e) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        const ui = useUi.getState();
-        if (!(ui.sideOpen && ui.sideView === 'search')) ui.showSide('search');
+        useUi.getState().openSide('search');
         window.dispatchEvent(new Event('octo:focus-search'));
       }
       // Quick Start and Zen own Escape themselves, on the capture phase.
-      if (e.key === 'Escape') closeOverlay();
+      // Innermost first: Escape pressed while typing leaves the field (a
+      // half-written hook, a branch name) instead of throwing away the whole
+      // overlay under it; a second Escape closes the overlay.
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (isEditable(e.target)) (e.target as HTMLElement).blur();
+        else closeOverlay();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -151,7 +157,7 @@ export default function App() {
   }, []);
 
   // Register every hook agent run in the orchestrator store so it shows up in
-  // Activity and can be cancelled there. Hook runs are fired from the main
+  // the panel's Runs tab and can be cancelled there. Hook runs are fired from the main
   // process, so this global listener is the only place they get registered on
   // the renderer side.
   useEffect(() => {

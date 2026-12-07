@@ -11,15 +11,44 @@ import {
 } from '../../lib/codeReview';
 import { FindingsList, countsLabel } from './FindingsList';
 import { cn } from '../../lib/cn';
-import type { CodeReview, SpecMeta } from '../../../electron/shared/types';
+import { useT } from '../../lib/i18n';
+import type { CodeReview, ReviewSeverity, SpecMeta } from '../../../electron/shared/types';
+
+/** What the Ship stepper needs to write the review step's one-line result. */
+export interface ReviewStepState {
+  /** a review exists (finished, saved) */
+  reviewed: boolean;
+  /** commits landed after it */
+  stale: boolean;
+  running: boolean;
+  counts: Record<ReviewSeverity, number> | null;
+}
 
 /**
- * Review changes — the step between Commit and Create PR. Reviews the branch's
- * committed diff against its base (the same range the PR will show), writes the
- * result to the spec's `review.md` and stamps `SpecMeta.review` with HEAD so a
- * later commit marks it stale. Advisory: it never blocks the PR.
+ * Code review — the optional step between Commit and Pull request. Reviews the
+ * branch's committed diff against its base (the same range the PR will show),
+ * writes the result to the spec's `review.md` and stamps `SpecMeta.review` with
+ * HEAD so a later commit marks it stale. Advisory: it never blocks the PR.
  */
-export function CodeReviewPanel({ meta, specRel }: { meta: SpecMeta; specRel: string }) {
+export function CodeReviewPanel({
+  meta,
+  specRel,
+  bare = false,
+  primary = false,
+  refreshKey,
+  onState,
+}: {
+  meta: SpecMeta;
+  specRel: string;
+  /** no card and no heading — the caller (a Ship step) already frames it */
+  bare?: boolean;
+  /** filled action — only where the review is the one thing left to do */
+  primary?: boolean;
+  /** re-read HEAD when this changes, so a new commit shows as stale at once */
+  refreshKey?: unknown;
+  onState?: (s: ReviewStepState) => void;
+}) {
+  const t = useT();
   const root = useWorkspace((s) => s.root)!;
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const [review, setReview] = useState<CodeReview | null>(null);
@@ -31,22 +60,42 @@ export function CodeReviewPanel({ meta, specRel }: { meta: SpecMeta; specRel: st
 
   useEffect(() => {
     let alive = true;
-    window.octo.specs.readReview(root, meta.id).then((md) => {
-      if (!alive || !md) return;
-      setReview(parseReview(md, `branch:${meta.branch ?? ''}`));
-      setReviewedHead(reviewHeadFromMarkdown(md));
-    });
-    window.octo.git.branchDiff({ cwd: root }).then((d) => alive && setHead(d.head));
+    window.octo.specs
+      .readReview(root, meta.id)
+      .then((md) => {
+        if (!alive || !md) return;
+        setReview(parseReview(md, `branch:${meta.branch ?? ''}`));
+        setReviewedHead(reviewHeadFromMarkdown(md));
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
   }, [root, meta.id, meta.branch]);
 
+  useEffect(() => {
+    let alive = true;
+    window.octo.git
+      .branchDiff({ cwd: root })
+      .then((d) => alive && setHead(d.head))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [root, meta.branch, refreshKey]);
+
   const start = async () => {
     setError(null);
     const diff = await window.octo.git.branchDiff({ cwd: root });
-    if (!diff.ok) return setError(diff.error ?? 'Could not read the branch diff.');
-    if (!diff.patch.trim()) return setError(`Nothing committed on this branch yet against ${diff.base}.`);
+    if (!diff.ok)
+      return setError(diff.error ?? t('Could not read the branch diff.', 'No se pudo leer el diff del branch.'));
+    if (!diff.patch.trim())
+      return setError(
+        t(
+          `Nothing committed on this branch yet against ${diff.base}.`,
+          `Todavía no hay nada commiteado en este branch contra ${diff.base}.`
+        )
+      );
     setHead(diff.head);
     setLive('');
     const run = runReview({
@@ -59,7 +108,13 @@ export function CodeReviewPanel({ meta, specRel }: { meta: SpecMeta; specRel: st
     setRunning(run.requestId);
     const result = await run.done;
     setRunning(null);
-    if (!result) return setError('The review did not finish — see Activity › History.');
+    if (!result)
+      return setError(
+        t(
+          'The review did not finish — see History in the panel (⌘⇧J).',
+          'El review no terminó — mirá History en el panel (⌘⇧J).'
+        )
+      );
     setReview(result);
     setReviewedHead(diff.head);
     await window.octo.specs.saveReview({
@@ -74,49 +129,53 @@ export function CodeReviewPanel({ meta, specRel }: { meta: SpecMeta; specRel: st
   const stale = !!review && !!head && !!reviewedHead && head !== reviewedHead;
   const counts = review ? reviewCounts(review.findings) : null;
 
-  return (
-    <div className="rounded-xl bg-card p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <FileSearch size={13} className="text-dim" />
-        <h3 className="text-[11px] uppercase tracking-wider text-ink-400 font-semibold">Code review</h3>
-        {counts && (
-          <span className={cn('text-[11px]', counts.blocker ? 'text-bad' : 'text-dim')}>{countsLabel(counts)}</span>
-        )}
-        {stale && (
-          <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] font-semibold text-warn">
-            stale — new commits since
-          </span>
-        )}
-        <div className="ml-auto flex gap-2">
-          {running ? (
-            <button
-              type="button"
-              onClick={() => void window.octo.claude.cancel(running)}
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] text-dim hover:text-ink-50"
-            >
-              <Loader2 size={12} className="animate-spin" /> Reviewing… stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={start}
-              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-2.5 py-1 text-[12px] font-medium text-accent-fg hover:opacity-90"
-            >
-              <FileSearch size={12} /> {review ? 'Re-review' : 'Review changes'}
-            </button>
-          )}
-        </div>
-      </div>
+  const isRunning = !!running;
+  const reviewed = !!review;
+  const countsKey = counts ? JSON.stringify(counts) : '';
+  useEffect(() => {
+    onState?.({ reviewed, stale, running: isRunning, counts });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewed, stale, isRunning, countsKey]);
 
+  const action = running ? (
+    <button
+      type="button"
+      onClick={() => void window.octo.claude.cancel(running)}
+      className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] text-dim hover:text-ink-50"
+    >
+      <Loader2 size={12} className="animate-spin" /> {t('Reviewing… stop', 'Revisando… detener')}
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={start}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition',
+        primary ? 'bg-accent text-accent-fg hover:opacity-90' : 'bg-elev text-ink-100 hover:bg-line'
+      )}
+    >
+      <FileSearch size={12} />{' '}
+      {review ? t('Review again', 'Revisar de nuevo') : t('Review changes', 'Revisar cambios')}
+    </button>
+  );
+
+  const staleTag = stale && (
+    <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] font-semibold text-warn">
+      {t('stale — new commits since', 'desactualizado — hay commits nuevos')}
+    </span>
+  );
+
+  const content = (
+    <>
       {error && (
-        <p className="flex items-center gap-1.5 text-[12px] text-bad">
+        <p role="alert" className="flex items-center gap-1.5 text-[12px] text-bad">
           <AlertCircle size={12} /> {error}
         </p>
       )}
 
       {running && (
         <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-raised p-2 font-mono text-[11px] text-dim">
-          {live || 'Reading the diff…'}
+          {live || t('Reading the diff…', 'Leyendo el diff…')}
         </pre>
       )}
 
@@ -128,11 +187,40 @@ export function CodeReviewPanel({ meta, specRel }: { meta: SpecMeta; specRel: st
       )}
 
       {!running && !review && !error && (
-        <p className="text-[12px] text-dim">
-          Reviews the committed diff of this branch against its base — the same range the PR will show — and
-          checks it against the spec's criteria. Read-only; fixes are one click per finding.
+        <p className="text-[12px] text-dim leading-relaxed">
+          {t(
+            "Reviews the committed diff of this branch against its base — the same range the PR will show — and checks it against the spec's criteria. Read-only; fixes are one click per finding.",
+            'Revisa el diff commiteado de este branch contra su base — el mismo rango que va a mostrar el PR — y lo contrasta con los criterios del spec. Solo lectura; cada hallazgo se arregla con un clic.'
+          )}
         </p>
       )}
+    </>
+  );
+
+  if (bare) {
+    return (
+      <div className="space-y-3">
+        {content}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {action}
+          {staleTag}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl bg-card p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <FileSearch size={13} className="text-dim" />
+        <h3 className="text-[11px] uppercase tracking-wider text-ink-400 font-semibold">Code review</h3>
+        {counts && (
+          <span className={cn('text-[11px]', counts.blocker ? 'text-bad' : 'text-dim')}>{countsLabel(counts)}</span>
+        )}
+        {staleTag}
+        <div className="ml-auto flex gap-2">{action}</div>
+      </div>
+      {content}
     </div>
   );
 }

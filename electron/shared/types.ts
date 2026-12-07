@@ -764,6 +764,8 @@ export interface FinishedRun {
   taskId?: string;
   wave?: string;
   status: 'done' | 'error' | 'cancelled';
+  /** The failure's own words, when `status` is `error` — what a task card shows. */
+  error?: string;
   startedAt?: number;
   endedAt: number;
   // ----- routing/audit, carried through from ActiveRun -----

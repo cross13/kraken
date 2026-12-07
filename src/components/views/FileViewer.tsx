@@ -7,6 +7,7 @@ import { highlight, ensureLanguage, isLanguageReady, isInstallable } from '../..
 import { BUILTIN_THEMES, findBuiltin, themeToCssVars } from '../../lib/syntaxThemes';
 import { useTheme } from '../../stores/theme';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import { Markdown } from '../Markdown';
 import { markdownHeadings } from '../shell/MarkdownOutline';
 import { useWorkspace } from '../../stores/workspace';
@@ -18,10 +19,10 @@ import { useGit } from '../../stores/git';
  * *why* it renders the way it does.
  */
 type MdMode = 'code' | 'split' | 'preview';
-const MD_MODES: { id: MdMode; label: string }[] = [
-  { id: 'code', label: 'Code' },
-  { id: 'split', label: 'Split' },
-  { id: 'preview', label: 'Preview' },
+const MD_MODES: { id: MdMode; en: string; es: string }[] = [
+  { id: 'code', en: 'Code', es: 'Código' },
+  { id: 'split', en: 'Split', es: 'Dividido' },
+  { id: 'preview', en: 'Preview', es: 'Vista previa' },
 ];
 
 function loadMdMode(): MdMode {
@@ -48,11 +49,14 @@ export function FileViewer({
   line?: number;
   lineNonce?: number;
 }) {
+  const t = useT();
   const codeScroll = useRef<HTMLDivElement>(null);
   const previewScroll = useRef<HTMLDivElement>(null);
   const [mark, setMark] = useState<{ top: number; height: number } | null>(null);
   const [content, setContent] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  // Bumped by Retry: a failed read must not leave the tab a dead end.
+  const [attempt, setAttempt] = useState(0);
   const [highlighted, setHighlighted] = useState<string | null>(null);
 
   const config = useSyntax((s) => s.config);
@@ -92,7 +96,7 @@ export function FileViewer({
       .read(path)
       .then(setContent)
       .catch((e) => setError(String(e)));
-  }, [path, stamp]);
+  }, [path, stamp, attempt]);
 
   // Resolve highlighting — load an installed grammar on demand, else plain text.
   useEffect(() => {
@@ -162,7 +166,19 @@ export function FileViewer({
   );
   const customNames = Object.keys(config.customThemes);
 
-  if (error) return <div className="p-6 text-sm text-bad">{error}</div>;
+  if (error)
+    return (
+      <div className="p-6 space-y-3">
+        <p className="text-sm text-ink-100">{t('This file could not be read.', 'No se pudo leer este archivo.')}</p>
+        <p className="text-[12px] text-bad font-mono break-words">{error}</p>
+        <button
+          onClick={() => setAttempt((n) => n + 1)}
+          className="h-7 px-3 rounded-lg bg-elev text-[12px] text-ink-50 hover:opacity-80"
+        >
+          {t('Retry', 'Reintentar')}
+        </button>
+      </div>
+    );
 
   return (
     <div className="h-full flex flex-col bg-ink-950">
@@ -178,7 +194,7 @@ export function FileViewer({
         )}
         <div className="flex items-center gap-1 shrink-0">
           {isMarkdown && (
-            <div role="group" aria-label="Markdown view" className="flex p-0.5 rounded-lg bg-elev">
+            <div role="group" aria-label={t('Markdown view', 'Vista de markdown')} className="flex p-0.5 rounded-lg bg-elev">
               {MD_MODES.map((m) => (
                 <button
                   key={m.id}
@@ -191,7 +207,7 @@ export function FileViewer({
                       : 'text-dim hover:text-ink-50'
                   )}
                 >
-                  {m.label}
+                  {t(m.en, m.es)}
                 </button>
               ))}
             </div>
@@ -199,10 +215,10 @@ export function FileViewer({
           {rel && change && (
             <button
               onClick={() => openDiff(rel)}
-              title="Open this file's diff against HEAD"
+              title={t("Open this file's diff against HEAD", 'Abrir el diff de este archivo contra HEAD')}
               className="flex items-center gap-1.5 h-7 px-2 rounded-lg bg-elev text-[12px] text-dim hover:text-ink-50"
             >
-              <GitCompare size={13} /> Changes
+              <GitCompare size={13} /> Diff
             </button>
           )}
           <div className="flex items-center gap-1 px-2 h-7 rounded-lg bg-elev">
@@ -211,15 +227,16 @@ export function FileViewer({
               value={config.theme}
               onChange={(e) => setTheme(e.target.value)}
               className="bg-transparent text-[11.5px] text-ink-100 outline-none cursor-pointer"
-              title="Syntax color theme"
+              title={t('Syntax color theme', 'Tema de colores de sintaxis')}
+              aria-label={t('Syntax color theme', 'Tema de colores de sintaxis')}
             >
-              {BUILTIN_THEMES.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
+              {BUILTIN_THEMES.map((th) => (
+                <option key={th.id} value={th.id}>
+                  {th.label}
                 </option>
               ))}
               {customNames.length > 0 && (
-                <optgroup label="Custom">
+                <optgroup label={t('Custom', 'Propios')}>
                   {customNames.map((n) => (
                     <option key={n} value={n}>
                       {n}
@@ -232,17 +249,17 @@ export function FileViewer({
           <ToolbarToggle
             active={config.lineNumbers}
             onClick={() => setLineNumbers(!config.lineNumbers)}
-            title="Line numbers"
+            title={t('Line numbers', 'Números de línea')}
           >
             <Hash size={13} />
           </ToolbarToggle>
-          <ToolbarToggle active={config.wrap} onClick={() => setWrap(!config.wrap)} title="Wrap lines">
+          <ToolbarToggle active={config.wrap} onClick={() => setWrap(!config.wrap)} title={t('Wrap lines', 'Ajustar líneas')}>
             <WrapText size={13} />
           </ToolbarToggle>
           <ToolbarToggle
             active={false}
             onClick={() => openLibrary('appearance')}
-            title="Syntax settings — themes & languages"
+            title={t('Syntax settings — themes & languages', 'Ajustes de sintaxis — temas y lenguajes')}
           >
             <Sparkles size={13} />
           </ToolbarToggle>
@@ -254,20 +271,21 @@ export function FileViewer({
         <div className="flex items-center gap-2.5 px-4 py-2 bg-accent/[0.07] border-b border-ink-800/60 shrink-0">
           <Download size={13} className="text-accent shrink-0" />
           <span className="text-[12px] text-dim flex-1">
-            <span className="text-ink-100 font-medium">{lang!.label}</span> highlighting isn't
-            installed yet.
+            {t('Highlighting for', 'El resaltado de')}{' '}
+            <span className="text-ink-100 font-medium">{lang!.label}</span>{' '}
+            {t("isn't installed yet.", 'todavía no está instalado.')}
           </span>
           <button
             onClick={() => installLanguage(lang!.id)}
             className="text-[11.5px] font-medium px-2.5 h-7 rounded-lg bg-accent text-accent-fg hover:opacity-90 shrink-0"
           >
-            Install {lang!.label}
+            {t(`Install ${lang!.label}`, `Instalar ${lang!.label}`)}
           </button>
         </div>
       )}
       {tooBig && (
         <div className="px-4 py-1.5 text-[11px] text-faint bg-ink-900/60 border-b border-ink-800/60 shrink-0">
-          Large file — highlighting disabled.
+          {t('Large file — highlighting disabled.', 'Archivo grande — resaltado desactivado.')}
         </div>
       )}
 
@@ -330,6 +348,8 @@ function ToolbarToggle({
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
+      aria-pressed={active}
       className={cn(
         'w-7 h-7 grid place-items-center rounded-lg transition',
         active ? 'bg-accent/15 text-accent' : 'bg-elev text-dim hover:text-ink-50'

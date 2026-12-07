@@ -1,37 +1,58 @@
+import { openQuickStart } from '../stores/quickStartDock';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import {
   Search,
   FileCode2,
+  FileText,
   Bug,
-  Folder,
+  Files,
+  FolderOpen,
   Sparkles,
   Bot,
   Compass,
   Zap,
   GitBranch,
   SquareTerminal,
-  Network,
-  History,
-  BarChart3,
   Settings,
   Plus,
   Palette,
   Home,
   LibraryBig,
+  ListChecks,
   Route,
   CornerDownLeft,
   MessageSquare,
   MonitorSmartphone,
   GraduationCap,
   Maximize2,
-  FileSearch,
   BookOpen,
-  Activity,
+  Rocket,
+  Contrast,
+  Ticket,
+  PanelBottom,
+  type LucideIcon,
 } from 'lucide-react';
 import { useWorkspace } from '../stores/workspace';
-import { useUi, stageForPhase, type LibrarySection, type ActivityTab } from '../stores/ui';
+import {
+  useUi,
+  stageForPhase,
+  ACTIVITY_VIEWS,
+  ACTIVITY_LABEL,
+  PANEL_TABS,
+  PANEL_LABEL,
+  LIBRARY_SECTIONS,
+  LIBRARY_LABEL,
+  SIDE_LABEL,
+  SURFACE_LABEL,
+  type LibrarySection,
+  type SideView,
+} from '../stores/ui';
+import { useTheme, THEME_ORDER, THEME_LABEL } from '../stores/theme';
+import { ACTIVITY_ICON } from './views/ActivitySurface';
+import { PANEL_ICON } from './shell/BottomPanel';
 import { cn } from '../lib/cn';
-import { GUIDES } from '../lib/guides';
+import { useT } from '../lib/i18n';
+import { GUIDES, currentGoto, guidesFor } from '../lib/guides';
 import { AREA_LABELS } from '../../guides/guides';
 
 interface Item {
@@ -43,48 +64,56 @@ interface Item {
   run: () => void;
 }
 
-const LIBRARY_DESTS: { section: LibrarySection; label: string; icon: React.ReactNode }[] = [
-  { section: 'agents', label: 'Agents', icon: <Bot size={15} /> },
-  { section: 'skills', label: 'Skills', icon: <Sparkles size={15} /> },
-  { section: 'hooks', label: 'Hooks', icon: <Zap size={15} /> },
-  { section: 'steering', label: 'Steering', icon: <Compass size={15} /> },
-  { section: 'routing', label: 'Routing', icon: <Route size={15} /> },
-  { section: 'appearance', label: 'Appearance', icon: <Palette size={15} /> },
-  { section: 'settings', label: 'Settings', icon: <Settings size={15} /> },
-];
+// Destinations are generated from the arrays the surfaces render from
+// (`ACTIVITY_VIEWS`, `PANEL_TABS`, `LIBRARY_SECTIONS` in the ui store), so a
+// tab added to a surface shows up here without anyone remembering to list it.
+// Only the icons are local where the surface is not ours to import from.
+const LIBRARY_ICON: Record<LibrarySection, LucideIcon> = {
+  agents: Bot,
+  skills: Sparkles,
+  hooks: Zap,
+  steering: Compass,
+  routing: Route,
+  tickets: Ticket,
+  appearance: Palette,
+  settings: Settings,
+};
 
-const ACTIVITY_DESTS: { tab: ActivityTab; label: string; icon: React.ReactNode }[] = [
-  { tab: 'runs', label: 'Activity — live runs', icon: <Network size={15} /> },
-  { tab: 'history', label: 'Activity — history', icon: <History size={15} /> },
-  { tab: 'specs', label: 'Activity — spec analytics', icon: <BarChart3 size={15} /> },
-  { tab: 'reviews', label: 'Activity — review a pull request', icon: <FileSearch size={15} /> },
-  { tab: 'terminals', label: 'Activity — terminals', icon: <SquareTerminal size={15} /> },
+const SIDE_VIEWS: { view: SideView; Icon: LucideIcon; hint?: string }[] = [
+  { view: 'explorer', Icon: Files, hint: '⌘⇧E' },
+  { view: 'search', Icon: Search, hint: '⌘⇧F' },
+  { view: 'changes', Icon: GitBranch },
+  { view: 'specs', Icon: ListChecks },
 ];
 
 export function CommandPalette({ onClose }: { onClose: () => void }) {
+  const t = useT();
   const specs = useWorkspace((s) => s.specs);
-  const openSpec = useUi((s) => s.openSpec);
-  const setSurface = useUi((s) => s.setSurface);
-  const openLibrary = useUi((s) => s.openLibrary);
-  const openActivity = useUi((s) => s.openActivity);
-  const openOverlay = useUi((s) => s.openOverlay);
-  const focusComposer = useUi((s) => s.focusComposer);
-  const toggleAssistant = useUi((s) => s.toggleAssistant);
-  const toggleExplorer = useUi((s) => s.toggleExplorer);
-  const addTerminal = useUi((s) => s.addTerminal);
-  const setZen = useUi((s) => s.setZen);
+  const root = useWorkspace((s) => s.root);
+  const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
   const activeSpecId = useUi((s) => s.activeSpecId);
   const guideLang = useUi((s) => s.guideLang);
+  const theme = useTheme((s) => s.theme);
+  const setTheme = useTheme((s) => s.setTheme);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
+  const [wideOpen, setWideOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
+    window.octo.win.isWideOpen().then(setWideOpen);
   }, []);
 
   const items = useMemo<Item[]>(() => {
+    // Actions are read at call time: nothing here needs to re-render for them.
+    const ui = () => useUi.getState();
+    const commands = t('Commands', 'Comandos');
+    const goTo = t('Go to', 'Ir a');
+    const themes = t('Theme', 'Tema');
+    const guides = t('Guides', 'Guías');
     const out: Item[] = [];
+
     for (const s of specs) {
       out.push({
         id: `spec:${s.id}`,
@@ -92,180 +121,227 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         hint: `${s.kind} · ${s.phase}`,
         icon: s.kind === 'feature' ? <FileCode2 size={15} /> : <Bug size={15} />,
         group: 'Specs',
-        run: () => openSpec(s.id, stageForPhase(s.phase)),
+        run: () => ui().openSpec(s.id, stageForPhase(s.phase)),
       });
     }
+
     out.push({
       id: 'cmd:new-spec',
-      label: 'New spec…',
-      hint: 'describe it on Home',
+      label: t('New spec…', 'Nuevo spec…'),
+      hint: t('describe it on Home', 'describilo en Home'),
       icon: <Plus size={15} />,
-      group: 'Commands',
-      run: () => focusComposer(),
+      group: commands,
+      run: () => ui().focusComposer(),
     });
     // Zen reads the document on screen, so it is only offered with a spec open.
     if (activeSpecId) {
       out.push({
         id: 'cmd:zen',
-        label: 'Read in Zen',
-        hint: '⌘⇧Z · full screen, one column',
+        label: t('Read in Zen', 'Leer en Zen'),
+        hint: t('⌘⇧Z · full window, one column', '⌘⇧Z · ventana completa, una columna'),
         icon: <Maximize2 size={15} />,
-        group: 'Commands',
-        run: () => setZen(true),
+        group: commands,
+        run: () => ui().setZen(true),
       });
     }
     out.push({
       id: 'cmd:assistant',
-      label: 'Toggle Assistant',
+      label: t('Show or hide the Assistant', 'Mostrar u ocultar el Assistant'),
       hint: '⌘J',
       icon: <MessageSquare size={15} />,
-      group: 'Commands',
-      run: () => toggleAssistant(),
+      group: commands,
+      run: () => ui().toggleAssistant(),
     });
     out.push({
-      id: 'cmd:explorer',
-      label: 'Browse files…',
-      hint: '⌘⇧E',
-      icon: <Folder size={15} />,
-      group: 'Commands',
-      run: () => toggleExplorer(),
+      id: 'cmd:panel',
+      label: t('Show or hide the panel', 'Mostrar u ocultar el panel'),
+      hint: t('⌘⇧J · Runs, Terminal, History', '⌘⇧J · Runs, Terminal, Historial'),
+      icon: <PanelBottom size={15} />,
+      group: commands,
+      run: () => ui().togglePanel(),
     });
     out.push({
-      id: 'cmd:changes',
-      label: 'Show changes…',
-      hint: 'diff against HEAD',
-      icon: <GitBranch size={15} />,
-      group: 'Commands',
-      run: () => {
-        const ui = useUi.getState();
-        if (!(ui.sideOpen && ui.sideView === 'changes')) ui.showSide('changes');
-      },
-    });
-    out.push({
-      id: 'cmd:runs-panel',
-      label: 'Toggle runs panel',
-      hint: '⌘⇧J',
-      icon: <Activity size={15} />,
-      group: 'Commands',
-      run: () => useUi.getState().togglePanel(),
-    });
-    out.push({
-      id: 'cmd:travel-display',
-      label: 'Open Travel Display',
-      hint: 'wide run monitor · second screen',
-      icon: <MonitorSmartphone size={15} />,
-      group: 'Commands',
-      run: () => window.octo.win.toggleWide(),
-    });
-    out.push({
-      id: 'dest:learn',
-      label: 'Learn — what do you want to work on?',
-      hint: 'guided paths · examples',
-      icon: <GraduationCap size={15} />,
-      group: 'Go to',
-      run: () => setSurface('learn'),
-    });
-    out.push({
-      id: 'cmd:quick-start',
-      label: 'Quick start guide',
-      hint: 'set up · how the loop works · tips',
-      icon: <GraduationCap size={15} />,
-      group: 'Commands',
-      run: () => useUi.getState().setQuickStart(true),
+      id: 'cmd:open-folder',
+      label: root ? t('Open another folder…', 'Abrir otra carpeta…') : t('Open folder…', 'Abrir carpeta…'),
+      hint: root ? root.split('/').filter(Boolean).pop() : undefined,
+      icon: <FolderOpen size={15} />,
+      group: commands,
+      run: () => void pickWorkspace(),
     });
     out.push({
       id: 'cmd:new-terminal',
-      label: 'New terminal',
+      label: t('New terminal', 'Nueva terminal'),
+      hint: t('opens in the panel', 'abre en el panel'),
       icon: <SquareTerminal size={15} />,
-      group: 'Commands',
-      run: () => addTerminal('shell'),
+      group: commands,
+      run: () => ui().addTerminal('shell'),
     });
     out.push({
       id: 'cmd:new-claude',
-      label: 'New Claude session',
-      hint: 'interactive CLI',
+      label: t('New Claude session', 'Nueva sesión de Claude'),
+      hint: t('interactive CLI · opens in the panel', 'CLI interactivo · abre en el panel'),
       icon: <Sparkles size={15} />,
-      group: 'Commands',
-      run: () => addTerminal('claude'),
+      group: commands,
+      run: () => ui().addTerminal('claude'),
+    });
+    out.push({
+      id: 'cmd:travel-display',
+      label: wideOpen ? t('Close Travel Display', 'Cerrar Travel Display') : t('Open Travel Display', 'Abrir Travel Display'),
+      hint: t('wide run monitor · second screen', 'monitor ancho de runs · segunda pantalla'),
+      icon: <MonitorSmartphone size={15} />,
+      group: commands,
+      run: () => void window.octo.win.toggleWide(),
+    });
+    out.push({
+      id: 'cmd:quick-start',
+      label: 'Quick Start',
+      hint: t('set up · how the loop works · tips', 'puesta a punto · cómo funciona el ciclo · tips'),
+      icon: <Rocket size={15} />,
+      group: commands,
+      run: () => openQuickStart(),
     });
 
     out.push({
       id: 'dest:home',
-      label: 'Home',
+      label: t(...SURFACE_LABEL.home),
       icon: <Home size={15} />,
-      group: 'Go to',
-      run: () => setSurface('home'),
+      group: goTo,
+      run: () => ui().setSurface('home'),
     });
-    for (const d of ACTIVITY_DESTS) {
+    const openSpecMeta = specs.find((s) => s.id === activeSpecId);
+    if (openSpecMeta) {
       out.push({
-        id: `dest:activity:${d.tab}`,
-        label: d.label,
-        icon: d.icon,
-        group: 'Go to',
-        run: () => openActivity(d.tab),
+        id: 'dest:spec',
+        label: `${t(...SURFACE_LABEL.spec)} — ${openSpecMeta.name}`,
+        hint: t('the spec you have open', 'el spec que tenés abierto'),
+        icon: <FileText size={15} />,
+        group: goTo,
+        run: () => ui().openSpec(openSpecMeta.id),
       });
     }
-    for (const d of LIBRARY_DESTS) {
+    out.push({
+      id: 'dest:learn',
+      label: t('Learn — what do you want to work on?', 'Learn — ¿en qué querés trabajar?'),
+      hint: t('guided paths · examples', 'caminos guiados · ejemplos'),
+      icon: <GraduationCap size={15} />,
+      group: goTo,
+      run: () => ui().setSurface('learn'),
+    });
+    for (const id of ACTIVITY_VIEWS) {
+      const Icon = ACTIVITY_ICON[id];
       out.push({
-        id: `dest:library:${d.section}`,
-        label: `Library — ${d.label}`,
-        icon: d.icon,
-        group: 'Go to',
-        run: () => openLibrary(d.section),
+        id: `dest:activity:${id}`,
+        label: `${t(...SURFACE_LABEL.activity)} — ${t(...ACTIVITY_LABEL[id])}`,
+        hint:
+          id === 'specs'
+            ? t('runs and time per spec', 'runs y tiempo por spec')
+            : id === 'reviews'
+              ? t('review a pull request', 'revisar un pull request')
+              : undefined,
+        icon: <Icon size={15} />,
+        group: goTo,
+        run: () => ui().openActivity(id),
+      });
+    }
+    for (const id of PANEL_TABS) {
+      const Icon = PANEL_ICON[id];
+      out.push({
+        id: `dest:panel:${id}`,
+        label: `${t('Panel', 'Panel')} — ${t(...PANEL_LABEL[id])}`,
+        hint:
+          id === 'runs'
+            ? t('what is running now', 'qué está corriendo ahora')
+            : id === 'history'
+              ? t('every run so far', 'todos los runs hasta ahora')
+              : undefined,
+        icon: <Icon size={15} />,
+        group: goTo,
+        run: () => ui().openPanel(id),
+      });
+    }
+    for (const { view, Icon, hint } of SIDE_VIEWS) {
+      out.push({
+        id: `dest:side:${view}`,
+        label: `${t('Side bar', 'Panel lateral')} — ${t(...SIDE_LABEL[view])}`,
+        hint,
+        icon: <Icon size={15} />,
+        group: goTo,
+        // Never the toggle: a command named "go to" must not close the thing.
+        run: () => {
+          ui().openSide(view);
+          if (view === 'search') window.dispatchEvent(new Event('octo:focus-search'));
+        },
+      });
+    }
+    for (const id of LIBRARY_SECTIONS) {
+      const Icon = LIBRARY_ICON[id];
+      out.push({
+        id: `dest:library:${id}`,
+        label: `${t(...SURFACE_LABEL.library)} — ${t(...LIBRARY_LABEL[id])}`,
+        icon: <Icon size={15} />,
+        group: goTo,
+        run: () => ui().openLibrary(id),
       });
     }
     out.push({
       id: 'dest:library',
-      label: 'Library',
+      label: t(...SURFACE_LABEL.library),
       icon: <LibraryBig size={15} />,
-      group: 'Go to',
-      run: () => openLibrary(),
+      group: goTo,
+      run: () => ui().openLibrary(),
     });
     out.push({
       id: 'dest:repo',
-      label: 'Repository',
-      hint: 'git & pull requests',
+      label: t('Repository', 'Repositorio'),
+      hint: t('branch, commit & pull requests', 'branch, commit y pull requests'),
       icon: <GitBranch size={15} />,
-      group: 'Go to',
-      run: () => openOverlay({ kind: 'repo' }),
+      group: goTo,
+      run: () => ui().openOverlay({ kind: 'repo' }),
     });
+
+    for (const id of THEME_ORDER) {
+      out.push({
+        id: `theme:${id}`,
+        label: `${themes}: ${THEME_LABEL[id]}`,
+        hint: id === theme ? t('current', 'actual') : undefined,
+        icon: <Contrast size={15} />,
+        group: themes,
+        run: () => setTheme(id),
+      });
+    }
+
     // Last, so a search for a screen lands on the screen before the guide about it.
     for (const g of GUIDES.byLang[guideLang]) {
       out.push({
         id: `guide:${g.id}`,
         label: g.title,
-        hint: `${g.track === 'start' ? (guideLang === 'es' ? 'Empezá acá' : 'Start here') : AREA_LABELS[g.area][guideLang]} · ${g.minutes} min`,
+        hint: `${g.track === 'start' ? t('Start here', 'Empezá acá') : AREA_LABELS[g.area][guideLang]} · ${g.minutes} min`,
         icon: <BookOpen size={15} />,
-        group: guideLang === 'es' ? 'Guías' : 'Guides',
-        run: () => openOverlay({ kind: 'guide', id: g.id }),
+        group: guides,
+        run: () => ui().openOverlay({ kind: 'guide', id: g.id }),
       });
     }
     return out;
-  }, [
-    guideLang,
-    specs,
-    openSpec,
-    setSurface,
-    openLibrary,
-    openActivity,
-    openOverlay,
-    focusComposer,
-    toggleAssistant,
-    toggleExplorer,
-    addTerminal,
-  ]);
+    // `t` is a fresh closure each render; `guideLang` is what it depends on.
+  }, [guideLang, specs, root, activeSpecId, theme, wideOpen, pickWorkspace, setTheme]);
+
+  // Thirty guides would bury the commands, so with nothing typed the list shows
+  // only the ones about the screen you are on; typing searches all of them.
+  const hereGuides = useMemo(
+    () => new Set(guidesFor(currentGoto(), guideLang).slice(0, 3).map((g) => `guide:${g.id}`)),
+    [guideLang]
+  );
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    // Thirty guides would bury the commands, so they only show once you search.
-    if (!needle) return items.filter((it) => !it.id.startsWith('guide:'));
+    if (!needle) return items.filter((it) => !it.id.startsWith('guide:') || hereGuides.has(it.id));
     return items.filter(
       (it) =>
         it.label.toLowerCase().includes(needle) ||
         it.group.toLowerCase().includes(needle) ||
         (it.hint ?? '').toLowerCase().includes(needle)
     );
-  }, [items, q]);
+  }, [items, q, hereGuides]);
 
   // Keep the highlighted row in range as the list shrinks.
   useEffect(() => {
@@ -308,14 +384,15 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             ref={inputRef}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Jump to spec or run a command…"
+            placeholder={t('Search specs, screens, commands and guides…', 'Buscá specs, pantallas, comandos y guías…')}
+            aria-label={t('Search or jump to', 'Buscar o ir a')}
             className="flex-1 bg-transparent text-[14px] text-ink-50 outline-none placeholder:text-faint"
           />
           <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-elev text-faint">esc</kbd>
         </div>
         <div className="max-h-[52vh] overflow-y-auto py-2">
           {filtered.length === 0 ? (
-            <div className="px-4 py-6 text-center text-[13px] text-faint">No matches</div>
+            <div className="px-4 py-6 text-center text-[13px] text-faint">{t('No matches', 'Sin resultados')}</div>
           ) : (
             filtered.map((it, i) => {
               const showGroup = i === 0 || filtered[i - 1].group !== it.group;

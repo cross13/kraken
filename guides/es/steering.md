@@ -10,21 +10,22 @@ goto: library:steering
 check: steering
 ---
 
-Los docs de steering son archivos markdown en `.octo/steering/` que se anteponen al system prompt de cada run: chat, borradores de spec, ejecución de tareas y hooks. Tu stack, tus comandos y tus convenciones se escriben ahí una vez, no en cada prompt.
+Los docs de steering son archivos markdown en `.octo/steering/` que se ponen al principio de cada run: el Assistant, la redacción del spec, las tareas y los hooks. Tu stack, tus comandos y tus convenciones se escriben ahí una vez, no en cada prompt.
 
-1. Abrí **Library › Steering**. Si no hay ningún doc, apretá **Seed defaults**: crea `product.md`, `tech.md` y `structure.md`, los tres en **Always**.
-2. Completalos. Los scaffolds son títulos y bullets `- **Label**:` vacíos, y Quick Start no los da por hechos hasta que digan algo más que eso.
-3. Para todo lo demás, apretá **New doc**, poné un **Name**, una **Description** de una línea y elegí **When it's injected**:
-   - **Always** — en todos los runs. Que sean cortos: cuestan tokens en cada llamada.
-   - **On matching files** — pide un **File glob** como `src/**/*.tsx`. Solo entra cuando al run le pasan rutas que coinciden, y hoy eso pasa con los hooks disparados al guardar un archivo.
-   - **Manual** — solo si está pineado.
-   - **Auto (menu)** — al prompt van solo el nombre y la descripción, como una línea de menú. El cuerpo no.
-4. Elegí scope **Project** o **Global**. Los globales viven en `~/.octo/steering/` y aplican a todos los workspaces.
-5. Para meter un doc que no es Always en todos los runs por un rato, abrilo y apretá **Pin to runs**. Los pins se guardan por workspace; **Unpin** cuando termines.
-6. Abrí la pestaña **Injection preview** para ver el bloque exacto que recibiría un run. Si tenés un doc **On matching files**, escribí una ruta en el campo de simulación para probar el glob.
+1. Abrí **Library › Steering**. Si todavía no hay docs, apretá **Instalar o actualizar los defaults de Octo** en la franja de arriba de la Library: entre los otros defaults escribe `product.md`, `tech.md` y `structure.md`, los tres en **Siempre**, y reporta qué instaló.
+2. Completalos. Los docs iniciales son títulos y viñetas `- **Label**:` vacías, y Quick Start solo cuenta un doc como hecho cuando dice algo más que eso.
+3. Para cualquier otra cosa, apretá **Nuevo doc**, ponele un **Nombre**, una **Descripción** de una línea, y elegí **Cuándo lo recibe un run**:
+   - **Siempre** — en todos los runs. Que sean cortos; cuestan tokens en cada llamada.
+   - **Para archivos que coincidan** — necesita un **Patrón de ruta** como `src/**/*.tsx`. Solo aplica cuando a un run le pasan rutas que coinciden, que hoy son los hooks disparados por un guardado.
+   - **Solo si se pide** — solo si está fijado, o nombrado con `#name` en el Assistant.
+   - **Claude decide** — al prompt van solo el nombre y la descripción, como una línea de una lista. El cuerpo no.
+4. Elegí **Este proyecto** o **Todos mis proyectos** en **Dónde vive**. El segundo tipo vive en `~/.octo/steering/`.
+5. **Guardar cambios** se habilita solo cuando algo cambió. **Borrar** pregunta una vez, nombrando el archivo.
+6. Para poner un doc que no está en **Siempre** en todos los runs por un rato, abrilo y apretá **Fijar a todos los runs**. Los pins se guardan por proyecto; **Desfijar** cuando termines.
+7. Abrí la pestaña **Qué recibe un run** para ver el texto exacto que recibiría un run. Si tenés un doc **Para archivos que coincidan**, escribí una ruta en el campo para probar el patrón.
 
-Tu `CLAUDE.md` y tu `AGENTS.md` de la raíz aparecen en la lista como docs de solo lectura que siempre se inyectan. Se editan con **Open file**, no acá.
+Tu `CLAUDE.md` y tu `AGENTS.md` de la raíz aparecen en la lista marcados **no se administra acá**: se incluyen siempre. Editalos con **Editar archivo**, que abre el archivo en una pestaña del editor.
 
 ## Por qué importa
 
-Es lo único que llega a todos los runs. Un buen agente o skill solo aplica cuando lo eligen; el steering está aunque el routing haya errado, así que es la forma más barata de que Claude deje de adivinar tu comando de tests.
+Nada más llega a todos los runs. Un buen agent o skill solo aplica cuando lo eligen; el steering está ahí haya acertado o no la elección automática, así que es la forma más barata de que Claude deje de adivinar tu comando de tests.

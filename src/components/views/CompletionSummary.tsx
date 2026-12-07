@@ -1,25 +1,19 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import {
-  PartyPopper,
-  FilePlus2,
-  FilePen,
-  Loader2,
-  RefreshCw,
-  ChevronDown,
-  ChevronRight,
-  Sparkles,
-} from 'lucide-react';
+import { FilePlus2, FilePen, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { Markdown } from '../Markdown';
 import { OctoLoader } from '../OctoLoader';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import type { SpecMeta, SpecFileChange } from '../../../electron/shared/types';
 
 /**
- * Shown when every task in a spec is done: a recap of all files changed across
- * the spec's runs (captured in run_files) plus a brief, AI-generated description
- * of the completed work. The description is persisted to `<spec>/summary.md`.
+ * The aside beside Ship's steps: a brief, AI-generated description of the
+ * completed work — persisted to `<spec>/summary.md`, and what the commit
+ * message and the PR body start from — over the files changed across the
+ * spec's runs (captured in run_files). It carries no headline of its own; the
+ * screen it sits in says once that the tasks are complete.
  */
 export function CompletionSummary({
   meta,
@@ -34,6 +28,7 @@ export function CompletionSummary({
   /** reports the current summary text (loaded or generated) to the parent */
   onSummary?: (text: string) => void;
 }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const startRun = useOrchestrator((s) => s.startRun);
   const finishRun = useOrchestrator((s) => s.finishRun);
@@ -41,7 +36,6 @@ export function CompletionSummary({
   const [files, setFiles] = useState<SpecFileChange[]>([]);
   const [summary, setSummaryRaw] = useState('');
   const [summarizing, setSummarizing] = useState(false);
-  const [open, setOpen] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const autoFiredRef = useRef(false);
 
@@ -109,7 +103,9 @@ export function CompletionSummary({
 
     const off = window.octo.claude.onEvent((ev) => {
       if (ev.requestId !== requestId) return;
-      if (ev.type === 'delta' && ev.text) {
+      // Only the answer is the summary: tool calls and thinking arrive on the
+      // same stream and used to be written into summary.md with it.
+      if (ev.type === 'delta' && ev.text && (ev.channel ?? 'text') === 'text') {
         acc += ev.text;
         setSummary(acc);
       }
@@ -155,28 +151,21 @@ ${fileList}`;
   };
 
   return (
-    <div className="rounded-lg border border-ok/30 bg-ok/[0.04] overflow-hidden">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-3 py-2 hover:bg-ok/[0.06]"
-      >
-        {open ? (
-          <ChevronDown size={14} className="text-ink-400 shrink-0" />
-        ) : (
-          <ChevronRight size={14} className="text-ink-400 shrink-0" />
-        )}
-        <PartyPopper size={14} className="text-ok shrink-0" />
-        <span className="text-[12px] font-semibold text-ink-50">All tasks complete</span>
-        <span className="text-[11px] text-ink-400">
-          · {files.length} file{files.length === 1 ? '' : 's'} changed
-        </span>
-        <span
-          onClick={(e) => {
-            e.stopPropagation();
-            generate();
-          }}
-          className="ml-auto text-[11px] flex items-center gap-1 px-2 py-1 rounded-md bg-accent/15 text-accent hover:bg-accent/25 cursor-pointer"
-          title="Generate a brief AI description of the completed work"
+    <section aria-label={t('Summary', 'Resumen')} className="rounded-xl bg-card p-4 space-y-4">
+      <div className="flex items-center gap-2">
+        <h3 className="text-[11px] uppercase tracking-wider text-ink-400 font-semibold">
+          {t('Summary', 'Resumen')}
+        </h3>
+        <span className="text-[11px] text-faint">summary.md</span>
+        <button
+          type="button"
+          onClick={generate}
+          disabled={summarizing}
+          title={t(
+            'Claude writes a brief description of the completed work',
+            'Claude escribe una descripción breve del trabajo terminado'
+          )}
+          className="ml-auto text-[11.5px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50"
         >
           {summarizing ? (
             <Loader2 size={11} className="animate-spin" />
@@ -185,85 +174,82 @@ ${fileList}`;
           ) : (
             <Sparkles size={11} />
           )}
-          {summary ? 'Regenerate' : 'Generate summary'}
-        </span>
-      </button>
+          {summary ? t('Regenerate', 'Regenerar') : t('Generate summary', 'Generar resumen')}
+        </button>
+      </div>
 
-      {open && (
-        <div className="px-3 pb-3 space-y-3">
-          {/* Changed files */}
-          <div>
-            <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1.5">
-              Files changed
-            </h4>
-            {files.length === 0 ? (
-              <p className="text-[11px] text-ink-500">
-                No file changes were recorded for this spec (CLI runs capture Write/Edit; API runs
-                don't). A summary can still be generated from the spec + git diff.
-              </p>
-            ) : (
-              <div className="space-y-0.5 max-h-48 overflow-y-auto pr-1">
-                {files.map((f) => {
-                  const created = (f.ops ?? '').includes('write');
-                  const tasks = (f.task_ids ?? '')
-                    .split(',')
-                    .map((t) => t.trim())
-                    .filter(Boolean);
-                  return (
-                    <div
-                      key={f.path}
-                      className="flex items-center gap-2 text-[11px] text-ink-200 rounded px-1.5 py-1 hover:bg-ink-800/40"
-                      title={f.path}
-                    >
-                      {created ? (
-                        <FilePlus2 size={12} className="text-good shrink-0" />
-                      ) : (
-                        <FilePen size={12} className="text-dim shrink-0" />
-                      )}
-                      <span className="font-mono truncate">{f.path}</span>
-                      <span className="ml-auto flex items-center gap-1 shrink-0">
-                        {tasks.map((t) => (
-                          <span
-                            key={t}
-                            className="text-[9px] font-mono px-1 py-0.5 rounded bg-ink-800 text-ink-400"
-                          >
-                            {t}
-                          </span>
-                        ))}
-                        {f.count > 1 && (
-                          <span className="text-[9px] text-ink-500">×{f.count}</span>
-                        )}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* AI description */}
-          <div>
-            <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1.5">
-              Summary
-            </h4>
-            {summary ? (
-              <Markdown
-                source={summary}
-                className={cn(
-                  'text-[12px] leading-relaxed max-h-72 overflow-y-auto pr-1',
-                  summarizing && 'opacity-80'
-                )}
-              />
-            ) : summarizing ? (
-              <OctoLoader size="sm" label="Generating summary…" className="py-4" />
-            ) : (
-              <p className="text-[11px] text-ink-500">
-                Click Generate summary for a brief description of everything that changed.
-              </p>
-            )}
-          </div>
-        </div>
+      {summary ? (
+        <Markdown
+          source={summary}
+          className={cn(
+            'text-[12px] leading-relaxed max-h-[46vh] overflow-y-auto pr-1',
+            summarizing && 'opacity-80'
+          )}
+        />
+      ) : summarizing ? (
+        <OctoLoader size="sm" label={t('Generating summary…', 'Generando el resumen…')} className="py-4" />
+      ) : (
+        <p className="text-[11.5px] text-dim leading-relaxed">
+          {t(
+            'No summary yet. Generate one for a brief description of everything that changed — the commit message and the PR start from it.',
+            'Todavía no hay resumen. Generá uno para tener una descripción breve de todo lo que cambió — el mensaje del commit y el PR parten de ahí.'
+          )}
+        </p>
       )}
-    </div>
+
+      <div>
+        <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1.5">
+          {files.length === 1
+            ? t('1 file written by this spec', '1 archivo escrito por este spec')
+            : t(
+                `${files.length} files written by this spec`,
+                `${files.length} archivos escritos por este spec`
+              )}
+        </h4>
+        {files.length === 0 ? (
+          <p className="text-[11px] text-ink-500 leading-relaxed">
+            {t(
+              "No file changes were recorded for this spec (CLI runs capture Write/Edit; API runs don't). A summary can still be generated from the spec and git diff.",
+              'No se registraron cambios de archivos para este spec (los runs por CLI capturan Write/Edit; los de API no). Igual se puede generar un resumen a partir del spec y de git diff.'
+            )}
+          </p>
+        ) : (
+          <div className="space-y-0.5 max-h-48 overflow-y-auto pr-1">
+            {files.map((f) => {
+              const created = (f.ops ?? '').includes('write');
+              const tasks = (f.task_ids ?? '')
+                .split(',')
+                .map((id) => id.trim())
+                .filter(Boolean);
+              return (
+                <div
+                  key={f.path}
+                  className="flex items-center gap-2 text-[11px] text-ink-200 rounded px-1.5 py-1 hover:bg-ink-800/40"
+                  title={f.path}
+                >
+                  {created ? (
+                    <FilePlus2 size={12} className="text-good shrink-0" />
+                  ) : (
+                    <FilePen size={12} className="text-dim shrink-0" />
+                  )}
+                  <span className="font-mono truncate">{f.path}</span>
+                  <span className="ml-auto flex items-center gap-1 shrink-0">
+                    {tasks.map((id) => (
+                      <span
+                        key={id}
+                        className="text-[9px] font-mono px-1 py-0.5 rounded bg-ink-800 text-ink-400"
+                      >
+                        {id}
+                      </span>
+                    ))}
+                    {f.count > 1 && <span className="text-[9px] text-ink-500">×{f.count}</span>}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

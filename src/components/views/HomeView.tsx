@@ -1,11 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Sparkles,
   GraduationCap,
-  ArrowUpRight,
-  Zap,
-  Bug,
-  FileCode2,
   FolderOpen,
   CheckCircle2,
   Check,
@@ -21,23 +17,24 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi, stageForPhase } from '../../stores/ui';
-import { useChat } from '../../stores/chat';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { openQuickStart } from '../../stores/quickStartDock';
 import {
-  planSpec,
   planSpecFromTicket,
-  quickPlanSpec,
   quickPlanSpecFromTicket,
-  specKindFromText,
+  firstStageFile,
 } from '../../lib/specActions';
-import { TicketInbox, useTicketGroups } from './TicketInbox';
+import { tr, useT, type Translate } from '../../lib/i18n';
+import { hasBundledLibrary } from '../../lib/quickStart';
+import { TicketInbox, useTicketGroups, type TicketStart } from './TicketInbox';
+import { ConfirmButton } from '../ConfirmButton';
+import { JobLauncher } from '../home/JobLauncher';
 import { OctoMark } from '../OctoMark';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { cn } from '../../lib/cn';
 import { seedSummary } from '../../lib/library';
 import type {
   SpecMeta,
-  SpecKind,
   SpecPhase,
   TicketProviderConfig,
   TicketSummary,
@@ -60,57 +57,118 @@ function ago(iso?: string) {
  * The board's columns are the three phases work actually moves through. `done`
  * is deliberately not one: finished specs are reference, and they live on the
  * shelf under the board instead of taking a quarter of its width.
+ *
+ * `hint` and `empty` are `[en, es]` pairs, resolved where they are rendered.
  */
-const COLUMNS: { phase: Exclude<SpecPhase, 'done'>; label: string; empty: string }[] = [
-  { phase: 'requirements', label: 'REQUIREMENTS', empty: 'Nada por definir' },
-  { phase: 'plan', label: 'PLAN', empty: 'Nada por planificar' },
-  { phase: 'build', label: 'BUILD', empty: 'Nada por construir' },
+const COLUMNS: {
+  phase: Exclude<SpecPhase, 'done'>;
+  label: string;
+  hint: [string, string];
+  empty: [string, string];
+}[] = [
+  {
+    phase: 'requirements',
+    label: 'REQUIREMENTS',
+    hint: [
+      'What the work must do — being written, or waiting for you to approve it',
+      'Qué tiene que hacer el trabajo — en redacción, o esperando que lo apruebes',
+    ],
+    empty: ['Nothing to define', 'Nada por definir'],
+  },
+  {
+    phase: 'plan',
+    label: 'PLAN',
+    hint: [
+      'How it will be built — being written, or waiting for you to approve it',
+      'Cómo se va a construir — en redacción, o esperando que lo apruebes',
+    ],
+    empty: ['Nothing to plan', 'Nada por planificar'],
+  },
+  {
+    phase: 'build',
+    label: 'BUILD',
+    hint: [
+      'Approved plans: tasks ready to run, or running',
+      'Planes aprobados: tareas listas para correr, o corriendo',
+    ],
+    empty: ['Nothing to build', 'Nada por construir'],
+  },
 ];
 
-/**
- * Where a ticket may enter the board — and only there. A spec cannot start in
- * the middle, so `plan` is not a drop target: the board refuses it by not
- * lighting up, rather than by explaining it afterwards.
- */
-const ENTRY_POINTS: Record<string, { label: string; sub: string }> = {
-  requirements: { label: 'Plan', sub: 'crea el spec y para en cada aprobación' },
-  build: { label: 'Plan rápido', sub: 'redacta los dos documentos sin paradas' },
-};
-
 /** What a card needs from you — the one thing its footer says. */
-type Tone = 'run' | 'ready' | 'wait';
+type Tone = 'run' | 'ready' | 'wait' | 'draft';
 
-function toneOf(spec: SpecMeta, running: number): { tone: Tone; label: string; cta: string } {
+/**
+ * `unauthored` — the document of the spec's current phase is still empty. That
+ * is not "waiting for your approval": there is nothing to approve yet, and a
+ * card that says so sends the user to review a blank page.
+ */
+function toneOf(
+  spec: SpecMeta,
+  running: number,
+  unauthored: boolean
+): { tone: Tone; label: string; cta: string } {
   if (running > 0)
     return {
       tone: 'run',
-      label: `${running} agente${running === 1 ? '' : 's'} trabajando`,
-      cta: 'Ver',
+      label: tr(
+        `${running} agent${running === 1 ? '' : 's'} working`,
+        `${running} agente${running === 1 ? '' : 's'} trabajando`
+      ),
+      cta: tr('View', 'Ver'),
     };
   if (spec.phase === 'build')
-    return { tone: 'ready', label: 'listo para correr', cta: 'Correr' };
-  return { tone: 'wait', label: 'esperando tu aprobación', cta: 'Revisar' };
+    return { tone: 'ready', label: tr('ready to run', 'listo para correr'), cta: tr('Run', 'Correr') };
+  if (unauthored)
+    return spec.phase === 'plan'
+      ? { tone: 'draft', label: tr('plan not drafted yet', 'plan sin redactar'), cta: tr('Continue', 'Continuar') }
+      : { tone: 'draft', label: tr('not drafted yet', 'sin redactar'), cta: tr('Draft', 'Redactar') };
+  return {
+    tone: 'wait',
+    label: tr('waiting for your approval', 'esperando tu aprobación'),
+    cta: tr('Review', 'Revisar'),
+  };
 }
 
 const FIRST_RUN_KEY = 'octo.firstRunDismissed';
+
+/** What deleting a spec destroys — said the same way by the card and the bulk bar. */
+function DeleteDetail({ ids, names, t }: { ids: string[]; names: string; t: Translate }) {
+  const one = ids.length === 1;
+  return (
+    <>
+      {t('Deletes', one ? 'Se borra' : 'Se borran')} <b className="text-ink-50">{names}</b>:{' '}
+      <code className="font-mono text-[11px] text-danger-text break-all">
+        {one ? `.octo/specs/${ids[0]}` : `.octo/specs/{${ids.join(', ')}}`}
+      </code>{' '}
+      {t(
+        one
+          ? 'and its run history (every Claude run logged for it). This cannot be undone.'
+          : 'and their run history (every Claude run logged for them). This cannot be undone.',
+        'y todo su historial de runs (cada ejecución de Claude registrada). No se puede deshacer.'
+      )}
+    </>
+  );
+}
 
 /**
  * Home — the board.
  *
  * Everything that starts work is on one screen, in the order it happens: the
- * composer writes a brief, **Entrada** holds the tickets somebody already
- * wrote (one lane per tracker, plus the ones a spec already covers), and the
- * three phase columns hold what is in flight. Shipped work sits on a shelf
- * below, and *Gestionar* turns the board itself into the selection surface —
- * deleting a spec never means going to another screen.
+ * composer writes a brief and says what each of its buttons will do, the
+ * **inbox** holds the tickets somebody already wrote (one lane per tracker,
+ * plus the ones a spec already covers), and the three phase columns hold what
+ * is in flight. Shipped work sits on a shelf below. A single spec is deleted
+ * from its own `⋯` menu, confirmed right there; *Select* turns the board into
+ * the selection surface for deleting several at once.
  */
 export function HomeView() {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const pickWorkspace = useWorkspace((s) => s.pickWorkspace);
   const seedDefaults = useWorkspace((s) => s.seedDefaults);
   const deleteSpec = useWorkspace((s) => s.deleteSpec);
   const specs = useWorkspace((s) => s.specs);
-  const agents = useWorkspace((s) => s.agents);
   const skills = useWorkspace((s) => s.skills);
   const libraryUpgrade = useWorkspace((s) => s.libraryUpgrade);
   const dismissLibraryUpgrade = useWorkspace((s) => s.dismissLibraryUpgrade);
@@ -119,19 +177,10 @@ export function HomeView() {
   const openActivity = useUi((s) => s.openActivity);
   const activeSpecId = useUi((s) => s.activeSpecId);
   const closeSpec = useUi((s) => s.closeSpec);
-  const setQuickStart = useUi((s) => s.setQuickStart);
-  const composerNonce = useUi((s) => s.composerNonce);
-  const setAssistantOpen = useUi((s) => s.setAssistantOpen);
-  const setPendingPrompt = useChat((s) => s.setPendingPrompt);
-  const selectedAgent = useChat((s) => s.selectedAgent);
-  const setSelectedAgent = useChat((s) => s.setSelectedAgent);
   const runs = useOrchestrator((s) => s.runs);
   const runningCount = useOrchestrator((s) => s.runningCount());
 
-  const [command, setCommand] = useState('');
-  const [menu, setMenu] = useState<'slash' | 'at' | null>(null);
-  const [creating, setCreating] = useState<null | 'plan' | 'quick' | 'ticket'>(null);
-  const [armed, setArmed] = useState<TicketSummary | null>(null);
+  const [starting, setStarting] = useState<{ key: string; how: TicketStart } | null>(null);
   const [manage, setManage] = useState(false);
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const [confirming, setConfirming] = useState(false);
@@ -143,7 +192,6 @@ export function HomeView() {
     () => localStorage.getItem(FIRST_RUN_KEY) === '1'
   );
   const [seeding, setSeeding] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const tickets = useTicketGroups(root);
   const hasInbox = tickets.hasProviders || tickets.stale;
@@ -155,32 +203,49 @@ export function HomeView() {
     [tickets.groups]
   );
 
-  // ⌘K "New spec…" lands here and focuses the composer; Learn's examples also
-  // hand over the text to put in it.
-  useEffect(() => {
-    if (composerNonce === 0) return;
-    const draft = useUi.getState().takeComposerDraft();
-    if (draft !== null) setCommand(draft);
-    inputRef.current?.focus();
-  }, [composerNonce]);
+  const exitManage = () => {
+    setManage(false);
+    setSel({});
+    setConfirming(false);
+  };
 
   // Esc backs out of whatever the board is holding, innermost first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (cardMenu) setCardMenu(null);
-      else if (confirming) setConfirming(false);
-      else if (armed) setArmed(null);
-      else if (manage) setManage(false);
+      else if (manage) exitManage();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [cardMenu, confirming, armed, manage]);
+  }, [cardMenu, manage]);
+
+  // A card's menu closes when the click lands anywhere outside it.
+  useEffect(() => {
+    if (!cardMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-spec-menu]')) return;
+      setCardMenu(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [cardMenu]);
+
+  // A Quick plan started from a ticket keeps drafting for minutes; the row's
+  // spinner only has to last until the spec exists and the row has moved to
+  // the "already has a spec" lane.
+  useEffect(() => {
+    if (starting && specs.some((s) => s.ticket?.key === starting.key)) setStarting(null);
+  }, [starting, specs]);
 
   const greeting = useMemo(() => {
     const h = new Date().getHours();
-    return h < 12 ? 'Buenos días' : h < 18 ? 'Buenas tardes' : 'Buenas noches';
-  }, []);
+    return h < 12
+      ? t('Good morning', 'Buenos días')
+      : h < 18
+        ? t('Good afternoon', 'Buenas tardes')
+        : t('Good evening', 'Buenas noches');
+  }, [t]);
 
   const runningBySpec = useMemo(() => {
     const map = new Map<string, number>();
@@ -206,6 +271,31 @@ export function HomeView() {
     [specs]
   );
 
+  // Which in-flight specs still have an empty document for their phase. Read
+  // from disk because that is the only place the answer lives; re-read when the
+  // list changes or a run settles, which is when a document gets written.
+  const [unauthored, setUnauthored] = useState<Set<string>>(new Set());
+  const settledRuns = useOrchestrator((s) => s.log.length);
+  useEffect(() => {
+    let alive = true;
+    const pending = inFlight.filter((s) => s.phase !== 'build');
+    void Promise.all(
+      pending.map(async (s) => {
+        const file = s.phase === 'plan' ? 'plan' : firstStageFile(s.kind);
+        try {
+          return (await window.octo.fs.read(`${s.path}/${file}.md`)).trim() ? null : s.id;
+        } catch {
+          return s.id; // no file yet is as empty as an empty file
+        }
+      })
+    ).then((ids) => {
+      if (alive) setUnauthored(new Set(ids.filter((id): id is string => id !== null)));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [inFlight, settledRuns]);
+
   const selIds = useMemo(() => Object.keys(sel).filter((k) => sel[k]), [sel]);
   const selNames = useMemo(
     () =>
@@ -218,49 +308,50 @@ export function HomeView() {
   // The header counts say what is true, not just how many rows there are.
   const boardSummary = useMemo(() => {
     const waiting = inFlight.filter(
-      (s) => (runningBySpec.get(s.id) ?? 0) === 0 && s.phase !== 'build'
+      (s) => (runningBySpec.get(s.id) ?? 0) === 0 && s.phase !== 'build' && !unauthored.has(s.id)
     ).length;
     const running = inFlight.filter((s) => (runningBySpec.get(s.id) ?? 0) > 0).length;
     const parts = [`${inFlight.length} spec${inFlight.length === 1 ? '' : 's'}`];
-    if (waiting) parts.push(`${waiting} espera${waiting === 1 ? '' : 'n'} tu ok`);
-    if (running) parts.push(`${running} corriendo`);
+    if (waiting)
+      parts.push(
+        t(
+          `${waiting} waiting for your approval`,
+          `${waiting} espera${waiting === 1 ? '' : 'n'} tu ok`
+        )
+      );
+    if (running) parts.push(t(`${running} running`, `${running} corriendo`));
     return parts.join(' · ');
-  }, [inFlight, runningBySpec]);
+  }, [inFlight, runningBySpec, unauthored, t]);
 
-  const kindGuess: SpecKind = specKindFromText(command);
+  const [createError, setCreateError] = useState<string | null>(null);
 
-  const start = async (mode: 'plan' | 'quick') => {
-    const text = command.trim();
-    if (!text || creating) return;
-    // Questions still route to the Assistant — one keystroke away from planning.
-    if (text.endsWith('?')) {
-      setAssistantOpen(true);
-      setPendingPrompt(text);
-      setCommand('');
+  const failCreate = (e: unknown, from?: string) =>
+    setCreateError(
+      `${
+        from
+          ? `${t('The spec could not be created from', 'No se pudo crear el spec desde')} ${from}`
+          : t('The spec could not be created', 'No se pudo crear el spec')
+      }: ${e instanceof Error ? e.message : String(e)}`
+    );
+
+  /** A spec from a ticket row: the same two actions the ticket's detail view ends with. */
+  const startFromTicket = async (ticket: TicketSummary, how: TicketStart) => {
+    if (starting) return;
+    setStarting({ key: ticket.key, how });
+    setCreateError(null);
+    const clear = () => setStarting((cur) => (cur?.key === ticket.key ? null : cur));
+    if (how === 'quick') {
+      void quickPlanSpecFromTicket(ticket)
+        .catch((e) => failCreate(e, ticket.key))
+        .finally(clear);
       return;
     }
-    setCreating(mode);
     try {
-      if (mode === 'plan') await planSpec(text);
-      else void quickPlanSpec(text);
-      setCommand('');
+      await planSpecFromTicket(ticket);
+    } catch (e) {
+      failCreate(e, ticket.key);
     } finally {
-      setCreating(null);
-    }
-  };
-
-  /** A ticket dropped on a column: the entry point decides which action runs. */
-  const dropArmed = async (phase: Exclude<SpecPhase, 'done'>) => {
-    if (!armed || creating) return;
-    const ticket = armed;
-    setCreating('ticket');
-    setArmed(null);
-    try {
-      if (phase === 'requirements') await planSpecFromTicket(ticket);
-      else void quickPlanSpecFromTicket(ticket);
-      void tickets.reload();
-    } finally {
-      setCreating(null);
+      clear();
     }
   };
 
@@ -269,17 +360,16 @@ export function HomeView() {
     setSel((s) => ({ ...s, [id]: !s[id] }));
   };
 
-  const removeSelected = async () => {
+  const removeSpecs = async (ids: string[]) => {
     setDeleting(true);
     setDeleteError(null);
     try {
-      for (const id of selIds) await deleteSpec(id);
+      for (const id of ids) await deleteSpec(id);
       // The Spec surface mounts on `activeSpecId`; deleting the spec it is
       // holding would leave it reading a folder that no longer exists.
-      if (activeSpecId && selIds.includes(activeSpecId)) closeSpec();
-      setSel({});
-      setConfirming(false);
-      setManage(false);
+      if (activeSpecId && ids.includes(activeSpecId)) closeSpec();
+      setCardMenu(null);
+      exitManage();
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -302,13 +392,6 @@ export function HomeView() {
     }
   };
 
-  const onCmdChange = (v: string) => {
-    setCommand(v);
-    if (v.endsWith('@') && (v.length === 1 || v[v.length - 2] === ' ')) setMenu('at');
-    else if (v === '/' || v.endsWith(' /')) setMenu('slash');
-    else setMenu(null);
-  };
-
   // ---- No workspace: focused open-folder hero ----
   if (!root) {
     return (
@@ -318,41 +401,51 @@ export function HomeView() {
             <OctoMark animated glow detail="simple" className="w-11" />
           </div>
           <h1 className="mt-5 text-2xl font-semibold tracking-tight text-ink-50">
-            Welcome to Octo
+            {t('Welcome to Octo', 'Bienvenido a Octo')}
           </h1>
           <p className="mt-2 text-sm text-dim leading-relaxed">
-            Open any folder to begin. Specs live in{' '}
+            {t(
+              'Open the folder of the project you want to work on. Octo keeps what it writes in',
+              'Abrí la carpeta del proyecto en el que querés trabajar. Octo guarda lo que escribe en'
+            )}{' '}
             <code className="font-mono text-[12px] text-accent-2 bg-accent/15 px-1.5 py-0.5 rounded">
               .octo/specs/
             </code>
-            ; your existing{' '}
+            {t('; the agents and skills you already have in', '; los agents y skills que ya tengas en')}{' '}
             <code className="font-mono text-[12px] text-accent-2 bg-accent/15 px-1.5 py-0.5 rounded">
               .claude/
             </code>{' '}
-            agents &amp; skills load automatically.
+            {t('load automatically.', 'se cargan solos.')}
           </p>
           <button
             onClick={pickWorkspace}
             className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-br from-accent to-accent-2 text-white text-sm font-semibold shadow-glow hover:opacity-95 transition"
           >
-            <FolderOpen size={16} /> Open folder
+            <FolderOpen size={16} /> {t('Open folder', 'Abrir carpeta')}
           </button>
         </div>
       </div>
     );
   }
 
+  const menuSpec = cardMenu ? shipped.find((s) => s.id === cardMenu) : undefined;
+  const shelfOpen = shelf || manage;
+
   return (
-    <div className="h-full flex flex-col bg-ink-950 overflow-hidden">
-      <div className="k-wide flex-1 min-h-0 flex flex-col pt-7 pb-5">
+    <div className="h-full bg-ink-950 overflow-y-auto">
+      <div className="k-wide min-h-full flex flex-col pt-7 pb-5">
         {/* greeting */}
         <div className="flex items-end justify-between gap-5 mb-3.5 shrink-0">
           <div>
             <div className="text-[12px] text-faint font-medium tracking-[0.02em] mb-1">
-              {greeting} · {inFlight.length} spec{inFlight.length === 1 ? '' : 's'} en vuelo
+              {greeting} ·{' '}
+              {t(
+                `${inFlight.length} spec${inFlight.length === 1 ? '' : 's'} in flight`,
+                `${inFlight.length} spec${inFlight.length === 1 ? '' : 's'} en vuelo`
+              )}
             </div>
             <h1 className="m-0 font-display text-[26px] font-semibold tracking-[-0.02em] text-ink-50">
-              ¿Qué construimos?
+              {t('What are we doing today?', '¿Qué hacemos hoy?')}
             </h1>
           </div>
           <div className="flex items-center gap-2 shrink-0 px-3 py-[7px] bg-card border border-ink-800">
@@ -361,201 +454,123 @@ export function HomeView() {
               {runningCount > 0 && <span className="absolute inset-0 bg-good animate-ping2" />}
             </span>
             <span className="text-xs text-dim">
-              <b className="text-ink-50 font-semibold">{runningCount}</b> agentes trabajando
+              <b className="text-ink-50 font-semibold">{runningCount}</b>{' '}
+              {t(
+                runningCount === 1 ? 'agent working' : 'agents working',
+                runningCount === 1 ? 'agente trabajando' : 'agentes trabajando'
+              )}
             </span>
           </div>
         </div>
 
-        {/* composer — creates specs */}
-        <div className="relative mb-4 shrink-0">
-          <div className="flex items-center gap-3 pl-4 pr-2.5 py-2.5 rounded-[15px] bg-card border border-ink-800 focus-within:border-accent/50 focus-within:shadow-glow transition">
-            <Sparkles size={18} className="text-accent-2 shrink-0" />
-            <input
-              ref={inputRef}
-              value={command}
-              onChange={(e) => onCmdChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) start(e.metaKey || e.ctrlKey ? 'quick' : 'plan');
-                if (e.key === 'Escape') setMenu(null);
-              }}
-              placeholder="Describí una feature o pegá un bug… terminá con ? para solo preguntar"
-              className="flex-1 min-w-0 bg-transparent border-none outline-none text-ink-50 text-[14.5px] placeholder:text-faint"
-            />
-            {selectedAgent && (
-              <span className="flex items-center gap-1 text-[11px] font-medium text-accent-2 bg-accent/15 pl-2 pr-1 py-1 shrink-0">
-                @{selectedAgent}
-                <button onClick={() => setSelectedAgent(null)} className="hover:text-ink-50">
-                  <X size={11} />
-                </button>
-              </span>
-            )}
-            {command.trim() && (
-              <span
-                className={cn(
-                  'flex items-center gap-1 text-[10.5px] font-semibold px-2 py-1 shrink-0',
-                  kindGuess === 'feature' ? 'text-accent-2 bg-accent/15' : 'text-warn bg-warn/15'
-                )}
-                title="Tipo de spec detectado"
-              >
-                {kindGuess === 'feature' ? <FileCode2 size={11} /> : <Bug size={11} />}
-                {kindGuess}
-              </span>
-            )}
+        {/* the four jobs — everything that starts work starts here */}
+        <JobLauncher tickets={tickets} onError={setCreateError} />
+
+        {createError && (
+          <div
+            role="alert"
+            className="mb-3 flex items-start gap-2 px-3 py-2 bg-bad/10 text-bad text-[12px] shrink-0"
+          >
+            <span className="flex-1 min-w-0 break-words">{createError}</span>
             <button
-              onClick={() => start('quick')}
-              disabled={!command.trim() || !!creating}
-              title="Plan rápido — redacta requirements y el plan sin paradas de aprobación"
-              className="flex items-center gap-1.5 h-[34px] px-3 bg-elev text-dim text-[12.5px] font-semibold hover:text-ink-50 transition disabled:opacity-40 shrink-0"
+              onClick={() => setCreateError(null)}
+              aria-label={t('Dismiss', 'Descartar')}
+              className="shrink-0 text-dim hover:text-ink-50"
             >
-              {creating === 'quick' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
-              Plan rápido
-            </button>
-            <button
-              onClick={() => start('plan')}
-              disabled={!command.trim() || !!creating}
-              title="Plan — crea el spec y abre Requirements. No corre nada hasta que pidas Draft"
-              className="flex items-center gap-1.5 h-[34px] px-3.5 bg-gradient-to-br from-accent to-accent-2 text-accent-fg text-[12.5px] font-bold shadow-glow hover:opacity-95 transition disabled:opacity-40 shrink-0"
-            >
-              {creating === 'plan' ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <ArrowUpRight size={14} />
-              )}
-              Plan
+              <X size={12} />
             </button>
           </div>
-
-          {/* / and @ popovers */}
-          {menu === 'slash' && skills.length > 0 && (
-            <Popover label="Skills">
-              {skills.slice(0, 6).map((k) => (
-                <button
-                  key={k.path}
-                  onMouseDown={() => {
-                    setCommand(`/${k.name} `);
-                    setMenu(null);
-                    inputRef.current?.focus();
-                  }}
-                  className="w-full flex items-center gap-3 px-2.5 py-2 hover:bg-accent/15 text-left"
-                >
-                  <Sparkles size={15} className="text-accent-2 w-4 text-center shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[13px] text-ink-50 font-medium truncate">{k.name}</div>
-                    <div className="text-[11px] text-faint truncate">{k.description}</div>
-                  </div>
-                </button>
-              ))}
-            </Popover>
-          )}
-          {menu === 'at' && agents.length > 0 && (
-            <Popover label="Agents">
-              {agents.slice(0, 6).map((a) => (
-                <button
-                  key={a.path}
-                  onMouseDown={() => {
-                    setSelectedAgent(a.name);
-                    setCommand(command.replace(/@$/, ''));
-                    setMenu(null);
-                    inputRef.current?.focus();
-                  }}
-                  className="w-full flex items-center gap-3 px-2.5 py-2 hover:bg-accent/15 text-left"
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[13px] text-ink-50 font-medium truncate">{a.name}</div>
-                    <div className="text-[11px] text-faint truncate">{a.description}</div>
-                  </div>
-                </button>
-              ))}
-            </Popover>
-          )}
-        </div>
+        )}
 
         {/* Notices are one line each: they announce, they don't occupy. */}
         {libraryUpgrade && (
           <NoticeStrip
             tone="agent"
             icon={<Sparkles size={13} />}
-            text={`Se actualizó la librería incluida en este workspace. ${seedSummary(libraryUpgrade)} — lo que habías editado quedó intacto.`}
-            action={{ label: 'Revisar', onClick: () => openLibrary('agents') }}
+            text={`${t(
+              'Octo’s defaults in this workspace were updated.',
+              'Se actualizaron los defaults de Octo en este workspace.'
+            )} ${seedSummary(libraryUpgrade)} — ${t(
+              'anything you had edited was left alone.',
+              'lo que habías editado quedó intacto.'
+            )}`}
+            action={{ label: t('Review', 'Revisar'), onClick: () => openLibrary('agents') }}
             onDismiss={dismissLibraryUpgrade}
+            dismissLabel={t('Dismiss', 'Descartar')}
           />
         )}
-        {agents.length === 0 && !firstRunDismissed && (
+        {!hasBundledLibrary(skills) && !firstRunDismissed && (
           <NoticeStrip
             tone="accent"
             icon={<Sparkles size={13} />}
-            text="Instalá los agentes, skills, steering y hooks que Octo trae — editables después en la Library."
+            text={t(
+              'Install Octo’s defaults: the roles and instructions Claude works with here. You can edit them later in Library.',
+              'Instalá los defaults de Octo: los roles y las instrucciones con los que Claude trabaja acá. Después los editás en Library.'
+            )}
+            title={t(
+              'Agents are Claude with a role (planner, frontend expert…). Skills are instructions added to a run. Steering is notes about your project added to every run. Hooks are runs that start by themselves on an event.',
+              'Los agents son Claude con un rol (planner, frontend expert…). Las skills son instrucciones que se suman a un run. Steering son notas sobre tu proyecto que se suman a cada run. Los hooks son runs que arrancan solos ante un evento.'
+            )}
             action={{
-              label: seeding ? 'Instalando…' : 'Instalar defaults',
+              label: seeding ? t('Installing…', 'Instalando…') : t('Install defaults', 'Instalar defaults'),
               onClick: seed,
               primary: true,
             }}
-            secondary={{ label: 'Quick start', icon: <GraduationCap size={13} />, onClick: () => setQuickStart(true) }}
+            secondary={{
+              label: 'Quick Start',
+              icon: <GraduationCap size={13} />,
+              onClick: openQuickStart,
+            }}
             onDismiss={dismissFirstRun}
+            dismissLabel={t('Dismiss', 'Descartar')}
           />
         )}
 
         {/* ============================ the board ============================ */}
-        <div className="flex-1 min-h-0 flex">
+        <div className="flex-1 min-h-[540px] h-[calc(100vh-190px)] flex">
           {hasInbox && (
             <div className="w-[366px] max-[1180px]:w-[292px] shrink-0 pr-[22px] border-r border-ink-850">
               <TicketInbox
                 groups={tickets.groups}
                 loading={tickets.loading}
                 stale={tickets.stale}
+                error={tickets.error}
                 reload={() => void tickets.reload()}
-                armedKey={armed?.key ?? null}
-                onArm={setArmed}
-                busy={creating === 'ticket'}
+                onStart={(ticket, how) => void startFromTicket(ticket, how)}
+                starting={starting}
               />
             </div>
           )}
 
           <div className={cn('flex-1 min-w-0 flex flex-col min-h-0', hasInbox && 'pl-[22px]')}>
-            {/* board header — or, while a ticket is armed, what it is waiting for */}
             <div className="flex items-center gap-2.5 h-[26px] mb-3 shrink-0">
-              {armed ? (
-                <div className="flex items-center gap-2.5 w-full h-full px-2.5 bg-accent/10 ring-1 ring-inset ring-accent/45">
-                  <span className="font-mono text-[11px] text-accent-text shrink-0">
-                    {armed.key}
-                  </span>
-                  {/* the title, not just the key: this bar is the last thing
-                      you read before a spec gets created from the ticket */}
-                  <span className="text-[12px] text-ink-200 truncate">
-                    {armed.title || '¿cómo entra al board?'}
-                  </span>
-                  {armed.title && (
-                    <span className="text-[12px] text-faint shrink-0">¿cómo entra?</span>
-                  )}
-                  <div className="flex-1" />
-                  <button
-                    onClick={() => setArmed(null)}
-                    className="text-[11.5px] text-faint hover:text-ink-100 transition"
-                  >
-                    Cancelar (Esc)
-                  </button>
-                </div>
-              ) : (
+              <h2 className="m-0 font-display text-[13px] font-semibold text-ink-50 tracking-[0.01em]">
+                {t('In flight', 'En vuelo')}
+              </h2>
+              {inFlight.length > 0 && (
+                <span className="text-[11.5px] text-ink-600 truncate">{boardSummary}</span>
+              )}
+              <div className="flex-1" />
+              {/* With no specs there is nothing to analyse and nothing to select. */}
+              {specs.length > 0 && (
                 <>
-                  <h2 className="m-0 font-display text-[13px] font-semibold text-ink-50 tracking-[0.01em]">
-                    En vuelo
-                  </h2>
-                  <span className="text-[11.5px] text-ink-600 truncate">{boardSummary}</span>
-                  <div className="flex-1" />
                   <button
                     onClick={() => openActivity('specs')}
-                    title="Historial de runs y tiempo por spec — Activity › Specs"
+                    title={t(
+                      'How many Claude runs each spec took, and how long — Activity › Analytics',
+                      'Cuántos runs de Claude llevó cada spec, y cuánto tiempo — Activity › Analytics'
+                    )}
                     className="flex items-center gap-1.5 h-[26px] px-2.5 text-[12px] text-dim hover:text-ink-50 transition"
                   >
-                    <BarChart3 size={13} /> Analíticas
+                    <BarChart3 size={13} /> {t('Analytics', 'Analíticas')}
                   </button>
                   <button
-                    onClick={() => {
-                      setManage((m) => !m);
-                      setSel({});
-                      setConfirming(false);
-                      setArmed(null);
-                    }}
+                    onClick={() => (manage ? exitManage() : (setCardMenu(null), setManage(true)))}
+                    aria-pressed={manage}
+                    title={t(
+                      'Tick several specs to delete them at once',
+                      'Tildá varios specs para borrarlos juntos'
+                    )}
                     className={cn(
                       'flex items-center gap-1.5 h-[26px] px-2.5 border text-[12px] font-semibold transition',
                       manage
@@ -563,27 +578,54 @@ export function HomeView() {
                         : 'bg-transparent border-ink-800 text-dim hover:border-accent/50 hover:text-accent-text'
                     )}
                   >
-                    <ListChecks size={13} /> Gestionar
+                    <ListChecks size={13} /> {t('Select', 'Seleccionar')}
                   </button>
                 </>
               )}
             </div>
 
-            {/* columns */}
-            <div className="flex-1 min-h-0 grid grid-cols-3 gap-3">
-              {COLUMNS.map((col) => {
-                const cards = inFlight.filter((s) => s.phase === col.phase);
-                const entry = armed ? ENTRY_POINTS[col.phase] : undefined;
-                return (
+            {inFlight.length === 0 ? (
+              // One line instead of three empty boxes: where to start, and the
+              // other way in that an empty board gives no hint of.
+              <div className="flex-1 min-h-0 flex flex-col items-start gap-2 pt-1">
+                <p className="m-0 text-[13px] text-dim leading-relaxed max-w-[62ch]">
+                  {t(
+                    'Nothing in flight. Pick a job above — a spec appears here and moves through Requirements, Plan and Build as you approve it.',
+                    'Nada en vuelo. Elegí un trabajo arriba — acá aparece un spec que pasa por Requirements, Plan y Build a medida que lo aprobás.'
+                  )}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+                  <button
+                    onClick={() => useUi.getState().focusComposer()}
+                    className="text-accent-text hover:underline"
+                  >
+                    {t('Write the first one', 'Escribir el primero')}
+                  </button>
+                  {!hasInbox && (
+                    <button
+                      onClick={() => openLibrary('tickets')}
+                      title={t(
+                        'Jira or another tracker: its open tickets show up here and a spec can start from one',
+                        'Jira u otro tracker: sus tickets abiertos aparecen acá y un spec puede arrancar desde uno'
+                      )}
+                      className="text-dim hover:text-ink-50 hover:underline"
+                    >
+                      {t('Connect a tracker', 'Conectar un tracker')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 grid grid-cols-3 gap-3">
+                {COLUMNS.map((col) => (
                   <BoardColumn
                     key={col.phase}
                     label={col.label}
-                    emptyText={col.empty}
-                    cards={cards}
+                    hint={t(...col.hint)}
+                    emptyText={t(...col.empty)}
+                    cards={inFlight.filter((s) => s.phase === col.phase)}
                     runningBySpec={runningBySpec}
-                    entry={entry}
-                    onDrop={() => void dropArmed(col.phase)}
-                    dropping={creating === 'ticket'}
+                    unauthored={unauthored}
                     manage={manage}
                     sel={sel}
                     onToggleSel={toggleSel}
@@ -592,119 +634,193 @@ export function HomeView() {
                     onOpen={(s) => openSpec(s.id, stageForPhase(s.phase))}
                     onRuns={() => openActivity('runs')}
                     trackerById={trackerById}
-                    onDeleteOne={(id) => {
-                      setCardMenu(null);
-                      setManage(true);
-                      setSel({ [id]: true });
-                      setConfirming(true);
-                    }}
+                    onDeleteOne={(id) => removeSpecs([id])}
+                    t={t}
                   />
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
 
             {/* shelf — shipped work is reference, not workspace */}
-            <div className="shrink-0 mt-3">
-              <button
-                onClick={() => setShelf((v) => !v)}
-                className="w-full flex items-center gap-2.5 h-9 px-3 bg-raised border-t border-ink-800 text-dim hover:text-ink-50 transition text-left"
-              >
-                <ChevronRight
-                  size={12}
-                  strokeWidth={2.2}
-                  className={cn('shrink-0 transition-transform', shelf && 'rotate-90')}
-                />
-                <span className="font-display text-[11px] font-semibold tracking-[0.06em]">
-                  ENTREGADO
-                </span>
-                <span className="font-mono text-[11px] text-ink-600">{shipped.length}</span>
-                <div className="flex-1" />
-                {!shelf && (
-                  <span className="text-[11px] text-ink-600 truncate max-[1180px]:hidden">
-                    el trabajo entregado vive acá, fuera del board
+            {shipped.length > 0 && (
+              <div className="shrink-0 mt-3">
+                <button
+                  onClick={() => setShelf((v) => !v)}
+                  aria-expanded={shelfOpen}
+                  className="w-full flex items-center gap-2.5 h-9 px-3 bg-raised border-t border-ink-800 text-dim hover:text-ink-50 transition text-left"
+                >
+                  <ChevronRight
+                    size={12}
+                    strokeWidth={2.2}
+                    className={cn('shrink-0 transition-transform', shelfOpen && 'rotate-90')}
+                  />
+                  <span className="font-display text-[11px] font-semibold tracking-[0.06em]">
+                    {t('SHIPPED', 'ENTREGADO')}
                   </span>
-                )}
-              </button>
-              {shelf && (
-                <div className="flex flex-wrap gap-1.5 pt-2.5 max-h-[124px] overflow-y-auto">
-                  {shipped.length === 0 && (
-                    <span className="text-[11.5px] text-ink-600 px-1 py-1.5">
-                      Todavía no entregaste nada.
+                  <span className="font-mono text-[11px] text-ink-600">{shipped.length}</span>
+                  <div className="flex-1" />
+                  {!shelfOpen && (
+                    <span className="text-[11px] text-ink-600 truncate max-[1180px]:hidden">
+                      {t(
+                        'finished work lives here, off the board',
+                        'el trabajo entregado vive acá, fuera del board'
+                      )}
                     </span>
                   )}
-                  {shipped.map((s) => (
+                </button>
+                {shelfOpen && (
+                  <div className="flex flex-wrap gap-1.5 pt-2.5 max-h-[124px] overflow-y-auto">
+                    {shipped.map((s) => {
+                      const checked = !!sel[s.id];
+                      return (
+                        <div
+                          key={s.id}
+                          data-spec-menu={cardMenu === s.id ? '' : undefined}
+                          className={cn(
+                            'flex items-center h-7 border transition',
+                            checked
+                              ? 'bg-accent/[0.10] border-accent/65'
+                              : 'bg-raised border-ink-800 hover:border-accent/45'
+                          )}
+                        >
+                          <button
+                            onClick={() => (manage ? toggleSel(s.id) : openSpec(s.id, 'build'))}
+                            aria-pressed={manage ? checked : undefined}
+                            className="flex items-center gap-2 h-full pl-2.5 pr-1.5"
+                          >
+                            {manage ? (
+                              <span
+                                className={cn(
+                                  'w-3.5 h-3.5 shrink-0 border grid place-items-center',
+                                  checked ? 'bg-accent border-accent' : 'border-ink-600'
+                                )}
+                              >
+                                {checked && (
+                                  <Check size={10} className="text-accent-fg" strokeWidth={3.5} />
+                                )}
+                              </span>
+                            ) : (
+                              <CheckCircle2 size={12} className="text-good shrink-0" />
+                            )}
+                            <span className="text-[12px] text-dim">{s.name}</span>
+                            <span className="font-mono text-[10px] text-ink-600">
+                              {ago(s.updatedAt)}
+                            </span>
+                          </button>
+                          {!manage && (
+                            <button
+                              onClick={() => setCardMenu(cardMenu === s.id ? null : s.id)}
+                              aria-label={t(`More actions for ${s.name}`, `Más acciones para ${s.name}`)}
+                              aria-expanded={cardMenu === s.id}
+                              title={t('More actions', 'Más acciones')}
+                              className="w-6 h-full grid place-items-center text-ink-600 hover:text-ink-100 transition"
+                            >
+                              <MoreHorizontal size={13} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {/* A shelf item's menu sits under the shelf rather than floating
+                    over it: the chips scroll, and a popover would be clipped. */}
+                {shelfOpen && menuSpec && !manage && (
+                  <div
+                    data-spec-menu=""
+                    className="mt-2 flex flex-wrap items-center gap-2 px-3 py-2 bg-elev ring-1 ring-line"
+                  >
+                    <span className="text-[12px] text-ink-50 font-semibold truncate">
+                      {menuSpec.name}
+                    </span>
+                    <div className="flex-1" />
                     <button
-                      key={s.id}
-                      onClick={() => openSpec(s.id, 'build')}
-                      className="flex items-center gap-2 h-7 px-2.5 bg-raised border border-ink-800 hover:border-accent/45 transition"
+                      onClick={() => {
+                        setCardMenu(null);
+                        openSpec(menuSpec.id, 'build');
+                      }}
+                      className="h-7 px-3 border border-ink-800 text-dim text-[12px] hover:text-ink-50 transition"
                     >
-                      <CheckCircle2 size={12} className="text-good shrink-0" />
-                      <span className="text-[12px] text-dim">{s.name}</span>
-                      <span className="font-mono text-[10px] text-ink-600">{ago(s.updatedAt)}</span>
+                      {t('Open the spec', 'Abrir el spec')}
                     </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <ConfirmButton
+                      detail={<DeleteDetail ids={[menuSpec.id]} names={menuSpec.name} t={t} />}
+                      confirmLabel={t('Yes, delete', 'Sí, borrar')}
+                      onConfirm={() => removeSpecs([menuSpec.id])}
+                      className="flex items-center gap-1.5 h-7 px-3 border border-bad/45 text-danger-text text-[12px] font-semibold hover:bg-bad/10 transition"
+                    >
+                      <Trash2 size={13} /> {t('Delete', 'Borrar')}
+                    </ConfirmButton>
+                  </div>
+                )}
+              </div>
+            )}
 
-            {/* the delete lives where the selection is */}
-            {selIds.length > 0 && (
+            {/* Select mode's bar: the delete lives where the selection is, and
+                Cancel puts the board back exactly as it was. */}
+            {manage && (
               <div
                 className={cn(
-                  'shrink-0 mt-2.5 flex items-center gap-3 h-12 px-3.5 bg-card ring-1 ring-inset',
+                  'shrink-0 mt-2.5 flex items-center gap-3 min-h-12 px-3.5 py-2 bg-card ring-1 ring-inset',
                   confirming ? 'ring-bad/45' : 'ring-ink-50/10'
                 )}
               >
                 {confirming ? (
                   <>
                     <AlertTriangle size={16} className="text-danger-text shrink-0" />
-                    <span className="text-[12px] text-ink-200 flex-1 min-w-0">
-                      Se borran <b className="text-ink-50">{selNames}</b> de{' '}
-                      <code className="font-mono text-[11px] text-danger-text">.octo/specs/</code> y
-                      todo su historial de runs. No se puede deshacer.
+                    <span role="alert" className="text-[12px] text-ink-200 flex-1 min-w-0">
+                      <DeleteDetail ids={selIds} names={selNames} t={t} />
                     </span>
                     <button
-                      onClick={() => setConfirming(false)}
+                      onClick={exitManage}
                       disabled={deleting}
                       className="h-7 px-3 border border-ink-800 text-dim text-[12px] hover:text-ink-50 transition disabled:opacity-40"
                     >
-                      Cancelar
+                      {t('Cancel', 'Cancelar')}
                     </button>
                     <button
-                      onClick={() => void removeSelected()}
+                      onClick={() => void removeSpecs(selIds)}
                       disabled={deleting}
                       className="flex items-center gap-1.5 h-7 px-3.5 bg-bad text-white text-[12px] font-bold hover:opacity-90 transition disabled:opacity-50"
                     >
                       {deleting && <Loader2 size={12} className="animate-spin" />}
-                      Sí, borrar {selIds.length}
+                      {t(`Yes, delete ${selIds.length}`, `Sí, borrar ${selIds.length}`)}
                     </button>
                   </>
                 ) : (
                   <>
                     <span className="text-[12.5px] text-ink-50 font-semibold shrink-0">
-                      {selIds.length} seleccionado{selIds.length === 1 ? '' : 's'}
+                      {selIds.length === 0
+                        ? t('Tick the specs to delete', 'Tildá los specs a borrar')
+                        : t(
+                            `${selIds.length} selected`,
+                            `${selIds.length} seleccionado${selIds.length === 1 ? '' : 's'}`
+                          )}
                     </span>
                     <span className="text-[11.5px] text-faint flex-1 min-w-0 truncate">
                       {selNames}
                     </span>
                     <button
-                      onClick={() => setSel({})}
+                      onClick={exitManage}
                       className="h-7 px-3 border border-ink-800 text-dim text-[12px] hover:text-ink-50 transition"
                     >
-                      Deseleccionar
+                      {t('Cancel', 'Cancelar')}
                     </button>
                     <button
                       onClick={() => setConfirming(true)}
-                      className="flex items-center gap-1.5 h-7 px-3 bg-bad/[0.12] border border-bad/45 text-danger-text text-[12px] font-semibold hover:bg-bad/20 transition"
+                      disabled={selIds.length === 0}
+                      className="flex items-center gap-1.5 h-7 px-3 bg-bad/[0.12] border border-bad/45 text-danger-text text-[12px] font-semibold hover:bg-bad/20 transition disabled:opacity-40"
                     >
-                      <Trash2 size={13} /> Borrar
+                      <Trash2 size={13} /> {t('Delete', 'Borrar')}
                     </button>
                   </>
                 )}
               </div>
             )}
             {deleteError && (
-              <p className="shrink-0 mt-2 text-[12px] text-danger-text">{deleteError}</p>
+              <p role="alert" className="shrink-0 mt-2 text-[12px] text-danger-text">
+                {t('Could not delete', 'No se pudo borrar')}: {deleteError}
+              </p>
             )}
           </div>
         </div>
@@ -722,12 +838,10 @@ export function HomeView() {
  */
 function BoardColumn({
   label,
+  hint,
   emptyText,
   cards,
   runningBySpec,
-  entry,
-  onDrop,
-  dropping,
   manage,
   sel,
   onToggleSel,
@@ -737,16 +851,19 @@ function BoardColumn({
   onRuns,
   onDeleteOne,
   trackerById,
+  unauthored,
+  t,
 }: {
   label: string;
+  /** what the phase means, in plain words — the label's tooltip */
+  hint: string;
   emptyText: string;
   cards: SpecMeta[];
   runningBySpec: Map<string, number>;
+  /** ids of the specs whose current document is still empty */
+  unauthored: Set<string>;
   /** provider id → its config, so a card can wear its tracker's mark */
   trackerById: Map<string, TicketProviderConfig>;
-  entry?: { label: string; sub: string };
-  onDrop: () => void;
-  dropping: boolean;
   manage: boolean;
   sel: Record<string, boolean>;
   onToggleSel: (id: string) => void;
@@ -754,25 +871,46 @@ function BoardColumn({
   onCardMenu: (id: string | null) => void;
   onOpen: (spec: SpecMeta) => void;
   onRuns: () => void;
-  onDeleteOne: (id: string) => void;
+  onDeleteOne: (id: string) => Promise<void>;
+  t: Translate;
 }) {
-  const tones = cards.map((s) => toneOf(s, runningBySpec.get(s.id) ?? 0).tone);
-  const running = tones.filter((t) => t === 'run').length;
-  const waiting = tones.filter((t) => t === 'wait').length;
-  const ready = tones.filter((t) => t === 'ready').length;
+  const tones = cards.map(
+    (s) => toneOf(s, runningBySpec.get(s.id) ?? 0, unauthored.has(s.id)).tone
+  );
+  const running = tones.filter((x) => x === 'run').length;
+  const waiting = tones.filter((x) => x === 'wait').length;
+  const ready = tones.filter((x) => x === 'ready').length;
 
   const head = running
-    ? { rule: 'bg-accent', name: 'text-accent-text', note: `${running} corriendo`, noteCls: 'text-accent-num' }
+    ? {
+        rule: 'bg-accent',
+        name: 'text-accent-text',
+        note: t(`${running} running`, `${running} corriendo`),
+        noteCls: 'text-accent-num',
+      }
     : waiting
-      ? { rule: 'bg-agent', name: 'text-agent-text', note: `${waiting} te espera`, noteCls: 'text-agent-text' }
+      ? {
+          rule: 'bg-agent',
+          name: 'text-agent-text',
+          note: t(`${waiting} waiting on you`, `${waiting} te espera${waiting === 1 ? '' : 'n'}`),
+          noteCls: 'text-agent-text',
+        }
       : ready
-        ? { rule: 'bg-accent/40', name: 'text-dim', note: `${ready} listo`, noteCls: 'text-faint' }
+        ? {
+            rule: 'bg-accent/40',
+            name: 'text-dim',
+            note: t(`${ready} ready`, `${ready} listo${ready === 1 ? '' : 's'}`),
+            noteCls: 'text-faint',
+          }
         : { rule: 'bg-ink-800', name: 'text-ink-600', note: '', noteCls: 'text-ink-600' };
 
   return (
     <div className="flex flex-col min-w-0 min-h-0">
       <div className="shrink-0 flex items-center gap-2 pb-2">
-        <span className={cn('font-display text-[11px] font-semibold tracking-[0.06em]', head.name)}>
+        <span
+          title={hint}
+          className={cn('font-display text-[11px] font-semibold tracking-[0.06em]', head.name)}
+        >
           {label}
         </span>
         <div className="flex-1" />
@@ -784,25 +922,12 @@ function BoardColumn({
       <div className={cn('h-0.5 shrink-0', head.rule)} />
 
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pt-2 -mr-2 pr-2">
-        {entry && (
-          <button
-            onClick={onDrop}
-            disabled={dropping}
-            className="shrink-0 flex flex-col items-start gap-1 px-3 py-3.5 bg-accent/[0.06] border border-dashed border-accent/55 hover:bg-accent/[0.12] hover:border-accent transition text-left disabled:opacity-50"
-          >
-            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-accent-text">
-              {dropping && <Loader2 size={12} className="animate-spin" />}
-              {entry.label}
-            </span>
-            <span className="text-[11px] text-faint">{entry.sub}</span>
-          </button>
-        )}
-
         {cards.map((spec) => (
           <SpecCard
             key={spec.id}
             spec={spec}
             running={runningBySpec.get(spec.id) ?? 0}
+            unauthored={unauthored.has(spec.id)}
             manage={manage}
             checked={!!sel[spec.id]}
             onToggle={() => onToggleSel(spec.id)}
@@ -812,10 +937,11 @@ function BoardColumn({
             onRuns={onRuns}
             onDelete={() => onDeleteOne(spec.id)}
             tracker={spec.ticket ? trackerById.get(spec.ticket.provider) : undefined}
+            t={t}
           />
         ))}
 
-        {cards.length === 0 && !entry && (
+        {cards.length === 0 && (
           <div className="shrink-0 px-3 py-4 border border-dashed border-ink-800 text-[11.5px] text-ink-600 text-center">
             {emptyText}
           </div>
@@ -842,9 +968,13 @@ function SpecCard({
   onRuns,
   onDelete,
   tracker,
+  unauthored,
+  t,
 }: {
   spec: SpecMeta;
   running: number;
+  /** the current phase's document is still empty */
+  unauthored: boolean;
   /** the tracker the linked ticket lives in, when it is still configured */
   tracker?: TicketProviderConfig;
   manage: boolean;
@@ -854,16 +984,17 @@ function SpecCard({
   onMenu: () => void;
   onOpen: () => void;
   onRuns: () => void;
-  onDelete: () => void;
+  onDelete: () => Promise<void>;
+  t: Translate;
 }) {
-  const { tone, label, cta } = toneOf(spec, running);
+  const { tone, label, cta } = toneOf(spec, running, unauthored);
   const isRunning = tone === 'run';
 
   return (
     <div
       onClick={manage ? onToggle : onOpen}
       className={cn(
-        'group relative shrink-0 flex flex-col px-3 pt-2.5 pb-2.5 cursor-pointer ring-1 ring-inset transition',
+        'relative shrink-0 flex flex-col px-3 pt-2.5 pb-2.5 cursor-pointer ring-1 ring-inset transition',
         checked
           ? 'bg-accent/[0.10] ring-accent/65'
           : isRunning
@@ -958,29 +1089,54 @@ function SpecCard({
             {cta}
           </button>
         )}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onMenu();
-          }}
-          title="Más acciones"
-          className={cn(
-            'shrink-0 w-[22px] h-[22px] grid place-items-center text-ink-600 hover:text-ink-100 transition',
-            menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-          )}
-        >
-          <MoreHorizontal size={14} />
-        </button>
+        {/* Always visible, only dim: a menu that appears on hover is a menu
+            the keyboard and the trackpad-averse never find. */}
+        {!manage && (
+          <button
+            data-spec-menu={menuOpen ? '' : undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMenu();
+            }}
+            title={t('More actions', 'Más acciones')}
+            aria-label={t(`More actions for ${spec.name}`, `Más acciones para ${spec.name}`)}
+            aria-expanded={menuOpen}
+            className={cn(
+              'shrink-0 w-[22px] h-[22px] grid place-items-center hover:text-ink-100 transition',
+              menuOpen ? 'text-ink-100' : 'text-ink-600'
+            )}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+        )}
       </div>
 
-      {menuOpen && (
+      {menuOpen && !manage && (
         <div
+          data-spec-menu=""
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-2 bottom-9 w-[196px] bg-elev ring-1 ring-line p-1 z-30 animate-rise"
+          className="absolute right-2 top-2 w-[232px] max-w-[calc(100%-16px)] bg-elev ring-1 ring-line p-1 z-30 animate-rise cursor-default"
         >
-          <MenuItem label="Abrir el spec" onClick={onOpen} />
-          <MenuItem label="Ver runs en Activity" onClick={onRuns} />
-          <MenuItem label="Borrar spec e historial" danger onClick={onDelete} />
+          <MenuItem label={t('Open the spec', 'Abrir el spec')} onClick={onOpen} />
+          <MenuItem
+            label={t('View its runs in Activity', 'Ver sus runs en Activity')}
+            title={t(
+              'A run is one time Claude was started for this spec',
+              'Un run es cada vez que se arrancó Claude para este spec'
+            )}
+            onClick={onRuns}
+          />
+          {/* Confirmed here, in the menu the click came from — not in a bar at
+              the far end of the board. */}
+          <ConfirmButton
+            stack
+            detail={<DeleteDetail ids={[spec.id]} names={spec.name} t={t} />}
+            confirmLabel={t('Yes, delete', 'Sí, borrar')}
+            onConfirm={onDelete}
+            className="w-full text-left px-2.5 py-[7px] text-[12px] text-danger-text hover:bg-line transition"
+          >
+            {t('Delete spec and its history…', 'Borrar spec e historial…')}
+          </ConfirmButton>
         </div>
       )}
     </div>
@@ -989,20 +1145,18 @@ function SpecCard({
 
 function MenuItem({
   label,
+  title,
   onClick,
-  danger,
 }: {
   label: string;
+  title?: string;
   onClick: () => void;
-  danger?: boolean;
 }) {
   return (
     <button
       onClick={onClick}
-      className={cn(
-        'w-full text-left px-2.5 py-[7px] text-[12px] hover:bg-line transition',
-        danger ? 'text-danger-text' : 'text-ink-100'
-      )}
+      title={title}
+      className="w-full text-left px-2.5 py-[7px] text-[12px] text-ink-100 hover:bg-line transition"
     >
       {label}
     </button>
@@ -1014,16 +1168,21 @@ function NoticeStrip({
   tone,
   icon,
   text,
+  title,
   action,
   secondary,
   onDismiss,
+  dismissLabel,
 }: {
   tone: 'accent' | 'agent';
   icon: React.ReactNode;
   text: string;
+  /** the plain-words explanation of any term the one line had no room for */
+  title?: string;
   action: { label: string; onClick: () => void; primary?: boolean };
   secondary?: { label: string; icon: React.ReactNode; onClick: () => void };
   onDismiss: () => void;
+  dismissLabel: string;
 }) {
   return (
     <div
@@ -1035,7 +1194,9 @@ function NoticeStrip({
       <span className={cn('shrink-0', tone === 'accent' ? 'text-accent' : 'text-agent-text')}>
         {icon}
       </span>
-      <span className="flex-1 min-w-0 text-[12px] text-ink-200 truncate">{text}</span>
+      <span title={title ?? text} className="flex-1 min-w-0 text-[12px] text-ink-200 truncate">
+        {text}
+      </span>
       {secondary && (
         <button
           onClick={secondary.onClick}
@@ -1060,22 +1221,12 @@ function NoticeStrip({
       </button>
       <button
         onClick={onDismiss}
-        title="Descartar"
+        title={dismissLabel}
+        aria-label={dismissLabel}
         className="shrink-0 w-6 h-6 grid place-items-center text-ink-600 hover:text-ink-50 transition"
       >
         <X size={13} />
       </button>
-    </div>
-  );
-}
-
-function Popover({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="absolute top-[58px] left-3.5 w-[330px] bg-elev border border-ink-700 shadow-card p-1.5 z-30 animate-rise">
-      <div className="text-[10px] font-semibold tracking-[0.12em] text-faint px-2.5 pt-1.5 pb-1.5">
-        {label.toUpperCase()}
-      </div>
-      {children}
     </div>
   );
 }

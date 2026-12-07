@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, RotateCcw, AlertTriangle, ChevronRight, Link2, Eye } from 'lucide-react';
+import { Loader2, RotateCcw, AlertTriangle, ChevronRight, Link2, Eye, Zap } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { tr, useT } from '../../lib/i18n';
 import { TrackerMark } from '../../lib/trackerBrand';
-import { bridgeReady, STALE_BRIDGE } from '../../lib/bridge';
+import { bridgeReady, staleBridge } from '../../lib/bridge';
 import type { SpecMeta, TicketProviderConfig, TicketSummary } from '../../../electron/shared/types';
 
 export interface TicketGroup {
@@ -17,7 +18,7 @@ export interface TicketGroup {
  * Loading the open work out of every configured tracker.
  *
  * Lifted out of the component because Home decides the *layout* from the
- * answer: with no tracker configured there is no Entrada pane at all and the
+ * answer: with no tracker configured there is no inbox pane at all and the
  * board takes the whole width, which the pane cannot decide from inside itself.
  */
 export function useTicketGroups(root: string | null) {
@@ -25,9 +26,12 @@ export function useTicketGroups(root: string | null) {
   const [hasProviders, setHasProviders] = useState(false);
   const [loading, setLoading] = useState(false);
   const [stale, setStale] = useState(false);
+  // A failed load is not "no open tickets": the pane has to be able to tell
+  // the two apart, or an unreachable tracker reads as an empty one.
+  const [error, setError] = useState<string | null>(null);
 
   // Two reads, on purpose. `listProviders` is a local config read and answers
-  // *whether there is an Entrada pane at all*; `listOpen` talks to every
+  // *whether there is an inbox pane at all*; `listOpen` talks to every
   // tracker over MCP and can take seconds. Deciding the layout from the slow
   // one makes the board jump sideways once the network answers.
   useEffect(() => {
@@ -53,10 +57,12 @@ export function useTicketGroups(root: string | null) {
       return;
     }
     setLoading(true);
+    setError(null);
     try {
       setGroups(await window.octo.tickets.listOpen({ root, limit: 30 }));
-    } catch {
+    } catch (e) {
       setGroups([]);
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -66,15 +72,15 @@ export function useTicketGroups(root: string | null) {
     void reload();
   }, [reload]);
 
-  return { groups, hasProviders, loading, stale, reload };
+  return { groups, hasProviders, loading, stale, error, reload };
 }
 
 interface Lane {
   id: string;
   label: string;
-  /** the tracker this lane draws from — absent on the *Ya con spec* lane */
+  /** the tracker this lane draws from — absent on the *Already has a spec* lane */
   provider?: TicketProviderConfig;
-  /** tickets nothing covers yet — clicking one arms it for the board */
+  /** tickets nothing covers yet — the ones a spec can be started from */
   open: TicketSummary[];
   /** tickets a spec already covers, paired with it and with their tracker */
   linked: { ticket: TicketSummary; spec: SpecMeta; provider: TicketProviderConfig }[];
@@ -114,7 +120,12 @@ function buildLanes(groups: TicketGroup[], specs: SpecMeta[]): Lane[] {
   }
 
   if (linked.length) {
-    lanes.push({ id: '__linked', label: 'Ya con spec', open: [], linked });
+    lanes.push({
+      id: '__linked',
+      label: tr('Already has a spec', 'Ya con spec'),
+      open: [],
+      linked,
+    });
   }
   return lanes;
 }
@@ -144,12 +155,12 @@ function age(iso: string | undefined): string | null {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return null;
   const mins = Math.round((Date.now() - t) / 60_000);
-  if (mins < 1) return 'ahora';
+  if (mins < 1) return tr('now', 'ahora');
   if (mins < 60) return `${mins}m`;
   const h = Math.round(mins / 60);
   if (h < 24) return `${h}h`;
   const d = Math.round(h / 24);
-  return d < 60 ? `${d}d` : `${Math.round(d / 30)}me`;
+  return d < 60 ? `${d}d` : `${Math.round(d / 30)}${tr('mo', 'me')}`;
 }
 
 /**
@@ -165,73 +176,43 @@ function metaLine(t: TicketSummary): string[] {
   );
 }
 
-/**
- * The **read** half of a ticket row: its own column on the right edge, with a
- * rule between it and the row.
- *
- * It was a 12px icon that faded in on hover, in the corner, and it was
- * effectively invisible — a discovery affordance you have to already know about
- * has failed at the one job it has. So it is a persistent target now: a real
- * column, sized like a control, legible at rest. That costs 36px of a pane that
- * has room for it, and it buys the answer to "can I look at this without
- * starting it?" being visible rather than remembered.
- *
- * The rule is what stops it reading as decoration inside the row: it is a
- * *different action*, and it has to look separable to be clicked deliberately.
- */
-function InspectRail({ onClick, ticketKey }: { onClick: () => void; ticketKey: string }) {
-  return (
-    <button
-      onClick={onClick}
-      title={`Ver ${ticketKey} — leer el ticket sin crear nada`}
-      aria-label={`Ver ${ticketKey}`}
-      className="shrink-0 w-9 grid place-items-center border-l border-ink-800 bg-ink-50/[0.025] text-dim hover:bg-accent/[0.14] hover:text-accent-text focus-visible:bg-accent/[0.14] focus-visible:text-accent-text transition"
-    >
-      <Eye size={14} />
-    </button>
-  );
-}
+export type TicketStart = 'plan' | 'quick';
 
 interface Props {
   groups: TicketGroup[];
   loading: boolean;
   stale: boolean;
+  /** why the last load failed, when it did */
+  error: string | null;
   reload: () => void;
-  /** `TicketSummary.key` of the ticket waiting for a board column, if any */
-  armedKey: string | null;
-  onArm: (ticket: TicketSummary | null) => void;
-  /** true while a spec is being created — the pane stops accepting clicks */
-  busy: boolean;
+  /** start a spec from a ticket: stop at each approval, or draft both documents */
+  onStart: (ticket: TicketSummary, how: TicketStart) => void;
+  /** the ticket a spec is being created from right now, and how */
+  starting: { key: string; how: TicketStart } | null;
 }
 
 /**
- * **Entrada** — the board's left pane: the open work already sitting in your
+ * **Inbox** — the board's left pane: the open work already sitting in your
  * trackers, one lane per source.
  *
  * Most specs do not start from a blank prompt; they start from a ticket
- * somebody already wrote. Clicking one *arms* it, and the board answers by
- * lighting up the two columns a spec can legitimately start in — so the ticket
- * becomes the brief and the spec is linked from birth.
+ * somebody already wrote. A row does two things and shows both: clicking it
+ * *reads* the ticket (the slide-over, which writes nothing), and its two
+ * buttons *start* a spec from it — the same **Plan** and **Quick plan** the
+ * slide-over ends with. There is no intermediate "armed" state to discover.
  */
-export function TicketInbox({
-  groups,
-  loading,
-  stale,
-  reload,
-  armedKey,
-  onArm,
-  busy,
-}: Props) {
+export function TicketInbox({ groups, loading, stale, error, reload, onStart, starting }: Props) {
+  const t = useT();
   const specs = useWorkspace((s) => s.specs);
+  const lang = useUi((s) => s.guideLang);
   const openSpec = useUi((s) => s.openSpec);
   const openLibrary = useUi((s) => s.openLibrary);
   const openOverlay = useUi((s) => s.openOverlay);
 
-  const lanes = useMemo(() => buildLanes(groups, specs), [groups, specs]);
+  // `lang` is a dependency because the covered-tickets lane is labelled here.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lanes = useMemo(() => buildLanes(groups, specs), [groups, specs, lang]);
 
-  // Reading a ticket is a *detail view*, not a board state: it opens the
-  // slide-over and leaves whatever was armed exactly as it was, so looking
-  // something up never costs you the selection you had made.
   const onInspect = (ticket: TicketSummary) =>
     openOverlay({
       kind: 'ticket',
@@ -245,19 +226,23 @@ export function TicketInbox({
 
   const openCount = lanes.reduce((n, l) => n + l.open.length, 0);
   const errors = lanes.filter((l) => l.error);
+  const busy = starting !== null;
 
   return (
     <div className="flex flex-col min-h-0 h-full">
       <div className="flex items-center gap-2.5 h-[26px] mb-3 shrink-0">
         <h2 className="m-0 font-display text-[13px] font-semibold text-ink-50 tracking-[0.01em]">
-          Entrada
+          {t('Inbox', 'Entrada')}
         </h2>
-        <span className="text-[11.5px] text-ink-600">{openCount} sin empezar</span>
+        <span className="text-[11.5px] text-ink-600">
+          {t(`${openCount} not started`, `${openCount} sin empezar`)}
+        </span>
         <div className="flex-1" />
         <button
           onClick={reload}
           disabled={loading}
-          title="Sincronizar con los trackers"
+          title={t('Sync with the trackers', 'Sincronizar con los trackers')}
+          aria-label={t('Sync with the trackers', 'Sincronizar con los trackers')}
           className="w-6 h-6 grid place-items-center text-ink-600 hover:text-ink-200 transition disabled:opacity-50"
         >
           {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
@@ -267,7 +252,7 @@ export function TicketInbox({
       {stale && (
         <p className="flex gap-2 text-[11.5px] text-warn leading-snug mb-3">
           <AlertTriangle size={12} className="shrink-0 mt-0.5" />
-          Los tickets no se pueden listar: {STALE_BRIDGE}
+          {t('Tickets cannot be listed', 'Los tickets no se pueden listar')}: {staleBridge()}
         </p>
       )}
 
@@ -280,6 +265,7 @@ export function TicketInbox({
             <div key={lane.id} className="flex flex-col shrink-0">
               <button
                 onClick={() => toggle(lane.id)}
+                aria-expanded={!shut}
                 className={cn(
                   'flex items-center gap-2 h-10 px-2.5 border-l-2 transition text-left w-full shrink-0',
                   isLinked
@@ -293,7 +279,7 @@ export function TicketInbox({
                   className={cn('shrink-0 transition-transform', !shut && 'rotate-90')}
                 />
                 {/* the tracker's own mark, so a lane is identifiable before its
-                    name is read — Entrada is the one place several sit stacked */}
+                    name is read — the inbox is the one place several sit stacked */}
                 {lane.provider ? (
                   <TrackerMark provider={lane.provider} size={12} className="shrink-0" />
                 ) : (
@@ -315,82 +301,93 @@ export function TicketInbox({
 
               {!shut && (
                 <div className="flex flex-col">
-                  {lane.open.map((t) => {
-                    const armed = armedKey === t.key;
-                    const status = t.statusLabel ?? t.status;
-                    const meta = metaLine(t);
+                  {lane.open.map((tk) => {
+                    const status = tk.statusLabel ?? tk.status;
+                    const meta = metaLine(tk);
+                    const mine = starting?.key === tk.key ? starting.how : null;
                     return (
-                      // A wrapper, because the row now carries **two** actions:
-                      // arming it for the board, and simply reading it. They
-                      // cannot nest — a button inside a button is invalid — and
-                      // they must not be the same click, since one of them
-                      // eventually writes a spec to disk and the other never
-                      // touches anything.
+                      // A wrapper, because the row carries three actions and a
+                      // button cannot nest inside a button: reading the ticket
+                      // (the row), and the two ways of starting a spec from it.
                       <div
-                        key={`${t.provider}-${t.key}`}
-                        className={cn(
-                          'group flex border-b border-ink-850 transition',
-                          armed
-                            ? 'bg-accent/10 ring-1 ring-inset ring-accent/55'
-                            : 'hover:bg-raised'
-                        )}
+                        key={`${tk.provider}-${tk.key}`}
+                        className="flex border-b border-ink-850 hover:bg-raised transition"
                       >
-                      <button
-                        onClick={() => onArm(armed ? null : t)}
-                        disabled={busy}
-                        title={[t.key, t.title, t.description?.slice(0, 400)]
-                          .filter(Boolean)
-                          .join('\n\n')}
-                        className="flex-1 min-w-0 flex flex-col gap-1 justify-center pl-2.5 pr-2 py-2 min-h-[52px] text-left disabled:opacity-50"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] text-accent-text shrink-0">
-                            {t.key}
-                          </span>
-                          {t.type && (
-                            <span className="text-[10.5px] text-ink-600 shrink-0">{t.type}</span>
+                        <button
+                          onClick={() => onInspect(tk)}
+                          title={t(
+                            `Read ${tk.key} — nothing is created`,
+                            `Leer ${tk.key} — no se crea nada`
                           )}
-                          {status && (
-                            <span className="text-[10.5px] text-ink-600 px-1.5 py-px bg-raised shrink-0 truncate max-w-[100px]">
-                              {status}
+                          className="flex-1 min-w-0 flex flex-col gap-1 justify-center pl-2.5 pr-2 py-2 min-h-[58px] text-left"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[11px] text-accent-text shrink-0">
+                              {tk.key}
                             </span>
-                          )}
-                          <div className="flex-1" />
-                          <span
-                            className={cn(
-                              'flex items-center gap-1 text-[10.5px] text-accent-text shrink-0 transition-opacity',
-                              armed ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            {tk.type && (
+                              <span className="text-[10.5px] text-ink-600 shrink-0">{tk.type}</span>
                             )}
-                          >
-                            al board
-                            <ChevronRight size={11} strokeWidth={2.4} />
-                          </span>
-                        </div>
-
-                        <div className="text-[12.5px] text-ink-200 leading-snug line-clamp-2">
-                          {t.title || t.key}
-                        </div>
-
-                        {(t.priority || meta.length > 0) && (
-                          <div className="flex items-center gap-1.5 text-[10.5px] text-ink-600 min-w-0">
-                            {t.priority && (
-                              <span
-                                className={cn(
-                                  'flex items-center gap-1 shrink-0',
-                                  priorityTone(t.priority)
-                                )}
-                              >
-                                <span className="w-1 h-1 rounded-full bg-current" />
-                                {t.priority}
+                            {status && (
+                              <span className="text-[10.5px] text-ink-600 px-1.5 py-px bg-raised truncate max-w-[100px]">
+                                {status}
                               </span>
                             )}
-                            {t.priority && meta.length > 0 && <span className="shrink-0">·</span>}
-                            <span className="truncate">{meta.join(' · ')}</span>
                           </div>
-                        )}
-                      </button>
 
-                      <InspectRail onClick={() => onInspect(t)} ticketKey={t.key} />
+                          <div className="text-[12.5px] text-ink-200 leading-snug line-clamp-2">
+                            {tk.title || tk.key}
+                          </div>
+
+                          {(tk.priority || meta.length > 0) && (
+                            <div className="flex items-center gap-1.5 text-[10.5px] text-ink-600 min-w-0">
+                              {tk.priority && (
+                                <span
+                                  className={cn(
+                                    'flex items-center gap-1 shrink-0',
+                                    priorityTone(tk.priority)
+                                  )}
+                                >
+                                  <span className="w-1 h-1 rounded-full bg-current" />
+                                  {tk.priority}
+                                </span>
+                              )}
+                              {tk.priority && meta.length > 0 && <span className="shrink-0">·</span>}
+                              <span className="truncate">{meta.join(' · ')}</span>
+                            </div>
+                          )}
+                        </button>
+
+                        <div className="shrink-0 flex flex-col justify-center gap-1 pr-2 py-2">
+                          <button
+                            onClick={() => onStart(tk, 'plan')}
+                            disabled={busy}
+                            title={t(
+                              `Create a spec from ${tk.key} and stop at each approval`,
+                              `Crea un spec desde ${tk.key} y para en cada aprobación`
+                            )}
+                            className="flex items-center justify-center gap-1 h-6 px-2 border border-ink-800 text-[10.5px] font-semibold text-dim hover:border-accent/50 hover:text-accent-text transition disabled:opacity-50"
+                          >
+                            {mine === 'plan' && <Loader2 size={10} className="animate-spin" />}
+                            Plan
+                          </button>
+                          <button
+                            onClick={() => onStart(tk, 'quick')}
+                            disabled={busy}
+                            title={t(
+                              `Create a spec from ${tk.key} and draft requirements and plan with no stops`,
+                              `Crea un spec desde ${tk.key} y redacta requirements y plan sin paradas`
+                            )}
+                            className="flex items-center justify-center gap-1 h-6 px-2 border border-ink-800 text-[10.5px] font-semibold text-dim hover:border-accent/50 hover:text-accent-text transition disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {mine === 'quick' ? (
+                              <Loader2 size={10} className="animate-spin" />
+                            ) : (
+                              <Zap size={10} />
+                            )}
+                            {t('Quick plan', 'Plan rápido')}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -398,45 +395,55 @@ export function TicketInbox({
                   {lane.linked.map(({ ticket, spec, provider }) => (
                     <div
                       key={`${ticket.provider}-${ticket.key}`}
-                      className="group flex border-b border-ink-850 hover:bg-raised transition"
+                      className="flex border-b border-ink-850 hover:bg-raised transition"
                     >
-                    <button
-                      onClick={() => openSpec(spec.id)}
-                      title={`${ticket.key} ya tiene spec — abrir ${spec.name}`}
-                      className="flex-1 min-w-0 flex flex-col gap-0.5 justify-center pl-2.5 pr-2 py-2 min-h-[52px] text-left"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {/* this lane is the one place two trackers interleave,
-                            so each row says which one it came from */}
-                        <TrackerMark provider={provider} size={11} className="shrink-0" />
-                        <span className="font-mono text-[11px] text-ink-600 shrink-0">
-                          {ticket.key}
-                        </span>
-                        {/* the ticket's own title, so the row still says what
-                            the work is and not only which spec swallowed it */}
-                        {ticket.title && (
-                          <span className="text-[11.5px] text-faint truncate">{ticket.title}</span>
+                      <button
+                        onClick={() => openSpec(spec.id)}
+                        title={t(
+                          `${ticket.key} already has a spec — open ${spec.name}`,
+                          `${ticket.key} ya tiene spec — abrir ${spec.name}`
                         )}
-                        <div className="flex-1" />
-                        <span className="flex items-center gap-1 text-[10.5px] text-accent-text shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                          ir al spec
-                          <ChevronRight size={11} strokeWidth={2.4} />
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[12.5px] text-dim leading-snug min-w-0">
-                        <Link2 size={11} className="text-accent shrink-0" />
-                        <span className="truncate">
-                          {spec.name} · {spec.phase}
-                        </span>
-                      </div>
-                    </button>
-                    <InspectRail onClick={() => onInspect(ticket)} ticketKey={ticket.key} />
+                        className="flex-1 min-w-0 flex flex-col gap-0.5 justify-center pl-2.5 pr-2 py-2 min-h-[52px] text-left"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {/* this lane is the one place two trackers interleave,
+                              so each row says which one it came from */}
+                          <TrackerMark provider={provider} size={11} className="shrink-0" />
+                          <span className="font-mono text-[11px] text-ink-600 shrink-0">
+                            {ticket.key}
+                          </span>
+                          {/* the ticket's own title, so the row still says what
+                              the work is and not only which spec swallowed it */}
+                          {ticket.title && (
+                            <span className="text-[11.5px] text-faint truncate">{ticket.title}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[12.5px] text-dim leading-snug min-w-0">
+                          <Link2 size={11} className="text-accent shrink-0" />
+                          <span className="truncate">
+                            {spec.name} · {spec.phase}
+                          </span>
+                          <div className="flex-1" />
+                          <span className="flex items-center gap-0.5 text-[10.5px] text-accent-text shrink-0">
+                            {t('open spec', 'ir al spec')}
+                            <ChevronRight size={11} strokeWidth={2.4} />
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => onInspect(ticket)}
+                        title={t(`Read ticket ${ticket.key}`, `Leer el ticket ${ticket.key}`)}
+                        aria-label={t(`Read ticket ${ticket.key}`, `Leer el ticket ${ticket.key}`)}
+                        className="shrink-0 w-9 grid place-items-center border-l border-ink-800 text-dim hover:bg-accent/[0.14] hover:text-accent-text transition"
+                      >
+                        <Eye size={14} />
+                      </button>
                     </div>
                   ))}
 
                   {count === 0 && (
                     <div className="px-2.5 py-3 text-[11.5px] text-ink-600">
-                      Nada abierto acá.
+                      {t('Nothing open here.', 'Nada abierto acá.')}
                     </div>
                   )}
                 </div>
@@ -445,19 +452,40 @@ export function TicketInbox({
           );
         })}
 
-        {lanes.length === 0 && (
+        {error && (
+          <div role="alert" className="flex gap-2 text-[11.5px] text-dim leading-snug shrink-0">
+            <AlertTriangle size={12} className="text-warn shrink-0 mt-0.5" />
+            <span className="min-w-0 break-words">
+              <b className="text-ink-200 font-medium">
+                {t('The trackers could not be read', 'No se pudieron leer los trackers')}
+              </b>
+              : {error}{' '}
+              <button onClick={reload} disabled={loading} className="underline hover:text-ink-100">
+                {t('Retry', 'Reintentar')}
+              </button>
+            </span>
+          </div>
+        )}
+
+        {lanes.length === 0 && !error && !stale && (
           <p className="text-[11.5px] text-ink-600 shrink-0">
-            {loading ? 'Buscando tickets…' : 'Ningún tracker devolvió tickets abiertos.'}
+            {loading
+              ? t('Looking for tickets…', 'Buscando tickets…')
+              : t('No tracker returned open tickets.', 'Ningún tracker devolvió tickets abiertos.')}
           </p>
         )}
 
         {errors.map((l) => (
           <p key={l.id} className="flex gap-2 text-[11.5px] text-dim leading-snug shrink-0">
             <AlertTriangle size={12} className="text-warn shrink-0 mt-0.5" />
-            <span>
+            <span className="min-w-0 break-words">
               <b className="text-ink-200 font-medium">{l.label}</b>: {l.error}{' '}
+              <button onClick={reload} disabled={loading} className="underline hover:text-ink-100">
+                {t('Retry', 'Reintentar')}
+              </button>
+              {' · '}
               <button onClick={() => openLibrary('tickets')} className="underline hover:text-ink-100">
-                Configurar
+                {t('Configure', 'Configurar')}
               </button>
             </span>
           </p>

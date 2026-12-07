@@ -1,7 +1,7 @@
 ---
 id: approve-and-clarify
 title: Review requirements and clarify the plan
-summary: Read the requirements, fix what the format check finds, approve, answer the plan's questions and approve the plan.
+summary: Read the requirements, fix what the format check finds, approve, answer the open questions in Clarify and approve the plan.
 track: start
 order: 4
 area: specs
@@ -12,15 +12,18 @@ check: spec
 
 You go from a drafted `requirements.md` to an approved `plan.md` and a `tasks.md` derived from it, deciding the open questions yourself instead of letting Claude guess.
 
-1. Read the requirements. The control in the toolbar switches between **Source** (line-numbered markdown), **Cards** (one card per section), **Review** and **Edit**; `⌘E` toggles editing. **Review** groups each criterion under the user story it answers and flags criteria that are not in EARS form or cannot be tested.
-2. If a strip above the gate bar says **formatting issues Octo can't parse**, open it. Items marked `fixable` have one correct answer, and **Fix with Claude** hands them over as a revision; `judgement` items are yours.
-3. Use the gate bar. **Revise with feedback…** takes a sentence and redrafts; **Improve with Claude** runs a critical review that refines the document in place; **Approve requirements → Plan** advances the phase.
-4. You land on the Plan stage's **Clarify** tab. If it is empty, press **Find open decisions**. Each question is a card with options: click one, press `1`–`9` to answer the first unanswered question, use **Other…** for your own answer, or **Ask Claude** for a recommendation.
-5. Press **Apply N decisions → Plan** (N is how many you answered). The answers are written into the requirements as `## Resolved Decisions`, and the plan is drafted if `plan.md` is still empty. **Skip to plan** goes straight to the document instead.
-6. Check `plan.md` in **Review**: each acceptance criterion sits beside the parts of the plan that satisfy it. Then press **Approve plan → Build**.
+The spec's header has one row of steps — **Requirements · Clarify · Plan · Build · Ship**. A finished step shows a check and can be reopened; a step you have not reached is greyed out, and its tooltip says what unlocks it.
+
+1. Read the requirements. A drafted document opens in **Review**, which groups each criterion under the user story it answers and flags criteria that are not in EARS form (the `WHEN … THE SYSTEM SHALL …` sentence shape) or cannot be tested. **Edit** is the markdown itself; `⌘E` switches between the two, and **Read** opens the document full screen.
+2. Look at the left of the gate bar at the bottom. If it says **N format issues**, press **show**. Items tagged `fixable` have one correct answer, and **Improve with Claude ▾ › Fix format** hands them over as a revision; `judgement` items are yours.
+3. To change the draft, open **Improve with Claude ▾** in the toolbar: **Self-review** has Claude critique and refine the document in place, **With my feedback…** takes a sentence and applies only that.
+4. Press **Approve requirements → Plan**, the one filled button in the gate bar. If the requirements have open questions the button reads **→ Clarify** and you land there; with none you go straight to the Plan step.
+5. On **Clarify**, each question is a card with options: click one, press `1`–`9` to answer the first unanswered question, use **Other…** for your own answer, or **Ask Claude** for a recommendation. Then press **Apply N decisions and draft the plan**. The answers are written into the requirements as `## Resolved Decisions`, and one Claude run drafts `plan.md`.
+6. On an empty **Plan** step the gate bar offers **Draft plan with Claude** and, beside it, **Find open decisions first**: that one asks Claude what should be settled before planning and takes you to Clarify to answer it. Clarify stays reachable from the step row at any time.
+7. Check `plan.md` in **Review**: each acceptance criterion sits beside the parts of the plan that satisfy it. Then press **Approve plan → Build**.
 
 ## Why it matters
 
-Approving the plan writes `tasks.md` from its `## Tasks` section. A plan without one cannot be approved, and the gate says so; **Improve with Claude** adds the waves. A plan drafted from elsewhere that hits an unsettled decision writes its questions and stops, which sends you back to **Clarify**.
+Approving the plan writes `tasks.md` from its `## Tasks` section. A plan without one cannot be approved, and the gate bar says so in place; **Improve with Claude ▾ › Self-review** adds the waves. A plan run that hits an unsettled decision writes its questions and stops instead of guessing: you are moved to **Clarify**, and a strip there says *Claude stopped before planning to ask N questions*.
 
 **Next:** Run the tasks and ship

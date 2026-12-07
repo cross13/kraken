@@ -19,6 +19,7 @@
 
 import { JIRA_TOOLS } from './shared/jira.js';
 import type {
+  SpecKind,
   McpToolMeta,
   TicketSummary,
   SpecMeta,
@@ -326,14 +327,41 @@ function jiraActions(
         },
       ];
     }
-    case 'plan-approved':
+    case 'plan-approved': {
+      const body =
+        ev.plan +
+        (ev.criteria.length
+          ? `\n\n**Acceptance criteria**\n${ev.criteria.map((c) => `- ${c}`).join('\n')}`
+          : '');
+      // The plan hangs off its ticket as a sub-task: it shows up in the issue's
+      // own child list, can be assigned and closed, and never touches the
+      // description someone else wrote. `planAs: comment` restores the old
+      // behaviour for a project whose scheme has no sub-task type.
+      const create = tool(cfg, 'create');
+      if (cfg.defaults?.planAs !== 'comment' && create && key) {
+        const projectKey = cfg.defaults?.projectKey ?? key.replace(/-\d+$/, '');
+        const type = cfg.defaults?.subtaskType ?? 'Sub-task';
+        return [
+          {
+            capability: 'create',
+            tool: create,
+            args: {
+              cloudId,
+              projectKey,
+              issueTypeName: type,
+              parent: key,
+              summary: `Plan · ${meta.name}`,
+              description: body,
+            },
+            summary: `Add the plan and ${ev.criteria.length} criteria to ${key} as a ${type}`,
+          },
+        ];
+      }
       return comment(
-        `**Plan approved in Octo.**\n\n${ev.plan}` +
-          (ev.criteria.length
-            ? `\n\n**Acceptance criteria**\n${ev.criteria.map((c) => `- ${c}`).join('\n')}`
-            : ''),
+        `**Plan approved in Octo.**\n\n${body}`,
         `Post the plan and ${ev.criteria.length} criteria to ${key} as a comment`
       );
+    }
     case 'phase-advanced':
       return comment(`Octo: **${ev.phase}** approved.`, `Note on ${key}: ${ev.phase} approved`);
     case 'branch-created':
@@ -401,6 +429,48 @@ export function planTicketActions(
     case 'generic':
       return genericActions(cfg, meta, ev);
   }
+}
+
+/** A ticket written in Octo before any spec exists — Home's *Create a ticket*. */
+export interface TicketDraft {
+  title: string;
+  description: string;
+  kind: SpecKind;
+}
+
+/**
+ * The one call that would file `draft` in this tracker, or why there is none.
+ *
+ * It goes through the same adapters as a spec's `spec-created` event, so a
+ * ticket filed from Home and one filed from a spec are shaped identically —
+ * and, like every other write, it is built here to be shown before it is sent.
+ */
+export function planTicketCreate(
+  cfg: TicketProviderConfig,
+  draft: TicketDraft
+): { action?: TicketAction; error?: string } {
+  if (!cfg.enabled) return { error: 'That tracker is switched off.' };
+  const stamp = new Date().toISOString();
+  const meta: SpecMeta = {
+    id: '',
+    name: draft.title,
+    kind: draft.kind,
+    phase: 'requirements',
+    path: '',
+    createdAt: stamp,
+    updatedAt: stamp,
+    brief: draft.description,
+  };
+  const [action] = planTicketActions(cfg, meta, { kind: 'spec-created' });
+  if (action) return { action };
+  if (!tool(cfg, 'create'))
+    return { error: 'No tool for creating a ticket is mapped — set it in Library › Tickets.' };
+  return {
+    error:
+      cfg.preset === 'jira'
+        ? 'Jira needs a site and a project key before it can create an issue — set them in Library › Tickets.'
+        : 'This tracker needs a client selected before it can create a task — set it in Library › Tickets.',
+  };
 }
 
 /**

@@ -3,6 +3,7 @@ import { History } from 'lucide-react';
 import { useWorkspace } from '../stores/workspace';
 import { useGit } from '../stores/git';
 import { cn } from '../lib/cn';
+import { useT } from '../lib/i18n';
 import type { CheckpointInfo, CheckpointRestore } from '../../electron/shared/types';
 
 /**
@@ -24,6 +25,7 @@ export function CheckpointControl({
   live?: boolean;
   className?: string;
 }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const refreshGit = useGit((s) => s.refresh);
   const [info, setInfo] = useState<CheckpointInfo | null>(null);
@@ -71,8 +73,13 @@ export function CheckpointControl({
         <span className="flex-1 h-px bg-ink-50/[0.08] min-w-[12px]" />
         <History size={12} className="shrink-0" />
         <span>
-          Checkpoint before this run
-          {n > 0 ? ` · ${n} ${n === 1 ? 'file' : 'files'} written since` : ' · nothing written since'}
+          {t('Checkpoint before this run', 'Checkpoint previo a este run')}
+          {n > 0
+            ? t(
+                ` · ${n} ${n === 1 ? 'file' : 'files'} written since`,
+                ` · ${n} ${n === 1 ? 'archivo escrito' : 'archivos escritos'} desde entonces`
+              )
+            : t(' · nothing written since', ' · nada escrito desde entonces')}
         </span>
         {n > 0 && !confirming && !live && (
           <button
@@ -82,7 +89,7 @@ export function CheckpointControl({
             }}
             className="h-6 px-2 rounded-md bg-elev text-ink-50 hover:opacity-80"
           >
-            Restore
+            {t('Restore', 'Restaurar')}
           </button>
         )}
         <span className="flex-1 h-px bg-ink-50/[0.08] min-w-[12px]" />
@@ -91,13 +98,20 @@ export function CheckpointControl({
       {confirming && (
         <div className="mt-2 rounded-lg bg-agent-tint/60 ring-1 ring-agent/25 p-3 text-ink-100">
           <p className="font-semibold text-ink-50">
-            Put {n === 1 ? 'this file' : `these ${n} files`} back to how {n === 1 ? 'it was' : 'they were'} before
-            this run?
+            {t(
+              `Put ${n === 1 ? 'this file' : `these ${n} files`} back to how ${n === 1 ? 'it was' : 'they were'} before this run?`,
+              n === 1
+                ? '¿Volver este archivo a como estaba antes de este run?'
+                : `¿Volver estos ${n} archivos a como estaban antes de este run?`
+            )}
           </p>
           <p className="mt-1 text-dim">
-            This undoes what this run and every run after it wrote to {n === 1 ? 'it' : 'them'}, including
-            any edits you made to {n === 1 ? 'it' : 'them'} since. Files a run created are deleted. It cannot
-            be undone.
+            {t(
+              `This undoes what this run and every run after it wrote to ${n === 1 ? 'it' : 'them'}, including any edits you made to ${n === 1 ? 'it' : 'them'} since. Files a run created are deleted. It cannot be undone.`,
+              n === 1
+                ? 'Deshace lo que este run y todos los posteriores le escribieron, incluso lo que editaste vos desde entonces. Los archivos que creó un run se borran. No se puede deshacer.'
+                : 'Deshace lo que este run y todos los posteriores les escribieron, incluso lo que editaste vos desde entonces. Los archivos que creó un run se borran. No se puede deshacer.'
+            )}
           </p>
           <ul className="mt-2 max-h-28 overflow-y-auto font-mono text-[11.5px] text-ink-200">
             {info.files.map((f) => (
@@ -112,10 +126,10 @@ export function CheckpointControl({
               disabled={busy}
               className="h-7 px-3 rounded-md bg-agent text-agent-fg font-semibold disabled:opacity-50"
             >
-              {busy ? 'Restoring…' : 'Restore'}
+              {busy ? t('Restoring…', 'Restaurando…') : t('Restore', 'Restaurar')}
             </button>
             <button onClick={() => setConfirming(false)} className="h-7 px-3 rounded-md bg-elev text-ink-50">
-              Cancel
+              {t('Cancel', 'Cancelar')}
             </button>
           </div>
         </div>
@@ -125,14 +139,25 @@ export function CheckpointControl({
         <p className={cn('mt-1.5 text-center', result.ok ? 'text-faint' : 'text-danger-text')}>
           {result.ok
             ? [
-                result.restored.length && `${result.restored.length} restored`,
-                result.removed.length && `${result.removed.length} removed`,
+                result.restored.length &&
+                  t(
+                    `${result.restored.length} restored`,
+                    `${result.restored.length} ${result.restored.length === 1 ? 'restaurado' : 'restaurados'}`
+                  ),
+                result.removed.length &&
+                  t(
+                    `${result.removed.length} removed`,
+                    `${result.removed.length} ${result.removed.length === 1 ? 'borrado' : 'borrados'}`
+                  ),
                 result.skipped.length &&
-                  `${result.skipped.length} left alone (${result.skipped.map((s) => `${s.path}: ${s.reason}`).join('; ')})`,
+                  t(
+                    `${result.skipped.length} left alone (${result.skipped.map((s) => `${s.path}: ${s.reason}`).join('; ')})`,
+                    `${result.skipped.length} sin tocar (${result.skipped.map((s) => `${s.path}: ${s.reason}`).join('; ')})`
+                  ),
               ]
                 .filter(Boolean)
-                .join(' · ') || 'Nothing needed restoring.'
-            : (result.error ?? 'Could not restore.')}
+                .join(' · ') || t('Nothing needed restoring.', 'No había nada que restaurar.')
+            : (result.error ?? t('Could not restore.', 'No se pudo restaurar.'))}
         </p>
       )}
     </div>

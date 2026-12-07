@@ -12,16 +12,18 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { OctoMark } from './OctoMark';
-import { useChat } from '../stores/chat';
+import { useChat, WELCOME_ID } from '../stores/chat';
 import { useWorkspace } from '../stores/workspace';
 import { useOrchestrator } from '../stores/orchestrator';
 import { useModels } from '../stores/models';
 import { skillSystemBlock } from '../lib/agentRouter';
 import { Markdown } from './Markdown';
 import { cn } from '../lib/cn';
+import { useT } from '../lib/i18n';
 import type { MessageSegment } from '../../electron/shared/types';
 
 export function ChatPanel() {
+  const t = useT();
   const messages = useChat((s) => s.messages);
   const busy = useChat((s) => s.busy);
   const currentRequestId = useChat((s) => s.currentRequestId);
@@ -146,7 +148,7 @@ export function ChatPanel() {
         refreshAll();
       }
       if (ev.type === 'error') {
-        fail(assistantId, ev.error ?? 'Unknown');
+        fail(assistantId, ev.error ?? t('Unknown error', 'Error desconocido'));
         off();
         finishRun(requestId, 'error');
         refreshAll();
@@ -186,10 +188,11 @@ export function ChatPanel() {
         <div className="mx-3 mt-1 px-3 py-1.5 flex items-center gap-2 rounded-lg bg-agent/[0.10]">
           <Bot size={12} className="text-agent-text" />
           <span className="text-[11px] text-ink-200">
-            Speaking as <b className="text-ink-50">{selectedAgent}</b>
+            {t('Speaking as', 'Hablando como')} <b className="text-ink-50">{selectedAgent}</b>
           </span>
           <button
             onClick={() => setSelectedAgent(null)}
+            aria-label={t('Stop speaking as this agent', 'Dejar de hablar como este agent')}
             className="ml-auto text-ink-400 hover:text-ink-100"
           >
             <X size={11} />
@@ -202,7 +205,14 @@ export function ChatPanel() {
           <Message
             key={m.id}
             role={m.role}
-            content={m.content}
+            content={
+              m.id === WELCOME_ID
+                ? t(
+                    'Welcome to Octo. Open a folder and start a spec, or chat below. Type `/` to invoke a skill, `@` to invoke an agent.',
+                    'Te damos la bienvenida a Octo. Abrí una carpeta y empezá un spec, o chateá acá abajo. Escribí `/` para invocar un skill, `@` para invocar un agent.'
+                  )
+                : m.content
+            }
             segments={m.segments}
             streaming={m.streaming}
             agent={m.agent}
@@ -216,12 +226,12 @@ export function ChatPanel() {
         {busy && (
           <div className="flex items-center gap-2.5 rounded-xl bg-card ring-1 ring-ink-50/[0.06] px-3.5 py-2.5">
             <OctoMark animated className="w-5" />
-            <span className="text-[13px] text-ink-200">Working…</span>
+            <span className="text-[13px] text-ink-200">{t('Working…', 'Trabajando…')}</span>
             <button
               onClick={stop}
               className="ml-auto text-[12px] px-3 py-1.5 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
             >
-              Cancel
+              {t('Cancel', 'Cancelar')}
             </button>
           </div>
         )}
@@ -237,14 +247,15 @@ export function ChatPanel() {
                 send();
               }
             }}
-            placeholder="Ask a question or describe a task"
+            placeholder={t('Ask a question or describe a task', 'Preguntá algo o describí una tarea')}
             rows={2}
             className="flex-1 bg-transparent text-[13.5px] py-1 resize-none outline-none placeholder:text-faint"
           />
           <button
             onClick={() => send()}
             disabled={!input.trim() || busy}
-            title="Send (Enter) — / for skills, @ for agents"
+            title={t('Send (Enter) — / for skills, @ for agents', 'Enviar (Enter) — / para skills, @ para agents')}
+            aria-label={t('Send', 'Enviar')}
             className="w-8 h-8 shrink-0 grid place-items-center rounded-full bg-accent text-accent-fg hover:opacity-90 disabled:opacity-30 transition"
           >
             <ArrowUp size={15} />
@@ -352,6 +363,7 @@ function Message({
 
 /** Renders one channel-tagged segment of an assistant message. */
 function SegmentView({ seg }: { seg: MessageSegment }) {
+  const t = useT();
   if (seg.kind === 'text') {
     if (!seg.text.trim()) return null;
     return <Markdown source={seg.text} />;
@@ -361,7 +373,7 @@ function SegmentView({ seg }: { seg: MessageSegment }) {
       <Disclosure
         defaultOpen
         icon={<Brain size={12} />}
-        label="Thinking"
+        label={t('Thinking', 'Pensando')}
         tone="thinking"
       >
         <div className="whitespace-pre-wrap text-[12px] leading-relaxed text-ink-400 italic">
@@ -376,7 +388,7 @@ function SegmentView({ seg }: { seg: MessageSegment }) {
     return (
       <div className="rounded-lg bg-card ring-1 ring-ink-50/[0.06] overflow-hidden">
         <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] text-dim">
-          <Terminal size={11} className="text-agent-text" /> Tool
+          <Terminal size={11} className="text-agent-text" /> {t('Tool', 'Herramienta')}
         </div>
         <Markdown source={seg.text} className="px-3 pb-2 text-[12px]" />
       </div>
@@ -384,7 +396,7 @@ function SegmentView({ seg }: { seg: MessageSegment }) {
   }
   // tool_result
   return (
-    <Disclosure icon={<CornerDownRight size={12} />} label="Result" tone="result">
+    <Disclosure icon={<CornerDownRight size={12} />} label={t('Result', 'Resultado')} tone="result">
       <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-ink-400 font-mono">
         {seg.text}
       </pre>

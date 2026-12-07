@@ -23,7 +23,8 @@ parallel format.
   included, serialized exactly as the seeder writes them.
 - **Seeding is an upgrade, not just a first install** (`electron/seedDefaults.ts`).
   `seedDefaultAgents` / `seedDefaultSkills` / `seedDefaultSteering` / `seedDefaultHooks` (main)
-  write the bundled library into `.claude/` and `.octo/` ("Seed defaults" in the UI;
+  write the bundled library into `.claude/` and `.octo/` (*Install or update Octo's defaults* — one
+  strip at the top of Library, plus Home's install strip and Quick Start's third step;
   `*:create-default` IPC), and each file goes through `seedDefaultFile`, which decides whether the
   copy on disk is **the user's or ours**:
   - missing → written (`created`);
@@ -135,7 +136,13 @@ it:
    capability at a read tool with nothing to notice it. Everything is **Markdown**: the Rovo server
    converts to and from ADF at its own boundary. Nothing writes the issue description, because
    `editJiraIssue` silently drops the media nodes Markdown cannot represent and would destroy
-   attachments; the approved plan goes in as a comment. Jira transitions are addressed by **id**,
+   attachments. The approved plan is proposed as a **sub-task of the ticket** instead —
+   `createJiraIssue` with `parent: <key>`, `issueTypeName` from `defaults.subtaskType` (default
+   `Sub-task`), summary `Plan · <spec name>` and the plan plus its acceptance criteria as the
+   description — so it sits in the issue's own child list and can be assigned and closed.
+   `defaults.planAs: 'comment'` restores the older behaviour (the plan posted as a comment) for a
+   project whose scheme has no sub-task type; the `projectKey` falls back to the ticket key's
+   prefix. The `tracker` preset is unchanged: `set-plan`. Jira transitions are addressed by **id**,
    so `planTicketSync` resolves them with a read-only `getTransitionsForJiraIssue` **while building
    the preview** — the panel shows the id that will be sent, which is the whole point.
 4. **Adapters are per-tracker, mappings are discovered.** `discoverToolMap` matches capabilities
@@ -150,13 +157,28 @@ it:
 a phase cannot double-post, and a spec linked halfway through catches up all at once.
 `SpecMeta.ticket` holds the link; `applied[]` is what makes every write idempotent.
 
-**Starting from a ticket instead of a blank prompt.** `TicketInbox` is Home's **Entrada** pane —
+**A ticket with no spec behind it.** Home's *Create a ticket* job writes one before any spec
+exists: `draftTicket` (`src/lib/ticketDraft.ts`) is one read-only run that turns the request into a
+title, a description and acceptance criteria; the user edits them; `planTicketCreate(cfg, draft)`
+wraps the draft in a throwaway `SpecMeta` and asks the same per-preset adapters for their
+`spec-created` action, so a ticket filed from Home and one filed from a spec are shaped
+identically. Rule 1 holds: `tickets:plan-create` returns the action, the form shows the literal
+call, and `tickets:create` sends only that — after checking that it is a `create` action aimed at
+the tool this tracker maps to create. When the tracker cannot create (no mapped tool, no Jira
+site/project, no tracker client) the answer is the reason, not an empty list. The created ticket
+can go straight into `makePlanFromTicket`, which seeds and links a spec exactly like an inbox row.
+
+**Starting from a ticket instead of a blank prompt.** `TicketInbox` is Home's **Inbox** pane —
 the board's left column. It lists what is open across the enabled trackers as **one lane per
-provider**, plus a separate *Ya con spec* lane pairing each covered ticket with the spec that
+provider**, plus a separate *Already has a spec* lane pairing each covered ticket with the spec that
 covers it (they used to be filtered out, which answered "did we already start this?" by hiding the
-answer). Clicking a ticket **arms** it and the board offers its two legitimate entry points:
-Requirements runs `planSpecFromTicket`, Build runs `quickPlanSpecFromTicket` — the same seeding
-followed by the hands-off drafting chain. Both read the **ticket itself** through the `get`
+answer). Each row carries two always-visible buttons — the only two ways a spec can start:
+**Plan** runs `planSpecFromTicket`, **Quick plan** runs `quickPlanSpecFromTicket` — the same
+seeding followed by the hands-off drafting chain. (Home's *Make a plan* job is a third way in from
+the same tickets: `makePlanFromTicket` seeds and links identically, drafts both documents and
+stops at the plan's approval bar.) (Rows used to be *armed* and dropped on a
+column; that was removed — the default way in was the one nobody could see.) A row click opens
+the ticket's detail. Both read the **ticket itself** through the `get`
 capability — not just the row that was clicked — and `ticketSeed` shapes it into the documents:
 `requirements.md` (or `bugfix.md`) gets the description and the ticket's own validation criteria
 numbered `AC-n`, and `plan.md` is written too **when the ticket already carries a plan**. The text
@@ -165,7 +187,7 @@ through a model would only lose detail. The link is written at creation and `spe
 applied.
 
 **Reading a ticket costs nothing.** Until `tickets:detail` existed, the only thing you could do
-with a ticket was arm it and drop it on a column — so the only way to find out whether it was the
+with a ticket was start a spec from it — so the only way to find out whether it was the
 work you thought it was, big enough to split, or already carrying a plan, was to create a spec and
 look at what came out. That leaves litter on disk for a question that should be free. The handler
 calls the `get` capability and returns a **`TicketDetail`**: the row re-read from the fuller
@@ -207,7 +229,7 @@ the structured content, then the field names trackers agree on, and falls back t
 - **`fields`.** Jira answers `{id, key, self, fields: {summary, status, priority, issuetype,
   assignee, updated, labels, parent}}`, so every name lives one level down. `rowScopes` reads a row
   and its `fields` as one flat namespace. Without it a Jira row matched nothing but `key`, and the
-  Entrada card was a bare ticket number.
+  Inbox card was a bare ticket number.
 - **ADF.** Jira never stores rich text as a string; a description is `{type: 'doc', content: […]}`,
   which every `typeof v === 'string'` test skips. `adfText` flattens it, including the `mention`,
   `emoji` and `inlineCard` nodes that keep their whole rendering in `attrs` and have no children.
@@ -228,7 +250,7 @@ because padding a line with `—` makes an empty field look like an answer. `sta
 own word (`in_progress`, `done`) so `isDoneStatus` keeps working on a tracker that localises its
 labels; `statusLabel` is what that tracker's UI writes (`Hecha`). The tracker's `plan` field
 (`"plan sin aprobar"`) is folded in as a label — it is prose about the ticket, but it answers *can
-this start?*, which is the question Entrada exists to answer. `browseUrl` builds a `…/browse/KEY`
+this start?*, which is the question the Inbox exists to answer. `browseUrl` builds a `…/browse/KEY`
 link from the provider's configured site when the server sends none: Jira rows carry only `self`,
 an API endpoint, and that URL is what ends up in the seeded doc's *From TICKET-1* line — previously
 a literal `#`. "Not done" is filtered client-side by `isDoneStatus`, because no two trackers agree
@@ -254,10 +276,10 @@ right there; it is derived, not stored, from auth mode, whether the tool list ha
 whether a scope is set. The rest is **three numbered steps in dependency order** (Connect → Scope →
 Sync), because you cannot pick a project before signing in and presenting those as equals is what
 made the previous flat panel unusable. The eleven-row tool mapping is real but advanced, so it
-collapses, `TicketInbox` as Home's Entrada pane, and `TicketPanel`, which renders compact in the spec flow's briefing
+collapses, `TicketInbox` as Home's Inbox pane, and `TicketPanel`, which renders compact in the spec flow's briefing
 aside and full inside Ship. All three render nothing at all when no tracker is configured. The
 fourth is **`TicketDetailView`**, the read-first slide-over (`Overlay` kind `ticket`) — reached
-from the eye on any Entrada row and from the ticket key in `TicketPanel`.
+from a click on any Inbox row and from the ticket key in `TicketPanel`.
 
 ## Hooks — event-driven agent hooks
 
@@ -276,7 +298,8 @@ Fire Claude runs automatically on app-level events.
 - **Defaults:** `seedDefaultHooks` ships `code-validate-improve` (wave-complete) and
   `docs-changelog` (spec-done).
 - **NL authoring:** `hooks.generateFromNl(root, description)` asks Claude to draft a hook config.
-- **UI:** `HooksView` (sidebar) + `HookEditor` (tab). Run log in the `hook_runs` table; live
+- **UI:** Library › Hooks — `HooksStudio` (the list) with `HookEditor` as the form beside it;
+  single click selects, *Run now* reports running / done / failed, delete is confirmed in place. Run log in the `hook_runs` table; live
   events on the `hook:event` channel (`hooks.onEvent`).
 
 ## Steering — project context injection
@@ -302,9 +325,10 @@ Fire Claude runs automatically on app-level events.
 ## Multi-agent orchestration
 
 - **Stores/UI:** `src/stores/orchestrator.ts` + `views/TaskRunner.tsx` (waves inline in the
-  Spec flow's Tasks stage) + `OrchestratorView` (Activity › Runs).
+  Spec flow's Build step) + `OrchestratorView` (the Runs tab of the panel under the editor).
 - Tasks in a wave run as **parallel concurrent Claude subprocesses** (one `requestId` each),
-  capped by `maxConcurrency` — one control, shown on the tasks board and Activity › Runs.
+  capped by `maxConcurrency` — one store field, shown in the panel's Runs tab, Build's *More* menu
+  and Library › Settings › Advanced.
 - The `orchestrator` store is the global run registry; `taskRunningCount()` (task/refine/polish
   only) governs wave scheduling so chat/spec runs don't throttle it.
 - **Per-task agents:** `- [ ] T1 @agent-name: …` (parsed in `tasks.ts`; precedence in
@@ -316,11 +340,21 @@ Fire Claude runs automatically on app-level events.
   derived from. `spec-doctor` audits those entries against the rest of the plan.
 - `runWave` / `pump` schedule with **failure isolation**. **Autopilot** ("Run all") runs all
   waves autonomously, waiting for blocking hooks between waves and advancing to `done` at the end.
+  It can be **asked for from Home**: *Run a plan* calls `ui.requestAutopilot(specId)` and opens
+  Build; `TaskRunner` takes the request once (`takeAutopilot`) when it mounts for that spec in
+  `build` with tasks, and starts only if something is left to run and nothing is running — so a
+  later visit to Build starts nothing.
 - When the last task completes the spec **auto-advances to `done`** and the flow lands on the
-  **Ship** stage (auto-generated summary + commit/PR). `specs:set-phase` reopens a phase
-  (Re-sync). The **Audit** action routes to `spec-doctor`.
-- The top bar and the ActivityBar show a live running-count badge; Activity › Runs shows live agents
-  with elapsed time + per-run / stop-all cancel and the activity log.
+  **Ship** step (auto-generated summary beside a numbered Branch → Commit → Code review → Pull
+  request → Tracker stepper). `specs:set-phase` reopens a phase (*Reopen Build*); a reopened spec
+  with every box still ticked does not auto-advance again. The **Check spec against the code**
+  action routes to `spec-doctor`.
+- **A failure is visible where it happened.** `finishRun(id, 'error', message)` keeps the message
+  on the `FinishedRun`; a failed task card shows it with **Retry**, autopilot names the task that
+  stopped it, and each running card has its own **Stop** (which settles that slot so the rest of
+  the wave keeps going — `claude:cancel` does not reliably emit a terminal event).
+- The title bar and the activity bar's Runs button show a live running count; the panel's Runs tab
+  shows live agents with elapsed time + per-run / stop-all cancel and the activity log.
 
 ## Git & GitHub
 
@@ -335,19 +369,21 @@ Fire Claude runs automatically on app-level events.
   `origin` remote, `github:status` (installed / signed in / login, via `gh api user`), remote-branch listing (the valid PR base targets), and PR
   list/create/merge, plus PR read/files/review for code review (see *Code review* above). Returns
   `GitHubOpResult<T>`.
-- **UI:** the **Source Control** sidebar panel (`SourceControlView`) drives both. It is
-  **spec-aware** — it reads the active editor tab's spec for branch/commit/PR defaults and writes
-  branch/commit/PR state back into `SpecMeta` (`branch`, `lastCommitHash`, `prNumber`, …). Current
-  project + branch also show in `TitleBar` / `StatusBar`, which deep-link into this panel. The
-  New-PR dialog's base-branch field is a searchable typeahead (`BranchCombobox`) backed by
-  `github.listBranches(cwd)`, defaulting to the repo's actual default branch. The dialog also has a
-  **Generate with Claude** button that streams a PR description from the spec's content
-  (`source: 'pr-description'`, registered in the orchestrator) straight into the body field.
+- **UI:** the **Repository** overlay (`SourceControlView`, opened from the status bar's branch)
+  and the spec's Ship step drive both. Committing is one shared `CommitBox` (explicit *Push after
+  commit*), creating a PR one shared `PrComposer` — see `renderer.md`. Both are
+  **spec-aware** — they read the active spec for branch/commit/PR defaults and write
+  branch/commit/PR state back into `SpecMeta` (`branch`, `lastCommitHash`, `prNumber`, …). The
+  current branch shows in the `StatusBar`, which opens the Repository overlay. `PrComposer`'s
+  base-branch field is a searchable typeahead (`BranchCombobox`) backed by
+  `github.listBranches(cwd)`; an explicit base is sent only when the user picks one. Its
+  **Write overview** drafts the PR's opening paragraph from the branch's real commits and churn
+  (the old dialog's spec-based *Generate with Claude* is gone with the dialog).
 
 ## Code review (`src/lib/codeReview.ts` + `src/components/review/`)
 
-One review run, two targets. **Ship › Code review** (`CodeReviewPanel`, between the ticket panel
-and the PR composer) reviews the spec's committed branch via `git.branchDiff` — the same
+One review run, two targets. **Ship › Code review** (`CodeReviewPanel`, the optional third step
+of Ship's stepper) reviews the spec's committed branch via `git.branchDiff` — the same
 `base...HEAD` range the PR will show — against the spec's requirements and plan. **Activity ›
 Reviews** (`PrReviewStudio`) lists the repo's open PRs; opening one **checks it out locally**
 (`git.prCheckout`: private refs + a detached worktree under `userData/reviews/`, the workspace's own
@@ -425,7 +461,7 @@ layout on the primary screen — handy when travelling with a second display.
   and fills its `workArea`; with no secondary display it falls back to a compact wide bar on the
   primary so the mode is still usable/testable. `toggleWideWindow()` opens or closes it.
   `notifyWideState()` broadcasts `window:wide-state` (`{ open }`) to the **main** window so the
-  CommandBar toggle stays in sync. Teardown is guarded: closing the main window destroys the
+  ⌘K command's Open / Close label stays in sync. Teardown is guarded: closing the main window destroys the
   travel window (no orphan), and `screen`'s `display-removed` closes it if its display is unplugged.
 - **State sync is one-directional.** A separate window is a separate renderer with its own
   Zustand stores, so they can't share memory. The **main window is authoritative**: an effect in
@@ -510,8 +546,8 @@ layout on the primary screen — handy when travelling with a second display.
 - **Cancellation** reuses the existing `claude:cancel` IPC directly (any renderer can call it) —
   there's no separate cancel channel. Cancelled runs finish in the main window, which pushes a
   fresh snapshot; the travel window also drops them optimistically for snappiness.
-- **Entry points:** the CommandBar icon button (next to the theme toggle, reflecting open state)
-  and the ⌘K command *Open Travel Display*, both calling `win.toggleWide()`.
+- **Entry point:** the ⌘K command *Open / Close Travel Display* (`win.toggleWide()`). The
+  title-bar icon was removed with the rest of the tooltip-only controls.
 - **IPC:** `window:toggle-wide` / `window:is-wide-open` / `window:wide-state` / `window:focus-main`
   and `fleet:push` / `fleet:request` / `fleet:sync`.
   See [`ipc-contract.md`](./ipc-contract.md) → `win` / `fleet`.

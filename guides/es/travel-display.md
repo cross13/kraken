@@ -11,7 +11,7 @@ goto: activity:runs
 
 Un monitor ancho, para mirar de reojo todo lo que está corriendo, pensado para una pantalla secundaria como una barra ultrawide. Refleja la ventana principal y nunca la maneja, salvo para cancelar.
 
-1. Hacé clic en el ícono del Travel Display en la command bar, o elegí **Open Travel Display** desde ⌘K. Se abre en una pantalla que no sea la principal (prefiere una bien ancha), o como una barra compacta en tu pantalla principal si tenés una sola. El mismo comando lo cierra.
+1. Apretá ⌘K y elegí **Abrir Travel Display**. Se abre en una pantalla que no sea la principal (prefiere una bien ancha), o como una barra compacta en tu pantalla principal si tenés una sola. Mientras está abierto, la misma entrada dice **Cerrar Travel Display**.
 2. Leé la colonia. Cada run en curso es un Mochi, y cada señal es literal:
    - **Zona** — el spec al que pertenece. El chat y todo lo que no tiene spec viven en **Assistant & system**.
    - **Posición** — el trabajo vivo da vueltas por la parte de arriba de su zona; lo encolado o bloqueado duerme abajo a la derecha.

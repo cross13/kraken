@@ -3,6 +3,7 @@ import { Ticket, ExternalLink, Loader2, Check, AlertTriangle, ChevronRight } fro
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { bridgeReady } from '../../lib/bridge';
 import { pendingEvents, syncEventId, eventLabel, type SyncEvent } from '../../lib/ticketSync';
@@ -21,12 +22,19 @@ export function TicketPanel({
   files,
   summary,
   compact,
+  bare,
+  primary = true,
 }: {
   meta: SpecMeta;
   files: { plan?: string; requirements?: string; bugfix?: string };
   summary?: string;
   compact?: boolean;
+  /** no card and no heading — the caller (a Ship step) already frames it */
+  bare?: boolean;
+  /** false where sending is not the screen's one filled action */
+  primary?: boolean;
 }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root)!;
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const openLibrary = useUi((s) => s.openLibrary);
@@ -67,8 +75,11 @@ export function TicketPanel({
       }
       setExpanded(id);
       setPlan([]);
-      const res = await window.octo.tickets.plan({ root, specId: meta.id, event: ev });
-      setPlan(res);
+      try {
+        setPlan(await window.octo.tickets.plan({ root, specId: meta.id, event: ev }));
+      } catch (e) {
+        setNotice({ tone: 'bad', text: String(e) });
+      }
     },
     [expanded, root, meta.id]
   );
@@ -87,11 +98,11 @@ export function TicketPanel({
           eventId: id,
         });
         if (!res.ok) {
-          setNotice({ tone: 'bad', text: res.error ?? 'The tracker rejected the call' });
+          setNotice({ tone: 'bad', text: res.error ?? t('The tracker rejected the call', 'El tracker rechazó la llamada') });
           return;
         }
       }
-      setNotice({ tone: 'ok', text: 'Tracker updated' });
+      setNotice({ tone: 'ok', text: t('Tracker updated', 'Tracker actualizado') });
       setExpanded(null);
       setPlan([]);
       await refreshAll();
@@ -131,7 +142,7 @@ export function TicketPanel({
                 },
               })
             }
-            title="Ver el ticket"
+            title={t('View the ticket', 'Ver el ticket')}
             className="font-mono text-[12px] text-ink-50 hover:text-accent-text transition"
           >
             {meta.ticket.key}
@@ -140,7 +151,8 @@ export function TicketPanel({
             <button
               onClick={() => void window.octo.shell.openUrl(meta.ticket!.url!)}
               className="text-faint hover:text-ink-200 transition"
-              title="Open in the tracker"
+              title={t('Open in the tracker', 'Abrir en el tracker')}
+              aria-label={t('Open in the tracker', 'Abrir en el tracker')}
             >
               <ExternalLink size={11} />
             </button>
@@ -152,12 +164,14 @@ export function TicketPanel({
           )}
         </div>
       ) : (
-        <div className="text-[11.5px] text-dim">Not linked to a ticket yet.</div>
+        <div className="text-[11.5px] text-dim">
+          {t('Not linked to a ticket yet.', 'Todavía no está vinculado a un ticket.')}
+        </div>
       )}
 
       {pending.length === 0 && meta.ticket && (
         <div className="flex items-center gap-1.5 text-[11px] text-ok">
-          <Check size={11} /> Up to date
+          <Check size={11} /> {t('Up to date', 'Al día')}
         </div>
       )}
 
@@ -168,6 +182,7 @@ export function TicketPanel({
           <div key={id} className="rounded-lg bg-ink-900/50 overflow-hidden">
             <button
               onClick={() => void preview(ev)}
+              aria-expanded={open}
               className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-elev/50 transition"
             >
               <ChevronRight
@@ -180,12 +195,12 @@ export function TicketPanel({
               <div className="px-2.5 pb-2.5 space-y-2">
                 {plan.length === 0 ? (
                   <p className="text-[11px] text-faint">
-                    No tracker is mapped for this step.{' '}
+                    {t('No tracker is mapped for this step.', 'No hay un tracker mapeado para este paso.')}{' '}
                     <button
                       onClick={() => openLibrary('tickets')}
                       className="underline hover:text-ink-200"
                     >
-                      Configure it
+                      {t('Configure it', 'Configuralo')}
                     </button>
                     .
                   </p>
@@ -204,10 +219,15 @@ export function TicketPanel({
                     <button
                       onClick={() => void apply(ev)}
                       disabled={busy === id}
-                      className="flex items-center gap-1.5 text-[11.5px] px-2.5 py-1.5 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 transition disabled:opacity-50"
+                      className={cn(
+                        'flex items-center gap-1.5 text-[11.5px] px-2.5 py-1.5 rounded-lg font-semibold transition disabled:opacity-50',
+                        primary
+                          ? 'bg-accent text-accent-fg hover:opacity-90'
+                          : 'bg-elev text-ink-100 hover:bg-line'
+                      )}
                     >
                       {busy === id ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
-                      Send to the tracker
+                      {t('Send to the tracker', 'Enviar al tracker')}
                     </button>
                   </>
                 )}
@@ -238,6 +258,8 @@ export function TicketPanel({
   // The compact variant carries its own heading: the caller cannot know whether
   // this renders anything (a JSX element is always truthy), so a heading owned
   // by the caller would be left standing over nothing.
+  if (bare) return <div className="space-y-2.5">{body}</div>;
+
   if (compact)
     return (
       <div>
@@ -258,7 +280,7 @@ export function TicketPanel({
           onClick={() => openLibrary('tickets')}
           className="text-[11px] text-faint hover:text-ink-200 transition"
         >
-          Configure →
+          {t('Configure', 'Configurar')} →
         </button>
       </header>
       <div className="p-4 space-y-2.5">{body}</div>

@@ -24,24 +24,45 @@ import { useTheme, THEME_LABEL } from '../../stores/theme';
 import { OctoMark } from '../OctoMark';
 import { OctoMascot, type MascotState } from './OctoMascot';
 import { cn } from '../../lib/cn';
+import { useUi } from '../../stores/ui';
+import { tr, useT, type Translate } from '../../lib/i18n';
 
 // ---------------------------------------------------------------------------
 // Kinds, status, and the small formatters. A compact copy of the orchestrator's
 // styling — the travel window is a standalone renderer and pulls in no sidebar.
 // ---------------------------------------------------------------------------
 
-const KIND_META: Record<RunKind, { label: string; icon: React.ReactNode }> = {
-  task: { label: 'Task', icon: <ListChecks size={11} /> },
-  refine: { label: 'Refine', icon: <Wand2 size={11} /> },
-  polish: { label: 'Polish', icon: <Sparkles size={11} /> },
-  chat: { label: 'Chat', icon: <MessageSquare size={11} /> },
-  spec: { label: 'Spec', icon: <FileText size={11} /> },
-  review: { label: 'Review', icon: <FileSearch size={11} /> },
-  audit: { label: 'Audit', icon: <Stethoscope size={11} /> },
-  hook: { label: 'Hook', icon: <Bot size={11} /> },
+// Labels are pairs resolved at render — plain strings built at module load
+// would freeze in the language this window started in.
+const KIND_META: Record<RunKind, { en: string; es: string; icon: React.ReactNode }> = {
+  task: { en: 'Task', es: 'Tarea', icon: <ListChecks size={11} /> },
+  refine: { en: 'Refine', es: 'Refinar', icon: <Wand2 size={11} /> },
+  polish: { en: 'Polish', es: 'Pulir', icon: <Sparkles size={11} /> },
+  chat: { en: 'Chat', es: 'Chat', icon: <MessageSquare size={11} /> },
+  spec: { en: 'Spec', es: 'Spec', icon: <FileText size={11} /> },
+  review: { en: 'Review', es: 'Revisión', icon: <FileSearch size={11} /> },
+  audit: { en: 'Audit', es: 'Auditoría', icon: <Stethoscope size={11} /> },
+  hook: { en: 'Hook', es: 'Hook', icon: <Bot size={11} /> },
 };
-function kindMeta(kind?: RunKind) {
-  return kind ? KIND_META[kind] : { label: 'Run', icon: <Bot size={11} /> };
+function kindMeta(t: Translate, kind?: RunKind) {
+  const m = kind && KIND_META[kind];
+  return m ? { label: t(m.en, m.es), icon: m.icon } : { label: 'Run', icon: <Bot size={11} /> };
+}
+function statusWord(t: Translate, s: string): string {
+  switch (s) {
+    case 'running':
+      return t('running', 'corriendo');
+    case 'queued':
+      return t('queued', 'en cola');
+    case 'done':
+      return t('done', 'listo');
+    case 'error':
+      return t('failed', 'falló');
+    case 'cancelled':
+      return t('cancelled', 'cancelado');
+    default:
+      return s;
+  }
 }
 /** Kinds that read as "deciding" rather than "executing" — violet, per the brand. */
 const THINKING_KINDS: RunKind[] = ['spec', 'audit', 'review'];
@@ -234,6 +255,10 @@ const clampZoom = (z: number) => Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX
  * mount); cancellation goes through the existing `claude:cancel` IPC.
  */
 export function WideApp() {
+  const t = useT();
+  // `zones` is memoised and carries finished strings, so the language is one of
+  // its inputs.
+  const lang = useUi((s) => s.guideLang);
   const theme = useTheme((s) => s.theme);
   const cycleTheme = useTheme((s) => s.cycleTheme);
 
@@ -395,15 +420,19 @@ export function WideApp() {
       const nWait = members.length - nRun;
       return {
         key,
-        label: key === SYSTEM_ZONE ? 'Assistant & system' : key,
-        sub: [wave, `${nRun} running`, nWait ? `${nWait} waiting` : null]
+        label: key === SYSTEM_ZONE ? tr('Assistant & system', 'Assistant y sistema') : key,
+        sub: [
+          wave,
+          tr(`${nRun} running`, `${nRun} corriendo`),
+          nWait ? tr(`${nWait} waiting`, `${nWait} esperando`) : null,
+        ]
           .filter(Boolean)
           .join(' · '),
         segs,
         critters: place(members),
       };
     });
-  }, [active, runsById, statusOf]);
+  }, [active, runsById, statusOf, lang]);
 
   // ---- the reef: finished, but still worth a look --------------------------
   const reef = useMemo(
@@ -464,7 +493,7 @@ export function WideApp() {
       >
         {zones.length === 0 && (
           <div className="grid place-items-center border border-dashed border-ink-800 bg-ink-950 text-[12px] text-ink-500">
-            Nothing in flight — the colony just finished.
+            {t('Nothing in flight — the colony just finished.', 'Nada en vuelo — la colonia acaba de terminar.')}
           </div>
         )}
         {zones.map((z) => (
@@ -499,7 +528,7 @@ export function WideApp() {
             onClick={() => setOpenId(null)}
             className="titlebar-nodrag flex items-center gap-1.5 text-[12px] px-2.5 h-[26px] border border-accent/40 bg-accent/[0.12] text-accent-text hover:bg-accent/20 transition shrink-0"
           >
-            <ArrowLeft size={12} /> Back to the colony
+            <ArrowLeft size={12} /> {t('Back to the colony', 'Volver a la colonia')}
           </button>
         ) : (
           <div className="w-[30px] h-[30px] grid place-items-center octo-tile shrink-0">
@@ -510,14 +539,20 @@ export function WideApp() {
         <div className="min-w-0">
           <div className="text-[15px] font-display font-semibold text-ink-50 leading-tight truncate">
             {running.length === 0
-              ? 'Idle'
-              : `${running.length} agent${running.length === 1 ? '' : 's'} running`}
+              ? t('Idle', 'En reposo')
+              : t(
+                  `${running.length} agent${running.length === 1 ? '' : 's'} running`,
+                  `${running.length} agent${running.length === 1 ? '' : 's'} corriendo`
+                )}
             {queued.length > 0 && (
-              <span className="text-agent-text font-medium"> · {queued.length} queued</span>
+              <span className="text-agent-text font-medium">
+                {' '}
+                · {t(`${queued.length} queued`, `${queued.length} en cola`)}
+              </span>
             )}
           </div>
           <div className="text-[11px] text-ink-500 font-mono truncate">
-            {project ?? 'No project'}
+            {project ?? t('No project', 'Sin proyecto')}
             {model ? ` · ${model}` : ''}
           </div>
         </div>
@@ -527,7 +562,7 @@ export function WideApp() {
         <Divider />
         <div className="flex items-center gap-2 text-[11px] text-ink-500 shrink-0">
           <span className="block w-[22px] border-t-[1.5px] border-dashed border-agent/70" />
-          waiting on
+          {t('waiting on', 'espera a')}
         </div>
 
         <div className="flex-1" />
@@ -538,37 +573,39 @@ export function WideApp() {
               onClick={stopAll}
               className="flex items-center gap-1.5 text-[12px] px-2.5 h-[26px] border border-danger/50 bg-danger/[0.12] text-danger-text hover:bg-danger/20 transition"
             >
-              <Square size={11} fill="currentColor" /> Stop all
+              <Square size={11} fill="currentColor" /> {t('Stop all', 'Detener todo')}
             </button>
           )}
           <IconBtn
             onClick={() => setQuiet((q) => !q)}
             title={
-              quiet ? 'Quiet mode — the colony is holding still' : 'Quiet mode: stop the drifting'
+              quiet
+                ? t('Quiet mode — the colony is holding still', 'Modo quieto — la colonia está inmóvil')
+                : t('Quiet mode: stop the drifting', 'Modo quieto: frenar el movimiento')
             }
             active={quiet}
           >
             {quiet ? <Pause size={15} /> : <Waves size={15} />}
           </IconBtn>
           <div className="flex items-center border border-ink-700 h-[26px] text-faint">
-            <IconBtn onClick={() => bumpZoom(-ZOOM_STEP)} title="Smaller" flush>
+            <IconBtn onClick={() => bumpZoom(-ZOOM_STEP)} title={t('Smaller', 'Más chico')} flush>
               <ZoomOut size={14} />
             </IconBtn>
             <button
               onClick={() => setZoom(defaultZoom())}
-              title="Reset zoom"
+              title={t('Reset zoom', 'Restablecer zoom')}
               className="text-[11px] font-mono text-faint hover:text-ink-100 w-11 h-full border-x border-ink-700 tabular-nums"
             >
               {Math.round(zoom * 100)}%
             </button>
-            <IconBtn onClick={() => bumpZoom(ZOOM_STEP)} title="Larger" flush>
+            <IconBtn onClick={() => bumpZoom(ZOOM_STEP)} title={t('Larger', 'Más grande')} flush>
               <ZoomIn size={14} />
             </IconBtn>
           </div>
-          <IconBtn onClick={cycleTheme} title={`Theme: ${THEME_LABEL[theme]}`}>
+          <IconBtn onClick={cycleTheme} title={t(`Theme: ${THEME_LABEL[theme]}`, `Tema: ${THEME_LABEL[theme]}`)}>
             <Contrast size={15} />
           </IconBtn>
-          <IconBtn onClick={() => window.octo.win.toggleWide()} title="Close Travel Display">
+          <IconBtn onClick={() => window.octo.win.toggleWide()} title={t('Close Travel Display', 'Cerrar el Travel Display')}>
             <Minimize2 size={15} />
           </IconBtn>
         </div>
@@ -608,6 +645,7 @@ function Divider() {
  * use. Filled = running, violet = queued and waiting for a slot.
  */
 function SlotMeter({ running, queued, max }: { running: number; queued: number; max: number }) {
+  const t = useT();
   const slots = Array.from({ length: Math.max(max, running) }, (_, i) =>
     i < running ? 'on' : i < running + queued ? 'wait' : 'off'
   );
@@ -627,7 +665,7 @@ function SlotMeter({ running, queued, max }: { running: number; queued: number; 
       <span className="text-[11px] text-ink-500 font-mono">
         {running}
         <span className="text-ink-700">/</span>
-        {max} task slots
+        {max} {t('task slots', 'slots de tareas')}
       </span>
     </div>
   );
@@ -772,8 +810,9 @@ function CritterView({
   onOpen: () => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const { run, state, status } = critter;
-  const meta = kindMeta(run.kind);
+  const meta = kindMeta(t, run.kind);
   const lively = isLively(state);
   const said = lively ? speech(segs) : null;
   const elapsed = run.startedAt ? fmtClock(Date.now() - run.startedAt) : null;
@@ -806,19 +845,26 @@ function CritterView({
         <Bubble side={side} tone="sleep">
           <span className="block text-ink-400 truncate">
             zzz
-            {critter.blockedBy.length ? ` — waiting on ${critter.blockedBy.join(', ')}` : ' — queued'}
+            {critter.blockedBy.length
+              ? t(
+                  ` — waiting on ${critter.blockedBy.join(', ')}`,
+                  ` — espera a ${critter.blockedBy.join(', ')}`
+                )
+              : t(' — queued', ' — en cola')}
           </span>
         </Bubble>
       )}
       {!compact && state === 'fail' && (
         <Bubble side={side} tone="fail">
-          <span className="block text-danger-text truncate">Failed — click to see why</span>
+          <span className="block text-danger-text truncate">
+            {t('Failed — click to see why', 'Falló — hacé clic para ver por qué')}
+          </span>
         </Bubble>
       )}
       {!compact && lively && (
         <Bubble side={side} tone={state === 'think' ? 'think' : 'work'}>
           <span className="flex items-center min-w-0">
-            <span className="text-ink-200 font-medium truncate">{said ? said.title : 'Starting'}</span>
+            <span className="text-ink-200 font-medium truncate">{said ? said.title : t('Starting', 'Arrancando')}</span>
             <Dots />
           </span>
           {said?.sub && (
@@ -883,7 +929,8 @@ function CritterView({
             e.stopPropagation();
             onCancel();
           }}
-          title="Cancel this run"
+          title={t('Cancel this run', 'Cancelar este run')}
+          aria-label={t('Cancel this run', 'Cancelar este run')}
           className="absolute -right-1 -top-1 z-[7] w-4 h-4 grid place-items-center bg-ink-950 border border-ink-700 text-ink-600 opacity-0 group-hover:opacity-100 hover:text-danger-text transition"
         >
           <X size={10} />
@@ -957,10 +1004,11 @@ function Reef({
   finished: Record<string, { status: FinalStatus; at: number }>;
   onOpen: (id: string) => void;
 }) {
+  const t = useT();
   return (
     <div className="shrink-0 h-[112px] border border-dashed border-ink-800 bg-ink-950/60 flex items-center gap-3 px-4 overflow-hidden">
       <span className="text-[10px] uppercase tracking-[0.08em] text-ink-500 font-semibold [writing-mode:vertical-rl] rotate-180 shrink-0">
-        Recent
+        {t('Recent', 'Recientes')}
       </span>
       <div className="flex-1 min-w-0 flex items-center gap-6 overflow-hidden">
         {runs.map((r) => {
@@ -988,15 +1036,17 @@ function Reef({
                   {r.title ?? r.source}
                 </span>
                 <span className="block text-[11px] text-ink-500 font-mono mt-0.5">
-                  {st === 'error' ? 'failed' : st}
-                  {dur ? ` in ${dur}` : ''}
+                  {statusWord(t, st)}
+                  {dur ? t(` in ${dur}`, ` en ${dur}`) : ''}
                 </span>
               </span>
             </button>
           );
         })}
       </div>
-      <span className="text-[11px] text-ink-500 shrink-0">Activity › History has them all</span>
+      <span className="text-[11px] text-ink-500 shrink-0">
+        {t('History, in the panel, has them all', 'History, en el panel, los tiene todos')}
+      </span>
     </div>
   );
 }
@@ -1026,7 +1076,8 @@ function FocusPanel({
   segs: LogSeg[];
   onCancel?: () => void;
 }) {
-  const meta = kindMeta(run.kind);
+  const t = useT();
+  const meta = kindMeta(t, run.kind);
 
   // The DB mirrors every run's streamed output (keyed by requestId) plus richer
   // parameters. Poll it as a fallback so the log shows even for runs that
@@ -1047,29 +1098,29 @@ function FocusPanel({
       return () => {
         alive = false;
       };
-    const t = setInterval(fetchRow, 1200);
+    const timer = setInterval(fetchRow, 1200);
     return () => {
       alive = false;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [run.requestId, status]);
 
   const params: [string, string | null | undefined][] = [
     ['Agent', run.agent ?? 'claude'],
-    ['Model', run.model ?? row?.resolved_model ?? row?.model],
+    [t('Model', 'Modelo'), run.model ?? row?.resolved_model ?? row?.model],
     ['Backend', row?.backend],
-    ['Kind', run.kind],
+    [t('Kind', 'Tipo'), run.kind],
     ['Skill', run.skill],
-    ['Source', run.source],
+    [t('Source', 'Origen'), run.source],
     ['Spec', run.specId],
-    ['Task', run.taskId],
+    [t('Task', 'Tarea'), run.taskId],
     ['Wave', run.wave],
-    ['Route', run.routeReason ?? row?.route_reason],
-    ['Agent scope', run.agentScope ?? row?.agent_scope],
-    ['Skill scope', run.skillScope ?? row?.skill_scope],
-    ['Permission', row?.permission_mode],
-    ['Tools', joinJsonList(row?.tools)],
-    ['Depends on', run.dependsOn?.length ? run.dependsOn.join(', ') : joinJsonList(row?.depends_on)],
+    [t('Route', 'Ruta'), run.routeReason ?? row?.route_reason],
+    [t('Agent scope', 'Alcance del agent'), run.agentScope ?? row?.agent_scope],
+    [t('Skill scope', 'Alcance del skill'), run.skillScope ?? row?.skill_scope],
+    [t('Permission', 'Permisos'), row?.permission_mode],
+    [t('Tools', 'Herramientas'), joinJsonList(row?.tools)],
+    [t('Depends on', 'Depende de'), run.dependsOn?.length ? run.dependsOn.join(', ') : joinJsonList(row?.depends_on)],
     ['Request', run.requestId],
   ];
   const state = mascotState({ status, run });
@@ -1109,14 +1160,14 @@ function FocusPanel({
             </div>
             <div className="text-right shrink-0">
               <div className="text-[30px] font-mono font-medium leading-none text-accent-num tabular-nums">
-                {status === 'running' && run.startedAt ? fmtClock(Date.now() - run.startedAt) : status}
+                {status === 'running' && run.startedAt ? fmtClock(Date.now() - run.startedAt) : statusWord(t, status)}
               </div>
               {onCancel && (
                 <button
                   onClick={onCancel}
                   className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] px-2 h-[22px] border border-danger/50 text-danger-text hover:bg-danger/20 transition"
                 >
-                  <X size={11} /> Cancel
+                  <X size={11} /> {t('Cancel', 'Cancelar')}
                 </button>
               )}
             </div>
@@ -1167,6 +1218,7 @@ function LogView({
   error: string | null;
   live: boolean;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -1196,7 +1248,9 @@ function LogView({
         <div className="h-full grid place-items-center text-ink-600">
           <div className="flex items-center gap-2 text-[12px]">
             <Terminal size={13} />
-            {live ? 'Waiting for output…' : 'No output captured for this run.'}
+            {live
+              ? t('Waiting for output…', 'Esperando la salida…')
+              : t('No output captured for this run.', 'No se capturó salida de este run.')}
           </div>
         </div>
       ) : hasFallback ? (
@@ -1215,6 +1269,7 @@ function LogView({
 }
 
 function EmptyState() {
+  const t = useT();
   return (
     <div className="flex-1 grid place-items-center">
       <div className="text-center px-2">
@@ -1223,9 +1278,12 @@ function EmptyState() {
             <OctoMascot state="sleep" />
           </div>
         </div>
-        <p className="text-sm text-ink-300 font-medium font-display">The colony is asleep</p>
+        <p className="text-sm text-ink-300 font-medium font-display">{t('The colony is asleep', 'La colonia duerme')}</p>
         <p className="text-[12px] text-ink-500 mt-1.5">
-          Run a task wave, draft a spec, or chat on your main screen — live runs surface here.
+          {t(
+            'Run a task wave, draft a spec, or chat on your main screen — live runs surface here.',
+            'Corré una wave de tareas, redactá un spec o chateá en tu pantalla principal — los runs en vivo aparecen acá.'
+          )}
         </p>
       </div>
     </div>
@@ -1249,6 +1307,7 @@ function IconBtn({
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
       className={cn(
         'grid place-items-center transition',
         flush ? 'w-8 h-full' : 'w-[26px] h-[26px] border border-ink-700',

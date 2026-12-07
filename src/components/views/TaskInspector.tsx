@@ -32,17 +32,19 @@ import {
 import { routeAgent } from '../../lib/agentRouter';
 import { scopeLabel } from '../../lib/verifyLibrary';
 import { cn } from '../../lib/cn';
+import { useT, type Translate } from '../../lib/i18n';
 import type { ParsedTask } from '../../lib/tasks';
 import type { SpecMeta, RunRow, RunFileRow } from '../../../electron/shared/types';
 
-const STATUS_LABEL: Record<NodeStatus, string> = {
-  running: 'Running',
-  queued: 'Queued',
-  done: 'Done',
-  error: 'Error',
-  cancelled: 'Cancelled',
-  pending: 'Not run yet',
-};
+// A function, not a constant: resolved at module load it would freeze the language.
+const statusLabel = (t: Translate): Record<NodeStatus, string> => ({
+  running: t('Running', 'Corriendo'),
+  queued: t('Queued', 'En cola'),
+  done: t('Done', 'Listo'),
+  error: t('Error', 'Error'),
+  cancelled: t('Cancelled', 'Cancelado'),
+  pending: t('Not run yet', 'Todavía no corrió'),
+});
 
 function StatusGlyph({ status, size = 14 }: { status: NodeStatus; size?: number }) {
   const color = STATUS_COLOR[status];
@@ -70,6 +72,12 @@ export function TaskInspector({
   meta: SpecMeta;
   onClose: () => void;
 }) {
+  const t = useT();
+  const STATUS_LABEL = statusLabel(t);
+  const waveTip = t(
+    'A wave is a group of tasks that can run in parallel; waves run in order.',
+    'Una wave es un grupo de tareas que pueden correr en paralelo; las waves corren en orden.'
+  );
   const runs = useOrchestrator((s) => s.runs);
   const log = useOrchestrator((s) => s.log);
   const root = useWorkspace((s) => s.root);
@@ -199,14 +207,18 @@ export function TaskInspector({
               >
                 {STATUS_LABEL[status]}
               </span>
-              <span className="font-mono text-[11px] text-ink-600">{task.waveLabel}</span>
+              <span className="font-mono text-[11px] text-ink-600" title={waveTip}>
+                {task.waveLabel}
+              </span>
             </div>
             <h2 className="font-display text-[18px] font-semibold text-ink-50 leading-tight truncate mt-0.5">
-              {task.description || '(no description)'}
+              {task.description || t('(no description)', '(sin descripción)')}
             </h2>
           </div>
           <button
             onClick={onClose}
+            aria-label={t('Close', 'Cerrar')}
+            title={t('Close (Esc)', 'Cerrar (Esc)')}
             className="w-8 h-8 grid place-items-center rounded-lg text-faint hover:text-ink-100 hover:bg-elev shrink-0"
           >
             <X size={16} />
@@ -216,7 +228,7 @@ export function TaskInspector({
         {/* Summary chips */}
         <div className="flex items-center gap-2 flex-wrap px-6 py-3 bg-rail/60 shrink-0">
           <Chip icon={<Bot size={11} />} tone="agent">
-            {agentName ?? 'generic'}
+            {agentName ?? t('generic', 'genérico')}
             {info?.agentScope
               ? ` · ${scopeLabel(info.agentScope)}`
               : agentMeta
@@ -236,7 +248,9 @@ export function TaskInspector({
           {elapsed && <Chip icon={<Clock size={11} />}>{elapsed}</Chip>}
           {files.length > 0 && (
             <Chip icon={<FileText size={11} />} tone="meta">
-              {files.length} file{files.length === 1 ? '' : 's'}
+              {files.length === 1
+                ? t('1 file', '1 archivo')
+                : t(`${files.length} files`, `${files.length} archivos`)}
             </Chip>
           )}
         </div>
@@ -263,22 +277,22 @@ export function TaskInspector({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
             {/* LEFT — task + agent + skill */}
             <div className="space-y-5">
-              <Section icon={<ListChecks size={13} />} title="Task">
+              <Section icon={<ListChecks size={13} />} title={t('Task', 'Tarea')}>
                 <Field label="ID">{task.id}</Field>
-                <Field label="Wave">{task.waveLabel}</Field>
-                <Field label="Status">{STATUS_LABEL[status]}</Field>
-                <Field label="Depends on">
+                <Field label="Wave" title={waveTip}>{task.waveLabel}</Field>
+                <Field label={t('Status', 'Estado')}>{STATUS_LABEL[status]}</Field>
+                <Field label={t('Depends on', 'Depende de')}>
                   {task.dependencies.length ? task.dependencies.join(', ') : '—'}
                 </Field>
-                <Field label="Declared">{task.agent ? `@${task.agent}` : '—'}</Field>
+                <Field label={t('Declared', 'Declarado')}>{task.agent ? `@${task.agent}` : '—'}</Field>
                 <Field label="Spec">
                   {meta.name} ({meta.kind})
                 </Field>
               </Section>
 
               <Section icon={<Bot size={13} />} title="Agent">
-                <Field label="Name">{agentName ?? 'generic Claude'}</Field>
-                <Field label="Scope">
+                <Field label={t('Name', 'Nombre')}>{agentName ?? t('generic Claude', 'Claude genérico')}</Field>
+                <Field label={t('Scope', 'Alcance')}>
                   {info?.agentScope
                     ? scopeLabel(info.agentScope)
                     : agentMeta
@@ -286,16 +300,17 @@ export function TaskInspector({
                       : '—'}
                 </Field>
                 <Field label="Routing">{routeReason ?? '—'}</Field>
-                {agentMeta?.model && <Field label="Model">{agentMeta.model}</Field>}
-                {agentMeta?.description && <Field label="About">{agentMeta.description}</Field>}
+                {agentMeta?.model && <Field label={t('Model', 'Modelo')}>{agentMeta.model}</Field>}
+                {agentMeta?.description && <Field label={t('About', 'Acerca de')}>{agentMeta.description}</Field>}
                 {!agentMeta && agentName && (
                   <p className="text-[11px] text-warn mt-1.5">
-                    Not installed in <code className="md-codespan">.claude/agents</code> — generic
-                    Claude will run.
+                    {t('Not installed in', 'No está instalado en')}{' '}
+                    <code className="md-codespan">.claude/agents</code>{' '}
+                    {t('— generic Claude will run.', '— va a correr Claude genérico.')}
                   </p>
                 )}
                 {agentMeta?.body && (
-                  <Collapsible label="Persona (system prompt)">
+                  <Collapsible label={t('Persona (system prompt)', 'Persona (system prompt)')}>
                     <CodeBody text={agentMeta.body} />
                   </Collapsible>
                 )}
@@ -303,17 +318,17 @@ export function TaskInspector({
 
               {(skillMeta || skillName) && (
                 <Section icon={<Sparkles size={13} />} title="Skill">
-                  <Field label="Name">{skillName}</Field>
-                  <Field label="Scope">
+                  <Field label={t('Name', 'Nombre')}>{skillName}</Field>
+                  <Field label={t('Scope', 'Alcance')}>
                     {info?.skillScope
                       ? scopeLabel(info.skillScope)
                       : skillMeta
                         ? scopeLabel(skillMeta.scope)
                         : '—'}
                   </Field>
-                  {skillMeta?.description && <Field label="About">{skillMeta.description}</Field>}
+                  {skillMeta?.description && <Field label={t('About', 'Acerca de')}>{skillMeta.description}</Field>}
                   {skillMeta?.body && (
-                    <Collapsible label="Instructions (SKILL.md)">
+                    <Collapsible label={t('Instructions (SKILL.md)', 'Instrucciones (SKILL.md)')}>
                       <CodeBody text={skillMeta.body} />
                     </Collapsible>
                   )}
@@ -323,46 +338,53 @@ export function TaskInspector({
 
             {/* RIGHT — run record */}
             <div className="space-y-5">
-              <Section icon={<Cpu size={13} />} title="Model & backend">
-                <Field label="Requested">{row?.model ?? info?.model ?? '—'}</Field>
-                <Field label="Actual">{row?.resolved_model ?? info?.resolvedModel ?? '—'}</Field>
-                <Field label="Source">{row?.model_source ?? '—'}</Field>
+              <Section icon={<Cpu size={13} />} title={t('Model & backend', 'Modelo y backend')}>
+                <Field label={t('Requested', 'Pedido')}>{row?.model ?? info?.model ?? '—'}</Field>
+                <Field label={t('Actual', 'Real')}>{row?.resolved_model ?? info?.resolvedModel ?? '—'}</Field>
+                <Field label={t('Source', 'Origen')}>{row?.model_source ?? '—'}</Field>
                 <Field label="Backend">{row?.backend ?? '—'}</Field>
               </Section>
 
-              <Section icon={<Terminal size={13} />} title="Invocation">
-                {loadingRow && <p className="text-[11px] text-faint">Loading run record…</p>}
+              <Section icon={<Terminal size={13} />} title={t('Invocation', 'Invocación')}>
+                {loadingRow && <p className="text-[11px] text-faint">{t('Loading run record…', 'Cargando el registro de la corrida…')}</p>}
                 {!loadingRow && !info?.runId && (
                   <p className="text-[11px] text-faint leading-relaxed">
-                    No run yet — this is the agent that will execute {task.id} when you run it.
+                    {t(
+                      `No run yet — this is the agent that will execute ${task.id} when you run it.`,
+                      `Todavía no hay corrida — este es el agent que va a ejecutar ${task.id} cuando la corras.`
+                    )}
                   </p>
                 )}
                 {!loadingRow && info?.runId && !row && (
                   <p className="text-[11px] text-faint leading-relaxed">
-                    Live run in progress — the persisted invocation + transcript appear once it
-                    finishes. Watch the Activity stream for live output.
+                    {t(
+                      'Live run in progress — the persisted invocation + transcript appear once it finishes. Watch the Activity stream for live output.',
+                      'Corrida en curso — la invocación guardada y la transcripción aparecen cuando termina. Mirá el stream de Activity para ver la salida en vivo.'
+                    )}
                   </p>
                 )}
                 {command && <CodeBody text={command} />}
                 {tools && (
-                  <Field label="Tools">
+                  <Field label={t('Tools', 'Herramientas')}>
                     <span className="font-mono text-[11px]">{tools.join(', ')}</span>
                   </Field>
                 )}
-                {row?.permission_mode && <Field label="Perms">{row.permission_mode}</Field>}
+                {row?.permission_mode && <Field label={t('Perms', 'Permisos')}>{row.permission_mode}</Field>}
                 {row?.duration_ms != null && (
-                  <Field label="Duration">{fmtDuration(row.duration_ms)}</Field>
+                  <Field label={t('Duration', 'Duración')}>{fmtDuration(row.duration_ms)}</Field>
                 )}
-                {row?.source && <Field label="Source">{row.source}</Field>}
+                {row?.source && <Field label={t('Source', 'Origen')}>{row.source}</Field>}
               </Section>
 
               <Section
                 icon={<FileText size={13} />}
-                title={`Files changed${files.length ? ` (${files.length})` : ''}`}
+                title={`${t('Files changed', 'Archivos modificados')}${files.length ? ` (${files.length})` : ''}`}
               >
                 {files.length === 0 ? (
                   <p className="text-[11px] text-faint">
-                    No files recorded{loadingRow ? '…' : ' for this run.'}
+                    {loadingRow
+                      ? t('No files recorded…', 'Sin archivos registrados…')
+                      : t('No files recorded for this run.', 'Sin archivos registrados para esta corrida.')}
                   </p>
                 ) : (
                   <div className="space-y-0.5">
@@ -399,7 +421,7 @@ export function TaskInspector({
                 </Section>
               )}
               {row?.response && (
-                <Collapsible label="Response" defaultOpen>
+                <Collapsible label={t('Response', 'Respuesta')} defaultOpen>
                   <CodeBody text={row.response} />
                 </Collapsible>
               )}
@@ -475,10 +497,21 @@ function Section({
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({
+  label,
+  title,
+  children,
+}: {
+  label: string;
+  /** plain-language explanation of a jargon label, shown as a tooltip */
+  title?: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="grid grid-cols-[96px_1fr] gap-3 py-1 text-[12.5px]">
-      <span className="text-faint">{label}</span>
+      <span className="text-faint" title={title}>
+        {label}
+      </span>
       <span className="text-ink-100 break-words min-w-0">{children}</span>
     </div>
   );
@@ -498,6 +531,7 @@ function Collapsible({
     <div className="rounded-2xl bg-card overflow-hidden">
       <button
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
         className="w-full flex items-center gap-2 px-4 py-3 text-left"
       >
         {open ? (

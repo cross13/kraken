@@ -9,16 +9,20 @@ minutes: 3
 goto: library:settings
 ---
 
-You set which Claude model runs your work, and optionally a second one for the thinking-heavy steps.
+You set which Claude model runs your work, and optionally a second one for the steps that are mostly thinking.
 
-1. Open **Library › Settings** and find **Model**. The list is discovered, not hardcoded. Press the refresh icon beside the heading to detect again; discovery also reruns when you switch workspace or save or clear an API key.
+1. Open **Library › Settings** and find the **Models** group. The **Model** list is discovered, not hardcoded. Press the refresh icon beside the heading to look again; discovery also reruns when you switch project or save or delete an API key.
 2. Read the chip on each row, which says how Octo knows about that model:
-   - **your account** — returned by the Anthropic Models API for your stored key.
-   - **local config** — named in your Claude Code settings (`~/.claude/settings.json`, the workspace's `.claude/settings.json` or `settings.local.json`) or in `$ANTHROPIC_MODEL`. This is how aliases the catalog does not know show up.
-   - **not verified** — an id from Octo's bundled catalog. It probably exists; nobody has checked that you can reach it.
-3. Pick one. On **Local Claude** it is passed to the CLI as `--model`, and aliases the CLI understands, like `opus` and `sonnet`, also work.
-4. Under **Planning model**, leave **Same as default** or pick a second model. It is used for drafting requirements, the plan and tasks, and for audits. Task execution always uses the model above.
+   - **your account** — Anthropic lists it for your stored key.
+   - **your Claude Code** — named in your Claude Code settings (`~/.claude/settings.json`, the project's `.claude/settings.json` or `settings.local.json`) or in `$ANTHROPIC_MODEL`. This is how aliases the catalog does not know show up.
+   - **not verified** — a model Octo knows about. It probably exists; nobody has checked that your account can use it.
+3. Pick one. With **Claude on this computer** it is passed to the `claude` command as `--model`, so aliases it understands, like `opus` and `sonnet`, also work.
+4. Under **Planning model**, leave **Same as the model** or pick a second one. It is used for writing Requirements, the Plan and its tasks, and for audits. Running tasks and the Assistant always use the first model.
+
+## Checking an API key
+
+The API key field is in the **Connection** group and only appears once you choose **Anthropic API**. Press **Save and check**: Octo asks Anthropic which models the key reaches and says **Key accepted**, or shows Anthropic's error right there — so a wrong key no longer waits for your first run to fail.
 
 ## Why there is no "test this model" button
 
-The CLI can only check a model id by starting a real run. A wrong id fails quickly and costs nothing, but a right one is a live, billable request. Probing every catalog entry would spend your credits just to fill a dropdown, so without an API key you get your local config plus the catalog, honestly marked **not verified**. A stored API key is the one way to see the list your account can actually reach.
+The `claude` command can only check a model by starting a real run. A wrong id fails quickly and costs nothing, but a right one is a live, paid request. Trying every known model would spend your credits just to fill a list, so without an API key you get your Claude Code settings plus the models Octo knows about, honestly marked **not verified**.

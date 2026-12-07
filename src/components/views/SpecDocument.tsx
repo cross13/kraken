@@ -3,83 +3,88 @@ import { CheckCircle2, Circle, CheckSquare, Square, FileText } from 'lucide-reac
 import { parseSpecDoc, highlightEars, type SpecSection } from '../../lib/specSections';
 import { Markdown } from '../Markdown';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 
 /**
- * Read mode for Requirements / Bugfix / Plan documents — renders the markdown
- * as structured section cards (one per H2), with EARS acceptance criteria and
- * checkbox lists shown as clean checklists.
+ * What stands above the editor of a document nothing has been written in yet.
+ *
+ * Specs start empty, so this card carries the first impression: it shows the
+ * material a draft would be written from (the brief typed on Home, or the
+ * ticket) and names the one button that spends a run — instead of leaving the
+ * screen at a bare "Start writing…".
+ */
+export function EmptyDocCard({
+  source,
+  draftLabel,
+  from,
+}: {
+  /** what a draft would be grounded in, when the spec carries it */
+  source?: { label: string; text: string } | null;
+  /** the gate bar's primary button, named so the two can be matched by eye */
+  draftLabel: string;
+  /** what the draft is written from when there is no `source` to show */
+  from?: string;
+}) {
+  const t = useT();
+  return (
+    <div className="shrink-0 px-6 pt-4">
+      <div className="rounded-xl bg-card ring-1 ring-inset ring-ink-50/[0.06] p-4 flex items-start gap-3">
+        <div className="w-8 h-8 grid place-items-center rounded-lg bg-accent/12 text-accent shrink-0">
+          <FileText size={15} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[13px] font-semibold text-ink-50 mb-0.5">
+            {t('Ready to draft', 'Listo para redactar')}
+          </h3>
+          <p className="text-[12.5px] text-dim leading-relaxed">
+            {t('This document is empty.', 'Este documento está vacío.')}{' '}
+            <b className="text-ink-100">{draftLabel}</b>{' '}
+            {source
+              ? t(
+                  'at the bottom starts one Claude run that writes it from the text below. Or just type it yourself underneath.',
+                  'abajo inicia una corrida de Claude que lo escribe a partir del texto de acá abajo. O escribilo vos directamente debajo.'
+                )
+              : `${t('at the bottom starts one Claude run that writes it', 'abajo inicia una corrida de Claude que lo escribe')}${
+                  from ? ` ${from}` : ''
+                }. ${t('Or just type it yourself underneath.', 'O escribilo vos directamente debajo.')}`}
+          </p>
+          {source && (
+            <div className="mt-2.5">
+              <div className="text-[10px] uppercase tracking-[0.07em] text-ink-500 font-semibold mb-1">
+                {source.label}
+              </div>
+              <pre className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-dim font-sans max-h-[22vh] overflow-y-auto">
+                {source.text}
+              </pre>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The rendered reading view of a spec document — the markdown as structured
+ * section cards (one per H2), with EARS acceptance criteria and checkbox lists
+ * shown as clean checklists. It is what the non-Edit mode shows for a document
+ * that has no criteria to review yet.
  *
  * The cards flow into a **auto-fitting grid** rather than one narrow column:
  * the window is wide, and a spec is a set of sections to scan, not a novel to
  * read top to bottom. Each card keeps its own comfortable measure, and wide
  * displays get two or three of them side by side instead of empty gutters.
  */
-export function SpecDocument({
-  md,
-  onEdit,
-  source,
-}: {
-  md: string;
-  onEdit?: () => void;
-  /** What a draft of this document would be grounded in — shown while it is empty. */
-  source?: { label: string; text: string } | null;
-}) {
+export function SpecDocument({ md, onEdit }: { md: string; onEdit?: () => void }) {
   const doc = useMemo(() => parseSpecDoc(md), [md]);
-
-  // An empty document is genuinely empty now — specs no longer start as a
-  // skeleton of `<placeholder>` tokens. So this state carries the weight of the
-  // first impression, and it shows the material a draft would use rather than
-  // just saying there is none.
-  if (!md.trim()) {
-    return (
-      <div className="h-full overflow-y-auto grid place-items-center px-6 py-8">
-        <div className={cn('w-full', source ? 'max-w-xl' : 'max-w-sm text-center')}>
-          {!source && (
-            <div className="w-12 h-12 mx-auto grid place-items-center rounded-2xl bg-accent/12 text-accent mb-4">
-              <FileText size={22} />
-            </div>
-          )}
-          <h3 className="font-display text-base font-semibold text-ink-50 mb-1.5">
-            {source ? 'Ready to draft' : 'Nothing here yet'}
-          </h3>
-          <p className="text-[13px] text-dim leading-relaxed mb-4">
-            {source ? (
-              <>
-                This document is empty. <b className="text-ink-100">Draft with Claude</b> at the
-                bottom of the screen writes it from {source.label} below.
-              </>
-            ) : (
-              <>
-                Use <b className="text-ink-100">Draft with Claude</b> at the bottom of the screen,
-                or switch to <b className="text-ink-100">Edit</b> (⌘E) and write it yourself.
-              </>
-            )}
-          </p>
-          {source && (
-            <div className="rounded-lg border border-ink-700/70 bg-card p-3.5 mb-4">
-              <div className="text-[10px] uppercase tracking-[0.07em] text-ink-500 font-semibold mb-2">
-                {source.label}
-              </div>
-              <pre className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-dim font-sans max-h-[320px] overflow-y-auto">
-                {source.text}
-              </pre>
-            </div>
-          )}
-          {onEdit && (
-            <button
-              onClick={onEdit}
-              className="text-[12px] px-3.5 py-1.5 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
-            >
-              Switch to Edit
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const t = useT();
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div
+      className="h-full overflow-y-auto"
+      onDoubleClick={onEdit}
+      title={onEdit ? t('Double-click to edit  (⌘E)', 'Doble clic para editar  (⌘E)') : undefined}
+    >
       <div className="k-wide py-8">
         {doc.title && (
           <h1 className="font-display text-[30px] font-bold text-ink-50 leading-tight mb-5">
@@ -97,6 +102,7 @@ export function SpecDocument({
 }
 
 function SectionCard({ section, index }: { section: SpecSection; index: number }) {
+  const t = useT();
   return (
     <section className="rounded-2xl bg-card p-6 md:p-7">
       <div className="flex items-center gap-3 mb-4">
@@ -107,7 +113,13 @@ function SectionCard({ section, index }: { section: SpecSection; index: number }
           {section.title}
         </h2>
         {section.isCriteria && (
-          <span className="font-mono text-[10px] tracking-wider px-2 py-1 rounded-md bg-accent/12 text-accent shrink-0">
+          <span
+            title={t(
+              'EARS — the sentence form “WHEN/IF … THE SYSTEM SHALL …” that makes a criterion testable.',
+              'EARS — la forma de oración “WHEN/IF … THE SYSTEM SHALL …” que hace verificable un criterio.'
+            )}
+            className="font-mono text-[10px] tracking-wider px-2 py-1 rounded-md bg-accent/12 text-accent shrink-0"
+          >
             EARS
           </span>
         )}

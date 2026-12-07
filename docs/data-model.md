@@ -54,10 +54,10 @@ both. It is not a phase document: `readSpec` does not return it.
   `readSpec`, and `listSpecs` **together** — touch them as a set.
 
 `SpecMeta` (the in-memory + IPC shape) also carries `brief` — the user's original one-liner from
-the Home composer, passed to `specs:create`. Creating a spec starts no Claude run, so the brief
+Home (the *Make a plan* / *Bugfix / Hotfix* text, or a ticket's content), passed to `specs:create`. Creating a spec starts no Claude run, so the brief
 has to be persisted: it is quoted at the top of the seeded `requirements.md`/`bugfix.md` and
 re-sent as grounding when the user later presses *Draft … with Claude*. Plus optional git/GitHub
-workflow state written back by the Source Control panel: `branch`, `committedAt`,
+workflow state written back by Ship and the Repository panel: `branch`, `committedAt`,
 `lastCommitHash`, `lastCommitPushed`, `prNumber`, `prUrl`, `prState`. And `review?:
 SpecReviewStamp` (`{at, sha, counts}`) — enough for Ship and the PR composer to show the tally and
 whether HEAD has moved since.
@@ -135,7 +135,7 @@ the plan's `## Tasks` section.
 **The Plan step clarifies before it drafts.** If a decision would materially change the plan and
 `## Resolved Decisions` doesn't answer it, the drafting run appends 1–4 questions to the
 requirement file's `## Open Questions` and stops **without writing `plan.md`** — the user answers
-them in the Open Questions overlay, presses *Apply to requirements*, and re-runs the draft. It
+them on the spec's **Clarify** step, whose one button applies the decisions and drafts the plan. It
 asks once: with a `Resolved Decisions` section present it drafts and records its own defaults.
 Revise, Improve and Quick Plan runs pass `noStops`, which disarms the round entirely.
 
@@ -197,7 +197,7 @@ an edited `CREATE`. Tables:
 Rows are surfaced to the renderer as typed `*Row` interfaces in `shared/types.ts`
 (`RunRow`, `ErrorRow`, `RunFileRow`, `RunFileCount`, `SpecEventRow`, `HookRunRow`, …), read via
 the `history` IPC namespace. `specRunStats(root)` returns a `SpecRunStat[]` aggregate (one row per
-`spec_id`: `runs`, `errors`, `cancelled`, `total_duration_ms`, `last_run_at`) for the Spec Manager.
+`spec_id`: `runs`, `errors`, `cancelled`, `total_duration_ms`, `last_run_at`) for Activity › Analytics.
 
 **Deleting a spec** (`deleteSpec`, exposed via `specs:delete`) is a single transaction that clears
 every table for that `spec_id` — `errors`/`run_files` for its runs, then `runs`, `spec_events`,
@@ -231,7 +231,10 @@ the agent graph would treat the stale row as live and spin a finished task forev
   into a review worktree: `dir`, `head`, merge-base `base`, local `files`), `PrReviewComment` (a
   RIGHT-side line), `SpecReviewStamp`.
 - `ActiveRun` / `FinishedRun` — the in-flight and recent-activity shapes used by the orchestrator
-  store. See [`renderer.md`](./renderer.md).
+  store. `FinishedRun.error?: string` carries the failure's own message when `status` is
+  `'error'` — it is what a failed task card and the failed-draft strip show. In memory only (the
+  store's `log`); the durable copy of an error is the `runs` / `errors` tables. See
+  [`renderer.md`](./renderer.md).
 - `HookConfig`, `HookTrigger`, `HookFireContext`, `HookFireEvent`, `HookRunRow` — hooks.
 - `SteeringFile` (incl. `editable`), `SteeringInclusion`, `SteeringWriteInput` — steering. Pinned
   doc names are persisted per workspace in `electron-store` under `steeringPins`
@@ -251,3 +254,19 @@ the agent graph would treat the stale row as live and spin a finished task forev
   distinct from `ModelSource` (`explicit | settings-default | cli-default | api-default`), which
   records **how a given run resolved its model**. Don't conflate them. Nothing is persisted —
   discovery is recomputed on demand.
+
+## Renderer preferences (`localStorage`)
+
+Not project data — per-install UI preferences the renderer keeps for itself. None of it crosses
+the IPC bridge and `data:reset` does not touch it. The ones added with the UX pass:
+
+- `octo.commitPush` — `'1'` / `'0'`, the commit box's **Push after commit** choice (default on).
+- `octo.guidesLang` — `'en'` / `'es'`. It began as the guides' language and is now the interface
+  language (`lib/i18n.ts`).
+- `octo.homeJob` — `'ticket'` / `'plan'` / `'run'` / `'hotfix'`, the job Home's launcher was last
+  on (default `plan`).
+
+`stores/quickStartDock.ts` (whether Quick Start is docked to its pill) persists nothing, and
+neither does `ui.autopilotFor` (Home's one-shot request for Build to start Run all); the
+first-launch flag is still `octo.quickStartSeen`.
+

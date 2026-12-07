@@ -6,6 +6,33 @@ import { cn } from '../../lib/cn';
 import { Markdown } from '../Markdown';
 import { highlightEars } from '../../lib/specSections';
 import { buildTrace, type TraceCriterion } from '../../lib/specTrace';
+import { useT, type Translate } from '../../lib/i18n';
+
+// Tooltips for the review's own vocabulary. "Confirmed" is `TraceCriterion.explicit`:
+// the id is written in a plan section or on a task. Anything else that still
+// reaches a task got there through shared vocabulary alone.
+const acTitle = (t: Translate, id: string) => {
+  const n = id.replace(/^AC-/, '');
+  return t(
+    `${id}: acceptance criterion number ${n}, from the requirements document.`,
+    `${id}: el criterio de aceptación número ${n}, del documento de requirements.`
+  );
+};
+const confirmedTitle = (t: Translate) =>
+  t(
+    'Confirmed: a section of the plan or one of its tasks cites this criterion by its id (AC-n).',
+    'Confirmado: una sección del plan o una de sus tareas cita este criterio por su id (AC-n).'
+  );
+const inferredTitle = (t: Translate) =>
+  t(
+    'Inferred: nothing in the plan cites this criterion by id; it was linked only because they share distinctive wording, so check it yourself.',
+    'Inferido: nada en el plan cita este criterio por su id; se lo vinculó solo porque comparten vocabulario distintivo, así que revisalo vos.'
+  );
+const noTaskTitle = (t: Translate) =>
+  t(
+    'No task was linked to this criterion, by id or by wording.',
+    'Ninguna tarea quedó vinculada a este criterio, ni por id ni por vocabulario.'
+  );
 
 /**
  * **Review** — the plan read against the requirements, side by side.
@@ -33,6 +60,7 @@ export function SpecReview({
   /** `requirements.md` or `bugfix.md` — the doc the criteria come from */
   reqLabel: string;
 }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const openOverlay = useUi((s) => s.openOverlay);
   const [sel, setSel] = useState<string | null>(null);
@@ -84,13 +112,23 @@ export function SpecReview({
             <Link2 size={19} />
           </div>
           <h3 className="font-display text-[15px] font-semibold text-ink-50 mb-1.5">
-            Nothing to trace yet
+            {t('Nothing to trace yet', 'Todavía no hay nada para trazar')}
           </h3>
           <p className="text-[12.5px] text-dim leading-relaxed">
-            Review pairs each acceptance criterion in{' '}
-            <code className="font-mono text-ink-200">{reqLabel}</code> with the part of the plan
-            that satisfies it. That document has no <b className="text-ink-100">SHALL</b> criteria
-            yet — draft or improve it first, and this view fills itself in.
+            {t(
+              'Review pairs each acceptance criterion in',
+              'Review empareja cada criterio de aceptación de'
+            )}{' '}
+            <code className="font-mono text-ink-200">{reqLabel}</code>{' '}
+            {t(
+              'with the part of the plan that satisfies it. That document has no',
+              'con la parte del plan que lo satisface. Ese documento todavía no tiene criterios'
+            )}{' '}
+            <b className="text-ink-100">SHALL</b>
+            {t(
+              ' criteria yet — draft or improve it first, and this view fills itself in.',
+              ' — redactalo o mejoralo primero, y esta vista se completa sola.'
+            )}
           </p>
         </div>
       </div>
@@ -100,20 +138,23 @@ export function SpecReview({
   return (
     <div className="h-full flex flex-col min-h-0">
       {/* Coverage — the one line that answers "is this plan complete?" */}
-      <div className="flex items-center gap-4 px-5 py-2.5 bg-panel border-y border-line/60 shrink-0 overflow-x-auto">
-        <span className="text-[12px] text-dim shrink-0">Coverage</span>
+      <div className="flex items-center gap-4 px-5 py-2.5 bg-panel border-y border-line/60 shrink-0 flex-wrap gap-y-1.5">
+        <span className="text-[12px] text-dim shrink-0">{t('Coverage', 'Cobertura')}</span>
         <div className="flex gap-[3px] w-[260px] shrink-0">
-          {criteria.map((c) => (
+          {criteria.map((c) => {
+            const label = `${c.id} — ${
+              c.taskIds.length === 0
+                ? t('no task covers this', 'ninguna tarea lo cubre')
+                : c.explicit
+                  ? `${t('named in the plan', 'nombrado en el plan')} · ${c.taskIds.join(', ')}`
+                  : `${t('inferred', 'inferido')} · ${c.taskIds.join(', ')}`
+            }`;
+            return (
             <button
               key={c.id}
               onClick={() => selectCriterion(c.id)}
-              title={`${c.id} — ${
-                c.taskIds.length === 0
-                  ? 'no task covers this'
-                  : c.explicit
-                    ? `named in the plan · ${c.taskIds.join(', ')}`
-                    : `inferred · ${c.taskIds.join(', ')}`
-              }`}
+              title={label}
+              aria-label={label}
               className={cn(
                 'h-1.5 flex-1 transition',
                 c.id === sel && 'ring-1 ring-ink-50/40',
@@ -124,18 +165,29 @@ export function SpecReview({
                     : 'bg-accent/35 hover:bg-accent/55'
               )}
             />
-          ))}
+            );
+          })}
         </div>
         <span className="font-mono text-[11.5px] text-faint shrink-0 whitespace-nowrap">
-          {confirmed.length} confirmed · {inferred.length} inferred · {gaps.length} uncovered
+          <span title={confirmedTitle(t)}>
+            {confirmed.length} {t('confirmed', 'confirmados')}
+          </span>
+          {' · '}
+          <span title={inferredTitle(t)}>
+            {inferred.length} {t('inferred', 'inferidos')}
+          </span>
+          {' · '}
+          <span title={noTaskTitle(t)}>
+            {gaps.length} {t('uncovered', 'sin cubrir')}
+          </span>
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <FilterChip active={filter === 'all'} onClick={() => setFilter('all')}>
-            All {criteria.length}
+            {t('All', 'Todos')} {criteria.length}
           </FilterChip>
           {inferred.length > 0 && (
             <FilterChip active={filter === 'inferred'} onClick={() => setFilter('inferred')}>
-              Inferred {inferred.length}
+              {t('Inferred', 'Inferidos')} {inferred.length}
             </FilterChip>
           )}
           <FilterChip
@@ -143,13 +195,19 @@ export function SpecReview({
             onClick={() => setFilter('gaps')}
             warn={gaps.length > 0}
           >
-            Uncovered {gaps.length}
+            {t('Uncovered', 'Sin cubrir')} {gaps.length}
           </FilterChip>
         </div>
         <span className="ml-auto text-[11.5px] text-faint shrink-0">
           {selected
-            ? `Showing what ${selected.id} touches — click it again for the whole plan.`
-            : 'Click a criterion to trace it through the plan.'}
+            ? t(
+                `Showing what ${selected.id} touches — click it again for the whole plan.`,
+                `Mostrando lo que toca ${selected.id} — hacé clic de nuevo para ver todo el plan.`
+              )
+            : t(
+                'Click a criterion to trace it through the plan.',
+                'Hacé clic en un criterio para seguirlo a través del plan.'
+              )}
         </span>
       </div>
 
@@ -158,7 +216,9 @@ export function SpecReview({
         <aside className="xl:w-[440px] shrink-0 flex flex-col min-h-0 border-b xl:border-b-0 xl:border-r border-line/60 max-h-[42%] xl:max-h-none">
           <div className="flex items-baseline gap-2 px-4 pt-3.5 pb-2 shrink-0">
             <span className="font-mono text-[11px] text-accent-text">{reqLabel}</span>
-            <span className="text-[11.5px] text-faint">acceptance criteria</span>
+            <span className="text-[11.5px] text-faint">
+              {t('acceptance criteria', 'criterios de aceptación')}
+            </span>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-4 flex flex-col gap-2">
             {shown.map((c) => (
@@ -176,8 +236,11 @@ export function SpecReview({
             {!shown.length && (
               <p className="text-[12.5px] text-faint px-1 py-3">
                 {filter === 'gaps'
-                  ? 'Every criterion reaches a task.'
-                  : 'Every link is written into the plan — nothing is guessed.'}
+                  ? t('Every criterion reaches a task.', 'Todos los criterios llegan a una tarea.')
+                  : t(
+                      'Every link is written into the plan — nothing is guessed.',
+                      'Todos los vínculos están escritos en el plan — nada es una suposición.'
+                    )}
               </p>
             )}
           </div>
@@ -189,8 +252,11 @@ export function SpecReview({
             <span className="font-mono text-[11px] text-accent-text">plan.md</span>
             <span className="text-[11.5px] text-faint truncate">
               {selected
-                ? `highlighting the sections that satisfy ${selected.id}`
-                : `${sections.length} sections`}
+                ? t(
+                    `highlighting the sections that satisfy ${selected.id}`,
+                    `resaltando las secciones que satisfacen ${selected.id}`
+                  )
+                : `${sections.length} ${t('sections', 'secciones')}`}
             </span>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-5 flex flex-col gap-2.5">
@@ -221,7 +287,7 @@ export function SpecReview({
                         <button
                           key={id}
                           onClick={() => selectCriterion(id)}
-                          title={`Trace ${id}`}
+                          title={t(`Trace ${id}`, `Trazar ${id}`)}
                           className={cn(
                             'font-mono text-[10px] px-1.5 py-0.5 transition',
                             id === sel
@@ -312,6 +378,7 @@ function CriterionCard({
   onSection: (id: string) => void;
   onFile: (ref: string) => void;
 }) {
+  const t = useT();
   const gap = c.taskIds.length === 0;
   return (
     <div
@@ -324,6 +391,7 @@ function CriterionCard({
     >
       <div className="flex items-center gap-2">
         <span
+          title={acTitle(t, c.id)}
           className={cn(
             'font-mono text-[11px] font-medium',
             selected ? 'text-accent-text' : 'text-faint'
@@ -333,6 +401,7 @@ function CriterionCard({
         </span>
         <span className="text-[10.5px] text-ink-600 truncate">{c.origin}</span>
         <span
+          title={gap ? noTaskTitle(t) : c.explicit ? confirmedTitle(t) : inferredTitle(t)}
           className={cn(
             'ml-auto shrink-0 text-[10.5px] px-1.5 py-0.5 flex items-center gap-1',
             gap
@@ -344,15 +413,15 @@ function CriterionCard({
         >
           {gap ? (
             <>
-              <AlertTriangle size={9} /> no task
+              <AlertTriangle size={9} /> {t('no task', 'sin tarea')}
             </>
           ) : c.explicit ? (
             <>
-              <Check size={9} /> confirmed
+              <Check size={9} /> {t('confirmed', 'confirmado')}
             </>
           ) : (
             <>
-              <Sparkles size={9} /> inferred
+              <Sparkles size={9} /> {t('inferred', 'inferido')}
             </>
           )}
         </span>
@@ -383,11 +452,13 @@ function CriterionCard({
                 </button>
               ))
             ) : (
-              <Missing>no section of the plan matches this</Missing>
+              <Missing>
+                {t('no section of the plan matches this', 'ninguna sección del plan coincide con esto')}
+              </Missing>
             )}
           </TraceRow>
 
-          <TraceRow label="tasks">
+          <TraceRow label={t('tasks', 'tareas')}>
             {c.taskIds.length ? (
               c.taskIds.map((id) => (
                 <span
@@ -398,12 +469,17 @@ function CriterionCard({
                 </span>
               ))
             ) : (
-              <Missing>nothing in the task waves covers this yet</Missing>
+              <Missing>
+                {t(
+                  'nothing in the task waves covers this yet',
+                  'todavía nada en las waves de tareas cubre esto'
+                )}
+              </Missing>
             )}
           </TraceRow>
 
           {c.files.length > 0 && (
-            <TraceRow label="files">
+            <TraceRow label={t('files', 'archivos')}>
               {c.files.map((f) => (
                 <button
                   key={f}
@@ -411,7 +487,7 @@ function CriterionCard({
                     e.stopPropagation();
                     onFile(f);
                   }}
-                  title="Open this file"
+                  title={t('Open this file', 'Abrir este archivo')}
                   className="font-mono text-[11px] px-2 py-0.5 bg-agent/12 text-agent-text hover:bg-agent/20 transition flex items-center gap-1"
                 >
                   <FileCode2 size={10} /> {f}
@@ -426,17 +502,29 @@ function CriterionCard({
                 <Check size={10} className="text-ok shrink-0 mt-[2px]" />
                 <span>
                   {c.citedIn.sections && c.citedIn.tasks
-                    ? `the plan names ${c.id} in the section and on its task`
+                    ? t(
+                        `the plan names ${c.id} in the section and on its task`,
+                        `el plan nombra ${c.id} en la sección y en su tarea`
+                      )
                     : c.citedIn.tasks
-                      ? `named on the task — the sections above are matched by wording`
-                      : `named in the plan — the tasks above are matched by wording`}
+                      ? t(
+                          'named on the task — the sections above are matched by wording',
+                          'nombrado en la tarea — las secciones de arriba coinciden por vocabulario'
+                        )
+                      : t(
+                          'named in the plan — the tasks above are matched by wording',
+                          'nombrado en el plan — las tareas de arriba coinciden por vocabulario'
+                        )}
                 </span>
               </>
             ) : (
               <>
                 <Sparkles size={10} className="shrink-0 mt-[2px]" />
                 <span>
-                  matched by shared wording — write {c.id} into the plan to make it exact
+                  {t(
+                    `matched by shared wording — write ${c.id} into the plan to make it exact`,
+                    `coincide por vocabulario compartido — escribí ${c.id} en el plan para que sea exacto`
+                  )}
                 </span>
               </>
             )}

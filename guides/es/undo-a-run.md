@@ -23,4 +23,5 @@ Antes de cualquier run que puede escribir — una tarea, un borrador, una respue
 - Solo toca archivos que escribió un run. Todo lo demás que cambiaste queda exactamente como está.
 - Un archivo ignorado por git, como `.env`, nunca entra en un punto de control, así que se deja como está y se informa.
 - Necesita un repositorio git y el CLI local de Claude. Los runs de solo lectura, como un code review, no toman punto de control.
-- No se puede deshacer. Para deshacer un solo bloque, usá **Revert hunk** en el diff del archivo.
+- No se puede deshacer. Para deshacer un solo bloque, usá **Revertir hunk** en el diff del archivo.
+- No toca los commits. Si los cambios del run ya se commitearon desde Changes, Ship o Repository, restaurar vuelve los archivos atrás en el árbol de trabajo y el commit queda en el historial.

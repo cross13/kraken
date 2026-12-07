@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import {
   GitPullRequest,
   GitMerge,
@@ -13,19 +13,19 @@ import {
   Loader2,
   KeyRound,
   Search,
-  Sparkles,
   X,
   ChevronRight,
   ArrowDownToLine,
   ArrowUpFromLine,
-  Minus,
-  FileText,
 } from 'lucide-react';
-import { SidebarHeader, SidebarButton, SidebarEmpty } from '../SidebarShell';
+import { ConfirmButton } from '../ConfirmButton';
+import { CommitBox } from '../CommitBox';
+import { PrComposer } from '../views/PrComposer';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
-import { useOrchestrator } from '../../stores/orchestrator';
+import { useGit } from '../../stores/git';
 import type {
   GitHubRepoInfo,
   GitHubAuthStatus,
@@ -56,11 +56,21 @@ function useActiveSpec(): SpecMeta | null {
   return specs.find((s) => s.id === id) ?? null;
 }
 
-export function SourceControlView({
-  variant = 'panel',
-}: { variant?: 'panel' | 'page' } = {}) {
+/**
+ * **Repository** — the overlay behind the branch control. It leads with what
+ * only it does: sync with the remote, switch and create branches, list, open
+ * and merge pull requests, and say whether GitHub is connected.
+ *
+ * What it deliberately does *not* have is a second change list. Reading and
+ * staging files is the Changes side view; here the working tree is one line
+ * and the same `CommitBox` Changes and Ship use, so a commit behaves the same
+ * wherever it is made. Opening a PR is the same `PrComposer` Ship uses.
+ */
+export function SourceControlView(_props: { variant?: 'panel' | 'page' } = {}) {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const refreshAll = useWorkspace((s) => s.refreshAll);
+  const refreshGit = useGit((s) => s.refresh);
   const spec = useActiveSpec();
 
   const [status, setStatus] = useState<GitStatus | null>(null);
@@ -76,8 +86,11 @@ export function SourceControlView({
       setStatus(null);
       return;
     }
-    const s = await window.octo.git.status(root);
-    setStatus(s);
+    try {
+      setStatus(await window.octo.git.status(root));
+    } catch {
+      setStatus(null);
+    }
   }, [root]);
 
   const refreshToken = useCallback(async () => {
@@ -90,230 +103,186 @@ export function SourceControlView({
     async (f: Filter) => {
       if (!root) return;
       setLoadingPrs(true);
-      const info = await window.octo.github.repoInfo(root);
-      setRepo(info);
-      if (!info.ok) {
-        setPrs([]);
+      try {
+        const info = await window.octo.github.repoInfo(root);
+        setRepo(info);
+        if (!info.ok) {
+          setPrs([]);
+          return;
+        }
+        const res = await window.octo.github.listPrs({ cwd: root, state: f });
+        setPrs(res.ok ? res.data ?? [] : []);
+      } finally {
         setLoadingPrs(false);
-        return;
       }
-      const res = await window.octo.github.listPrs({ cwd: root, state: f });
-      setPrs(res.ok ? res.data ?? [] : []);
-      setLoadingPrs(false);
     },
     [root]
   );
 
   useEffect(() => {
     refreshStatus();
-    const t = setInterval(refreshStatus, 5000);
-    return () => clearInterval(t);
+    const timer = setInterval(refreshStatus, 5000);
+    return () => clearInterval(timer);
   }, [refreshStatus]);
 
   useEffect(() => {
-    refreshToken().then((s) => {
-      if (s.loggedIn) loadPrs(filter);
-    });
+    refreshToken()
+      .then((s) => {
+        if (s.loggedIn) loadPrs(filter);
+      })
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken, loadPrs]);
 
   if (!root) {
-    if (variant === 'page') {
-      return (
-        <div className="h-full grid place-items-center bg-ink-950 px-6">
-          <div className="text-center max-w-sm">
-            <div className="w-12 h-12 mx-auto grid place-items-center rounded-2xl bg-accent/12 text-accent mb-4">
-              <GitBranch size={22} />
-            </div>
-            <h3 className="font-display text-base font-semibold text-ink-50 mb-1.5">
-              No project open
-            </h3>
-            <p className="text-[13px] text-dim leading-relaxed">
-              Open a project directory to manage branches, commits, and pull requests.
-            </p>
-          </div>
-        </div>
-      );
-    }
     return (
-      <>
-        <SidebarHeader title="Source Control" />
-        <SidebarEmpty
-          title="No project open"
-          description="Open a project directory to manage branches, commits, and pull requests."
-        />
-      </>
+      <div className="h-full grid place-items-center bg-ink-950 px-6">
+        <div className="text-center max-w-sm">
+          <div className="w-12 h-12 mx-auto grid place-items-center rounded-2xl bg-elev text-dim mb-4">
+            <GitBranch size={22} />
+          </div>
+          <h3 className="font-display text-base font-semibold text-ink-50 mb-1.5">
+            {t('No project open', 'No hay proyecto abierto')}
+          </h3>
+          <p className="text-[13px] text-dim leading-relaxed">
+            {t(
+              'Open a project directory to sync, switch branches and manage pull requests.',
+              'Abrí la carpeta de un proyecto para sincronizar, cambiar de branch y manejar pull requests.'
+            )}
+          </p>
+        </div>
+      </div>
     );
   }
 
   const doRefresh = () => {
     refreshStatus();
-    refreshToken();
+    void refreshGit();
+    refreshToken().catch(() => undefined);
     loadPrs(filter);
   };
   const onChanged = () => {
     refreshStatus();
+    void refreshGit();
     refreshAll();
   };
 
-  const statusEl = <StatusStrip status={status} spec={spec} />;
-  const syncEl = <SyncSection root={root} status={status} onChanged={onChanged} />;
-  const branchEl = <BranchSection root={root} spec={spec} status={status} onChanged={onChanged} />;
-  const changesEl = <ChangesSection root={root} status={status} onChanged={onChanged} />;
-  const commitEl = <CommitSection root={root} spec={spec} status={status} onChanged={onChanged} />;
-  const prsEl = (
-    <PullRequestSection
-      root={root}
-      spec={spec}
-      repo={repo}
-      tokenStatus={tokenStatus}
-      prs={prs}
-      filter={filter}
-      loading={loadingPrs}
-      onFilter={(f) => {
-        setFilter(f);
-        loadPrs(f);
-      }}
-      onTokenSaved={() => refreshToken().then(() => loadPrs(filter))}
-      onCreate={() => setCreating(true)}
-      onChanged={() => loadPrs(filter)}
-    />
-  );
-  const dialogEl =
-    creating && repo?.ok ? (
-      <CreatePrDialog
-        repo={repo}
-        cwd={root}
-        spec={spec}
-        onClose={() => setCreating(false)}
-        onCreated={() => {
-          setCreating(false);
-          loadPrs(filter);
-          refreshAll();
-        }}
-      />
-    ) : null;
-
-  if (variant === 'page') {
-    const repoLabel = repo?.ok ? `${repo.owner}/${repo.repo}` : root.split('/').filter(Boolean).pop();
-    return (
-      <div className="h-full overflow-y-auto bg-ink-950">
-        <div className="k-wide py-8">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-10 h-10 grid place-items-center rounded-xl bg-accent/12 text-accent shrink-0">
-              <GitBranch size={19} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h1 className="font-display text-[24px] font-bold text-ink-50 leading-tight">
-                Source Control
-              </h1>
-              <p className="font-mono text-[11px] text-faint truncate">
-                {repoLabel}
-                {status?.branch ? ` · ${status.branch}` : ''}
-                {spec ? ` · ${spec.name}` : ''}
-              </p>
-            </div>
-            <button
-              onClick={doRefresh}
-              className="flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-lg bg-elev text-ink-100 hover:bg-line transition shrink-0"
-            >
-              <RefreshCw size={13} className={loadingPrs ? 'animate-spin' : ''} /> Refresh
-            </button>
-          </div>
-
-          <div className="rounded-2xl bg-card overflow-hidden mb-5">{statusEl}</div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-            <div className="rounded-2xl bg-card overflow-hidden">
-              {syncEl}
-              {changesEl}
-              {commitEl}
-            </div>
-            <div className="rounded-2xl bg-card overflow-hidden">
-              {branchEl}
-              {prsEl}
-            </div>
-          </div>
-        </div>
-        {dialogEl}
-      </div>
-    );
-  }
+  const repoLabel = repo?.ok ? `${repo.owner}/${repo.repo}` : root.split('/').filter(Boolean).pop();
 
   return (
-    <>
-      <SidebarHeader
-        title="Source Control"
-        actions={
-          <SidebarButton title="Refresh" onClick={doRefresh}>
-            <RefreshCw size={13} className={loadingPrs ? 'animate-spin' : ''} />
-          </SidebarButton>
-        }
-      />
-      <div className="flex-1 overflow-y-auto">
-        {statusEl}
-        {syncEl}
-        {branchEl}
-        {changesEl}
-        {commitEl}
-        {prsEl}
+    <div className="h-full overflow-y-auto bg-ink-950">
+      <div className="k-wide py-6">
+        {/* The overlay's own bar already says REPOSITORY; this line says which. */}
+        <div className="flex items-center gap-3 mb-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-[20px] font-semibold text-ink-50 leading-tight truncate">
+              {repoLabel}
+            </h1>
+            {spec && (
+              <p className="text-[11.5px] text-faint truncate">
+                {t('Working on spec', 'Trabajando en el spec')} · {spec.name}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={doRefresh}
+            className="flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-lg bg-elev text-ink-100 hover:bg-line transition shrink-0"
+          >
+            <RefreshCw size={13} className={loadingPrs ? 'animate-spin' : ''} /> {t('Refresh', 'Actualizar')}
+          </button>
+        </div>
+
+        <div className="rounded-2xl bg-card overflow-hidden mb-5">
+          <StatusStrip status={status} />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          <div className="rounded-2xl bg-card overflow-hidden">
+            <SyncSection root={root} status={status} onChanged={onChanged} />
+            <BranchSection root={root} spec={spec} status={status} onChanged={onChanged} />
+            <WorkingTreeSection spec={spec} status={status} onChanged={onChanged} />
+          </div>
+          <div className="rounded-2xl bg-card overflow-hidden">
+            <PullRequestSection
+              root={root}
+              spec={spec}
+              repo={repo}
+              tokenStatus={tokenStatus}
+              prs={prs}
+              filter={filter}
+              loading={loadingPrs}
+              creating={creating}
+              onFilter={(f) => {
+                setFilter(f);
+                loadPrs(f);
+              }}
+              onTokenSaved={() =>
+                refreshToken()
+                  .then(() => loadPrs(filter))
+                  .catch(() => undefined)
+              }
+              onCreating={setCreating}
+              onChanged={() => {
+                loadPrs(filter);
+                refreshAll();
+              }}
+            />
+          </div>
+        </div>
       </div>
-      {dialogEl}
-    </>
+    </div>
   );
 }
 
-function StatusStrip({
-  status,
-  spec,
-}: {
-  status: GitStatus | null;
-  spec: SpecMeta | null;
-}) {
+function StatusStrip({ status }: { status: GitStatus | null }) {
+  const t = useT();
+  const changed = status ? status.staged + status.unstaged + status.untracked : 0;
   return (
-    <div className="px-3 py-2 border-b border-ink-800/60 space-y-1.5">
-      {spec && (
-        <div className="flex items-center gap-1.5 text-[11px] text-ink-400">
-          <span className="text-[9px] uppercase tracking-wider text-ink-500">Spec</span>
-          <span className="text-ink-200 truncate">{spec.name}</span>
-        </div>
+    <div className="px-3 py-2.5 flex items-center gap-1.5 flex-wrap">
+      {!status || !status.isRepo ? (
+        <span className="text-[11px] px-1.5 py-0.5 rounded bg-warn/15 text-warn">
+          {t(
+            'not a git repository — creating a branch initialises one',
+            'no es un repositorio git — al crear un branch se inicializa uno'
+          )}
+        </span>
+      ) : (
+        <>
+          {status.branch && (
+            <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-200 flex items-center gap-1">
+              <GitBranch size={10} />
+              {status.branch}
+            </span>
+          )}
+          {status.hasChanges && (
+            <span className="text-[11px] px-1.5 py-0.5 rounded bg-warn/15 text-warn">
+              {changed === 1 ? t('1 changed file', '1 archivo cambiado') : t(`${changed} changed files`, `${changed} archivos cambiados`)}
+            </span>
+          )}
+          {status.ahead > 0 && (
+            <span
+              title={t('Commits not pushed yet', 'Commits sin pushear')}
+              className="text-[11px] px-1.5 py-0.5 rounded bg-ink-800 text-ink-100"
+            >
+              ↑{status.ahead}
+            </span>
+          )}
+          {status.behind > 0 && (
+            <span
+              title={t('Commits on the remote you do not have', 'Commits del remote que no tenés')}
+              className="text-[11px] px-1.5 py-0.5 rounded bg-bad/15 text-bad"
+            >
+              ↓{status.behind}
+            </span>
+          )}
+          {!status.hasOrigin && (
+            <span className="text-[11px] px-1.5 py-0.5 rounded bg-ink-800 text-ink-400">
+              {t('no origin remote', 'sin remote origin')}
+            </span>
+          )}
+        </>
       )}
-      <div className="flex items-center gap-1.5 flex-wrap">
-        {!status || !status.isRepo ? (
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-warn/15 text-warn">
-            not a git repo (initialised on first branch)
-          </span>
-        ) : (
-          <>
-            {status.branch && (
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-200 flex items-center gap-1">
-                <GitBranch size={9} />
-                {status.branch}
-              </span>
-            )}
-            {status.hasChanges && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-warn/15 text-warn">
-                {status.staged + status.unstaged + status.untracked} changed
-              </span>
-            )}
-            {status.ahead > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/15 text-accent">
-                ↑{status.ahead}
-              </span>
-            )}
-            {status.behind > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-bad/15 text-bad">
-                ↓{status.behind}
-              </span>
-            )}
-            {!status.hasOrigin && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-ink-800 text-ink-400">
-                no origin
-              </span>
-            )}
-          </>
-        )}
-      </div>
     </div>
   );
 }
@@ -349,6 +318,7 @@ function SyncSection({
   const [busy, setBusy] = useState<'pull' | 'push' | 'fetch' | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const t = useT();
 
   if (!status?.isRepo) return null;
 
@@ -363,10 +333,15 @@ function SyncSection({
     setBusy(kind);
     setErr(null);
     setNote(null);
-    const res = await fn();
+    let res: { ok: boolean; error?: string };
+    try {
+      res = await fn();
+    } catch (e) {
+      res = { ok: false, error: String(e) };
+    }
     setBusy(null);
     if (!res.ok) {
-      setErr(res.error ?? `${kind} failed.`);
+      setErr(res.error ?? t(`git ${kind} failed.`, `Falló git ${kind}.`));
       return;
     }
     setNote(okNote);
@@ -377,8 +352,10 @@ function SyncSection({
     <Section icon={<RefreshCw size={12} />} title="Sync">
       {!hasOrigin ? (
         <p className="text-[11px] text-ink-500 leading-snug">
-          No <code className="text-ink-400">origin</code> remote. Add one (or open a PR,
-          which pushes the branch) to pull and push changes.
+          {t(
+            'No origin remote. Add one from a terminal to pull and push.',
+            'No hay remote origin. Agregá uno desde una terminal para hacer pull y push.'
+          )}
         </p>
       ) : (
         <>
@@ -386,18 +363,18 @@ function SyncSection({
             {upstream ? (
               <span className="text-ink-400 font-mono truncate">{upstream}</span>
             ) : (
-              <span className="text-ink-500">no upstream yet</span>
+              <span className="text-ink-500">{t('no upstream yet', 'todavía sin upstream')}</span>
             )}
             <span className="ml-auto flex items-center gap-1.5">
               {behind > 0 && (
                 <span className="px-1.5 py-0.5 rounded bg-bad/15 text-bad">↓{behind}</span>
               )}
               {ahead > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent">↑{ahead}</span>
+                <span className="px-1.5 py-0.5 rounded bg-ink-800 text-ink-100">↑{ahead}</span>
               )}
               {upstream && ahead === 0 && behind === 0 && (
                 <span className="flex items-center gap-1 text-ok">
-                  <Check size={11} /> up to date
+                  <Check size={11} /> {t('up to date', 'al día')}
                 </span>
               )}
             </span>
@@ -405,7 +382,7 @@ function SyncSection({
 
           <div className="grid grid-cols-3 gap-1.5">
             <SyncButton
-              onClick={() => run('pull', () => window.octo.git.pull(root), 'Pulled.')}
+              onClick={() => run('pull', () => window.octo.git.pull(root), t('Pulled.', 'Pull hecho.'))}
               busy={busy === 'pull'}
               disabled={!!busy}
               primary={behind > 0}
@@ -414,17 +391,17 @@ function SyncSection({
               count={behind}
             />
             <SyncButton
-              onClick={() => run('push', () => window.octo.git.push(root), 'Pushed.')}
+              onClick={() => run('push', () => window.octo.git.push(root), t('Pushed.', 'Push hecho.'))}
               busy={busy === 'push'}
               disabled={!!busy}
-              primary={ahead > 0}
+              primary={ahead > 0 && behind === 0}
               icon={<ArrowUpFromLine size={12} />}
               label="Push"
               count={ahead}
             />
             <SyncButton
               onClick={() =>
-                run('fetch', () => window.octo.git.fetch(root), 'Fetched.')
+                run('fetch', () => window.octo.git.fetch(root), t('Fetched.', 'Fetch hecho.'))
               }
               busy={busy === 'fetch'}
               disabled={!!busy}
@@ -512,12 +489,17 @@ function BranchSection({
   const [err, setErr] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const t = useT();
 
   const onBranch = status?.branch ?? null;
 
   const loadBranches = useCallback(async () => {
-    const res = await window.octo.git.listBranches(root);
-    setBranches(res.ok ? res.branches : []);
+    try {
+      const res = await window.octo.git.listBranches(root);
+      setBranches(res.ok ? res.branches : []);
+    } catch {
+      setBranches([]);
+    }
   }, [root]);
 
   useEffect(() => {
@@ -537,7 +519,7 @@ function BranchSection({
     });
     setBusy(null);
     if (!res.ok) {
-      setErr(res.error ?? 'Failed to switch branch.');
+      setErr(res.error ?? t('Could not switch branch.', 'No se pudo cambiar de branch.'));
       return;
     }
     await loadBranches();
@@ -556,7 +538,7 @@ function BranchSection({
     });
     setBusy(null);
     if (!res.ok) {
-      setErr(res.error ?? 'Failed to create branch.');
+      setErr(res.error ?? t('Could not create the branch.', 'No se pudo crear el branch.'));
       return;
     }
     setCreating(false);
@@ -574,14 +556,17 @@ function BranchSection({
       {onBranch ? (
         <div className="flex items-center gap-1.5 text-[11px] text-ink-300 mb-2">
           <CheckCircle2 size={12} className="text-ok shrink-0" />
-          <span className="text-ink-400">On</span>
+          <span className="text-ink-400">{t('On', 'En')}</span>
           <code className="font-mono text-ink-100 truncate">{onBranch}</code>
         </div>
       ) : (
         <div className="text-[11px] text-ink-500 mb-2">
           {status?.isRepo === false
-            ? 'Not a git repo yet — create a branch to initialise one.'
-            : 'Detached HEAD.'}
+            ? t(
+                'Not a git repository yet — create a branch to initialise one.',
+                'Todavía no es un repositorio git — creá un branch para inicializar uno.'
+              )
+            : t('Detached HEAD.', 'HEAD suelto (detached).')}
         </div>
       )}
 
@@ -594,7 +579,8 @@ function BranchSection({
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter branches…"
+            placeholder={t('Filter branches…', 'Filtrar branches…')}
+            aria-label={t('Filter branches', 'Filtrar branches')}
             className="w-full text-[11px] pl-6 pr-2 py-1 rounded-md bg-ink-950 border border-ink-800 focus:border-accent outline-none"
           />
         </div>
@@ -603,24 +589,24 @@ function BranchSection({
       {branches.length > 0 && (
         <div className="rounded-md border border-ink-800 bg-ink-950/60 max-h-48 overflow-y-auto divide-y divide-ink-800/60">
           {filtered.length === 0 ? (
-            <div className="text-[11px] text-ink-500 px-2 py-2">No matches.</div>
+            <div className="text-[11px] text-ink-500 px-2 py-2">{t('No matches.', 'Sin coincidencias.')}</div>
           ) : (
             filtered.map((b) => (
               <button
                 key={b.name}
                 onClick={() => switchTo(b.name)}
                 disabled={!!busy || b.current}
-                title={b.current ? 'Current branch' : `Switch to ${b.name}`}
+                title={b.current ? t('Current branch', 'Branch actual') : t(`Switch to ${b.name}`, `Cambiar a ${b.name}`)}
                 className={cn(
                   'w-full flex items-center gap-2 px-2 py-1.5 text-left text-[12px] transition group',
                   b.current
-                    ? 'bg-accent/10 text-ink-50 cursor-default'
+                    ? 'bg-ink-50/[0.06] text-ink-50 cursor-default'
                     : 'text-ink-200 hover:bg-ink-800/60 disabled:opacity-50'
                 )}
               >
                 <GitBranch
                   size={11}
-                  className={cn('shrink-0', b.current ? 'text-accent' : 'text-ink-500')}
+                  className={cn('shrink-0', b.current ? 'text-ink-50' : 'text-ink-500')}
                 />
                 <span className="font-mono truncate flex-1 min-w-0">{b.name}</span>
                 {b.upstream && (
@@ -629,9 +615,9 @@ function BranchSection({
                   </span>
                 )}
                 {busy === b.name ? (
-                  <Loader2 size={11} className="animate-spin text-accent shrink-0" />
+                  <Loader2 size={11} className="animate-spin text-dim shrink-0" />
                 ) : b.current ? (
-                  <Check size={12} className="text-accent shrink-0" />
+                  <Check size={12} className="text-ink-50 shrink-0" />
                 ) : (
                   <ChevronRight
                     size={12}
@@ -659,6 +645,7 @@ function BranchSection({
               }
             }}
             placeholder={suggestedNew || 'feature/branch-name'}
+            aria-label={t('New branch name', 'Nombre del branch nuevo')}
             className="flex-1 min-w-0 text-[12px] font-mono px-2 py-1 rounded-md bg-ink-950 border border-ink-800 focus:border-accent outline-none"
           />
           <button
@@ -671,13 +658,14 @@ function BranchSection({
             ) : (
               <Plus size={11} />
             )}
-            Create
+            {t('Create', 'Crear')}
           </button>
           <button
             onClick={() => {
               setCreating(false);
               setNewName('');
             }}
+            aria-label={t('Cancel', 'Cancelar')}
             className="shrink-0 text-ink-500 hover:text-ink-100 p-1"
           >
             <X size={12} />
@@ -691,7 +679,7 @@ function BranchSection({
           }}
           className="mt-2 w-full text-[11px] flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-dashed border-ink-700 text-ink-300 hover:text-ink-50 hover:border-ink-600 hover:bg-ink-800/40 transition"
         >
-          <Plus size={11} /> New branch
+          <Plus size={11} /> {t('New branch', 'Branch nuevo')}
         </button>
       )}
 
@@ -705,327 +693,43 @@ function BranchSection({
   );
 }
 
-interface ChangedFile {
-  path: string;
-  status: string;
-  staged: boolean;
-  unstaged: boolean;
-  untracked: boolean;
-}
-
-/** Letter + colour for a porcelain status character. */
-function codeMeta(c: string): { letter: string; color: string } {
-  switch (c) {
-    case 'M':
-      return { letter: 'M', color: 'text-warn' };
-    case 'A':
-      return { letter: 'A', color: 'text-ok' };
-    case 'D':
-      return { letter: 'D', color: 'text-bad' };
-    case 'R':
-      return { letter: 'R', color: 'text-accent' };
-    case 'C':
-      return { letter: 'C', color: 'text-accent' };
-    case 'U':
-      return { letter: 'U', color: 'text-bad' };
-    case '?':
-      return { letter: 'U', color: 'text-ok' };
-    default:
-      return { letter: c.trim() || '•', color: 'text-ink-400' };
-  }
-}
-
-function ChangesSection({
-  root,
-  status,
-  onChanged,
-}: {
-  root: string;
-  status: GitStatus | null;
-  onChanged: () => void;
-}) {
-  const [files, setFiles] = useState<ChangedFile[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const res = await window.octo.git.listChanges(root);
-    setFiles(res.ok ? res.files : []);
-  }, [root]);
-
-  useEffect(() => {
-    load();
-  }, [load, status?.staged, status?.unstaged, status?.untracked]);
-
-  const act = async (fn: () => Promise<{ ok: boolean; error?: string }>) => {
-    setBusy(true);
-    setErr(null);
-    const res = await fn();
-    setBusy(false);
-    if (!res.ok) {
-      setErr(res.error ?? 'Operation failed.');
-      return;
-    }
-    await load();
-    onChanged();
-  };
-
-  const stage = (paths: string[]) =>
-    act(() => window.octo.git.stage({ workspacePath: root, paths }));
-  const unstage = (paths: string[]) =>
-    act(() => window.octo.git.unstage({ workspacePath: root, paths }));
-
-  if (status?.isRepo === false) return null;
-
-  const staged = files.filter((f) => f.staged);
-  const unstaged = files.filter((f) => f.unstaged);
-
-  if (files.length === 0) {
-    return (
-      <Section icon={<FileText size={12} />} title="Changes">
-        <p className="text-[11px] text-ink-500">Working tree clean — nothing to commit.</p>
-      </Section>
-    );
-  }
-
-  return (
-    <Section icon={<FileText size={12} />} title="Changes">
-      {staged.length > 0 && (
-        <FileGroup
-          label="Staged"
-          count={staged.length}
-          actionLabel="Unstage all"
-          onAction={() => unstage(staged.map((f) => f.path))}
-          actionDisabled={busy}
-        >
-          {staged.map((f) => {
-            const m = codeMeta(f.status[0]);
-            return (
-              <FileRow
-                key={`s:${f.path}`}
-                path={f.path}
-                letter={m.letter}
-                color={m.color}
-                onClick={() => unstage([f.path])}
-                actionIcon={<Minus size={12} />}
-                actionTitle="Unstage"
-                disabled={busy}
-              />
-            );
-          })}
-        </FileGroup>
-      )}
-
-      {unstaged.length > 0 && (
-        <div className={staged.length > 0 ? 'mt-2' : ''}>
-          <FileGroup
-            label="Unstaged"
-            count={unstaged.length}
-            actionLabel="Stage all"
-            onAction={() => stage(unstaged.map((f) => f.path))}
-            actionDisabled={busy}
-          >
-            {unstaged.map((f) => {
-              const m = codeMeta(f.untracked ? '?' : f.status[1]);
-              return (
-                <FileRow
-                  key={`u:${f.path}`}
-                  path={f.path}
-                  letter={m.letter}
-                  color={m.color}
-                  onClick={() => stage([f.path])}
-                  actionIcon={<Plus size={12} />}
-                  actionTitle="Stage"
-                  disabled={busy}
-                />
-              );
-            })}
-          </FileGroup>
-        </div>
-      )}
-
-      {err && (
-        <div className="mt-1.5 text-[10px] text-bad flex items-start gap-1">
-          <AlertCircle size={11} className="mt-0.5 shrink-0" />
-          {err}
-        </div>
-      )}
-    </Section>
-  );
-}
-
-function FileGroup({
-  label,
-  count,
-  actionLabel,
-  onAction,
-  actionDisabled,
-  children,
-}: {
-  label: string;
-  count: number;
-  actionLabel: string;
-  onAction: () => void;
-  actionDisabled: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <div className="flex items-center gap-1.5 mb-0.5">
-        <span className="text-[9px] uppercase tracking-wider text-ink-500 font-semibold">
-          {label}
-        </span>
-        <span className="text-[9px] text-ink-600">{count}</span>
-        <button
-          onClick={onAction}
-          disabled={actionDisabled}
-          className="ml-auto text-[10px] text-accent hover:underline disabled:opacity-40"
-        >
-          {actionLabel}
-        </button>
-      </div>
-      <div className="rounded-md border border-ink-800 bg-ink-950/60 max-h-40 overflow-y-auto divide-y divide-ink-800/40">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function FileRow({
-  path,
-  letter,
-  color,
-  onClick,
-  actionIcon,
-  actionTitle,
-  disabled,
-}: {
-  path: string;
-  letter: string;
-  color: string;
-  onClick: () => void;
-  actionIcon: React.ReactNode;
-  actionTitle: string;
-  disabled: boolean;
-}) {
-  const name = path.split('/').pop() ?? path;
-  const dir = path.slice(0, path.length - name.length).replace(/\/$/, '');
-  return (
-    <div className="flex items-center gap-1.5 px-1.5 py-1 group hover:bg-ink-800/40">
-      <span className={cn('w-3 text-center font-mono text-[11px] shrink-0', color)}>{letter}</span>
-      <span className="truncate flex-1 min-w-0 text-[11px]" title={path}>
-        <span className="text-ink-100">{name}</span>
-        {dir && <span className="text-ink-600 ml-1">{dir}</span>}
-      </span>
-      <button
-        onClick={onClick}
-        disabled={disabled}
-        title={actionTitle}
-        className="shrink-0 text-ink-500 hover:text-accent opacity-0 group-hover:opacity-100 disabled:opacity-30 p-0.5"
-      >
-        {actionIcon}
-      </button>
-    </div>
-  );
-}
-
-function CommitSection({
-  root,
+/**
+ * The working tree, as far as this panel goes: how much changed, a way to the
+ * Changes view where files are read and staged, and the shared commit box.
+ */
+function WorkingTreeSection({
   spec,
   status,
   onChanged,
 }: {
-  root: string;
   spec: SpecMeta | null;
   status: GitStatus | null;
   onChanged: () => void;
 }) {
-  const suggested = spec
-    ? `${spec.kind === 'bugfix' ? 'fix' : 'feat'}: ${spec.name}`
-    : '';
-  const [msg, setMsg] = useState(suggested);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const t = useT();
+  const openSide = useUi((s) => s.openSide);
+  const closeOverlay = useUi((s) => s.closeOverlay);
 
-  useEffect(() => {
-    setMsg(
-      spec ? `${spec.kind === 'bugfix' ? 'fix' : 'feat'}: ${spec.name}` : ''
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec?.id]);
-
-  const hasChanges = status?.hasChanges ?? false;
-  const stagedCount = status?.staged ?? 0;
-  const willPush = status?.hasOrigin !== false;
-  // Commit staged files when any are staged; otherwise fall back to committing
-  // everything (stage-all) so the button still works without manual staging.
-  const commitAll = stagedCount === 0;
-
-  const run = async () => {
-    setBusy(true);
-    setErr(null);
-    setDone(null);
-    const res = await window.octo.git.commitPush({
-      workspacePath: root,
-      specId: spec?.id,
-      message: msg.trim() || 'chore: update',
-      push: willPush,
-      stageAll: commitAll,
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setErr(res.error ?? 'Failed to commit.');
-      return;
-    }
-    setDone(res.commitHash ? res.commitHash.slice(0, 7) : 'committed');
-    onChanged();
-  };
-
-  const verb = willPush ? 'Commit & push' : 'Commit';
-  const label = commitAll ? `${verb} all` : `${verb} ${stagedCount} staged`;
+  if (status?.isRepo === false) return null;
 
   return (
-    <Section icon={<GitCommit size={12} />} title="Commit">
-      <textarea
-        value={msg}
-        onChange={(e) => setMsg(e.target.value)}
-        disabled={busy}
-        rows={2}
-        placeholder="Commit message"
-        className="w-full text-[12px] font-mono px-2 py-1.5 rounded-md bg-ink-950 border border-ink-800 focus:border-accent outline-none resize-none"
+    <Section icon={<GitCommit size={12} />} title={t('Working tree', 'Árbol de trabajo')}>
+      <CommitBox
+        specId={spec?.id}
+        defaultMessage={spec ? `${spec.kind === 'bugfix' ? 'fix' : 'feat'}: ${spec.name}` : ''}
+        primary={false}
+        onCommitted={onChanged}
       />
-      <div className="flex items-center gap-2 mt-1.5">
-        <button
-          onClick={run}
-          disabled={!msg.trim() || busy || !hasChanges}
-          className="text-[11px] flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent text-accent-fg hover:opacity-90 disabled:opacity-40"
-        >
-          {busy ? (
-            <Loader2 size={11} className="animate-spin" />
-          ) : (
-            <GitCommit size={11} />
-          )}
-          {label}
-        </button>
-        {!hasChanges && (
-          <span className="text-[10px] text-ink-500">No changes to commit.</span>
-        )}
-        {hasChanges && commitAll && (
-          <span className="text-[10px] text-ink-500">nothing staged — commits all</span>
-        )}
-        {done && (
-          <span className="text-[10px] text-ok flex items-center gap-1">
-            <Check size={10} /> {done}
-          </span>
-        )}
-      </div>
-      {err && (
-        <div className="mt-1.5 text-[10px] text-bad flex items-start gap-1">
-          <AlertCircle size={11} className="mt-0.5 shrink-0" />
-          {err}
-        </div>
-      )}
+      <button
+        type="button"
+        onClick={() => {
+          closeOverlay();
+          openSide('changes');
+        }}
+        className="mt-2.5 text-[11.5px] text-dim hover:text-ink-50 hover:underline underline-offset-2 transition"
+      >
+        {t('Read the diffs and choose files in Changes', 'Leer los diffs y elegir archivos en Changes')} →
+      </button>
     </Section>
   );
 }
@@ -1038,9 +742,10 @@ function PullRequestSection({
   prs,
   filter,
   loading,
+  creating,
   onFilter,
   onTokenSaved,
-  onCreate,
+  onCreating,
   onChanged,
 }: {
   root: string;
@@ -1050,72 +755,96 @@ function PullRequestSection({
   prs: PullRequestMeta[];
   filter: Filter;
   loading: boolean;
+  creating: boolean;
   onFilter: (f: Filter) => void;
   onTokenSaved: () => void;
-  onCreate: () => void;
+  onCreating: (b: boolean) => void;
   onChanged: () => void;
 }) {
+  const t = useT();
   // Highlight the PR matching the active spec / current branch.
   const activeBranch = spec?.branch ?? repo?.branch ?? null;
 
   return (
-    <Section icon={<GitPullRequest size={12} />} title="Pull Requests">
+    <Section icon={<GitPullRequest size={12} />} title="Pull requests">
       {!tokenStatus ? (
         <div className="text-[11px] text-ink-500 flex items-center gap-1.5">
-          <Loader2 size={11} className="animate-spin" /> Checking GitHub…
+          <Loader2 size={11} className="animate-spin" /> {t('Checking GitHub…', 'Comprobando GitHub…')}
         </div>
       ) : !tokenStatus.loggedIn ? (
         <GhSetup status={tokenStatus} onRecheck={onTokenSaved} />
       ) : repo && !repo.ok ? (
         <p className="text-[11px] text-ink-400 leading-snug">
-          {repo.error} Add a github.com <code className="text-ink-300">origin</code>{' '}
-          remote to open pull requests.
+          {repo.error}{' '}
+          {t(
+            'Add a github.com origin remote to open pull requests.',
+            'Agregá un remote origin de github.com para abrir pull requests.'
+          )}
         </p>
       ) : (
         <>
+          {/* GitHub sign-in, stated: whose account every call here acts as. */}
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-400 mb-2.5">
+            <CheckCircle2 size={12} className="text-ok shrink-0" />
+            <span className="truncate">
+              {tokenStatus.login
+                ? t(`GitHub connected through gh as @${tokenStatus.login}`, `GitHub conectado por gh como @${tokenStatus.login}`)
+                : t('GitHub connected through gh', 'GitHub conectado por gh')}
+            </span>
+          </div>
+
           <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" role="group" aria-label={t('Filter pull requests', 'Filtrar pull requests')}>
               {(['open', 'all'] as Filter[]).map((f) => (
                 <button
                   key={f}
+                  type="button"
+                  aria-pressed={filter === f}
                   onClick={() => onFilter(f)}
                   className={cn(
-                    'text-[11px] px-2 py-0.5 rounded-md capitalize',
+                    'text-[11px] px-2 py-0.5 rounded-md',
                     filter === f
-                      ? 'bg-accent/20 text-ink-50'
+                      ? 'bg-ink-50/[0.08] text-ink-50'
                       : 'text-ink-400 hover:bg-ink-800/60'
                   )}
                 >
-                  {f}
+                  {f === 'open' ? t('Open', 'Abiertos') : t('All', 'Todos')}
                 </button>
               ))}
             </div>
             <button
-              onClick={onCreate}
+              type="button"
+              onClick={() => onCreating(!creating)}
+              aria-expanded={creating}
               className="text-[11px] flex items-center gap-1 px-2 py-0.5 rounded-md bg-ink-800 text-ink-100 hover:bg-ink-700"
             >
-              <Plus size={11} /> New PR
+              {creating ? <X size={11} /> : <Plus size={11} />}
+              {creating ? t('Cancel', 'Cancelar') : t('New PR', 'PR nuevo')}
             </button>
           </div>
 
-          {tokenStatus.login && (
-            <div className="text-[10px] text-ink-500 mb-2">
-              {repo?.ok && (
-                <span className="font-mono text-ink-400">
-                  {repo.owner}/{repo.repo}
-                </span>
-              )}{' '}
-              · @{tokenStatus.login}
+          {creating && (
+            <div className="mb-3 rounded-lg ring-1 ring-ink-700 p-3">
+              <NewPr
+                root={root}
+                spec={spec}
+                onOpened={() => {
+                  onCreating(false);
+                  onChanged();
+                }}
+              />
             </div>
           )}
 
           {loading && prs.length === 0 ? (
             <div className="text-[11px] text-ink-400 flex items-center gap-1.5 py-2">
-              <Loader2 size={11} className="animate-spin" /> Loading…
+              <Loader2 size={11} className="animate-spin" /> {t('Loading…', 'Cargando…')}
             </div>
           ) : prs.length === 0 ? (
             <p className="text-[11px] text-ink-500 py-1">
-              {filter === 'open' ? 'No open pull requests.' : 'No pull requests.'}
+              {filter === 'open'
+                ? t('No open pull requests.', 'No hay pull requests abiertos.')
+                : t('No pull requests.', 'No hay pull requests.')}
             </p>
           ) : (
             <div className="space-y-1">
@@ -1137,6 +866,45 @@ function PullRequestSection({
   );
 }
 
+/**
+ * *New PR* is the same composer Ship uses — described from the branch, base
+ * selectable, draft optional — given the active spec when there is one.
+ */
+function NewPr({
+  root,
+  spec,
+  onOpened,
+}: {
+  root: string;
+  spec: SpecMeta | null;
+  onOpened: () => void;
+}) {
+  const [requirementsMd, setRequirementsMd] = useState<string | undefined>(undefined);
+  const specId = spec?.id;
+
+  useEffect(() => {
+    if (!specId) return;
+    let alive = true;
+    window.octo.specs
+      .read(root, specId)
+      .then((res) => alive && setRequirementsMd(res.files.requirements ?? res.files.bugfix))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [root, specId]);
+
+  return (
+    <PrComposer
+      meta={spec}
+      specRel={spec ? spec.path.replace(root + '/', '') : undefined}
+      requirementsMd={spec ? requirementsMd : undefined}
+      onOpened={onOpened}
+      bare
+    />
+  );
+}
+
 function PrCard({
   pr,
   cwd,
@@ -1152,6 +920,7 @@ function PrCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const t = useT();
 
   const state = pr.merged ? 'merged' : pr.state;
   const stateStyle =
@@ -1172,7 +941,7 @@ function PrCard({
     });
     setBusy(false);
     if (!res.ok) {
-      setErr(res.error ?? 'Merge failed.');
+      setErr(res.error ?? t('The merge failed.', 'Falló el merge.'));
       return;
     }
     onChanged();
@@ -1182,7 +951,7 @@ function PrCard({
     <div
       className={cn(
         'rounded-md border bg-ink-900/40 p-2.5 transition',
-        highlight ? 'border-accent/50' : 'border-ink-800 hover:border-ink-700'
+        highlight ? 'border-ink-400' : 'border-ink-800 hover:border-ink-700'
       )}
     >
       <div className="flex items-start gap-2">
@@ -1193,12 +962,16 @@ function PrCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] text-ink-500 font-mono">#{pr.number}</span>
-            <span className={cn('text-[9px] px-1 py-0.5 rounded capitalize', stateStyle)}>
-              {state}
+            <span className={cn('text-[9px] px-1 py-0.5 rounded', stateStyle)}>
+              {state === 'merged'
+                ? t('Merged', 'Mergeado')
+                : state === 'open'
+                  ? t('Open', 'Abierto')
+                  : t('Closed', 'Cerrado')}
             </span>
             {pr.draft && (
               <span className="text-[9px] px-1 py-0.5 rounded bg-ink-700 text-ink-300">
-                draft
+                {t('draft', 'borrador')}
               </span>
             )}
           </div>
@@ -1212,18 +985,22 @@ function PrCard({
       </div>
 
       <div className="flex items-center gap-2 mt-2 pl-5">
-        <a
-          href={pr.url}
-          target="_blank"
-          rel="noreferrer"
-          className="text-[10px] text-accent hover:underline inline-flex items-center gap-0.5"
+        <button
+          type="button"
+          onClick={() => void window.octo.shell.openUrl(pr.url)}
+          className="text-[10px] text-ink-200 hover:text-ink-50 hover:underline inline-flex items-center gap-0.5"
         >
-          Open <ExternalLink size={9} />
-        </a>
+          {t('Open on GitHub', 'Abrir en GitHub')} <ExternalLink size={9} />
+        </button>
         {state === 'open' && !pr.draft && (
-          <button
-            onClick={merge}
+          <ConfirmButton
+            onConfirm={merge}
             disabled={busy}
+            detail={t(
+              `Squash and merge #${pr.number} on GitHub? A merge cannot be undone from here.`,
+              `¿Hacer squash y merge de #${pr.number} en GitHub? Un merge no se puede deshacer desde acá.`
+            )}
+            confirmLabel={t('Yes, merge', 'Sí, mergear')}
             className="text-[10px] inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-agent/20 text-agent-text hover:bg-agent/30 disabled:opacity-40"
           >
             {busy ? (
@@ -1231,8 +1008,8 @@ function PrCard({
             ) : (
               <GitMerge size={10} />
             )}
-            Squash & merge
-          </button>
+            {t('Squash & merge', 'Squash y merge')}
+          </ConfirmButton>
         )}
       </div>
       {err && (
@@ -1245,411 +1022,48 @@ function PrCard({
   );
 }
 
-/**
- * Typeahead for the PR base branch. Filters the repo's remote branches as the
- * user types, supports arrow-key/Enter selection, and still allows free text for
- * a branch not in the fetched list. The default branch is tagged and pre-selected.
- */
-function BranchCombobox({
-  value,
-  onChange,
-  branches,
-  defaultBranch,
-  exclude,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  branches: string[];
-  defaultBranch: string;
-  exclude?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const blurRef = useRef<number | null>(null);
-
-  const candidates = branches.filter((b) => b !== exclude);
-  const q = value.trim().toLowerCase();
-  const matches = q ? candidates.filter((b) => b.toLowerCase().includes(q)) : candidates;
-
-  const pick = (b: string) => {
-    onChange(b);
-    setOpen(false);
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setOpen(true);
-      setActive((i) => Math.min(i + 1, matches.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActive((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter' && open && matches[active]) {
-      e.preventDefault();
-      pick(matches[active]);
-    } else if (e.key === 'Escape') {
-      setOpen(false);
-    }
-  };
-
-  return (
-    <div className="relative">
-      <input
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-          setActive(0);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => {
-          blurRef.current = window.setTimeout(() => setOpen(false), 120);
-        }}
-        onKeyDown={onKeyDown}
-        placeholder="base branch…"
-        className="px-1.5 py-0.5 rounded bg-ink-900 border border-ink-800 focus:border-accent outline-none w-40"
-      />
-      {open && matches.length > 0 && (
-        <ul className="absolute z-10 left-0 mt-1 w-48 max-h-48 overflow-y-auto rounded-md border border-ink-800 bg-ink-950 shadow-xl py-1">
-          {matches.map((b, i) => (
-            <li key={b}>
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(b);
-                }}
-                onMouseEnter={() => setActive(i)}
-                className={cn(
-                  'w-full flex items-center gap-1.5 px-2 py-1 text-left text-[11px] font-mono',
-                  i === active ? 'bg-ink-800 text-ink-50' : 'text-ink-300'
-                )}
-              >
-                <GitBranch size={10} className="shrink-0 text-ink-500" />
-                <span className="truncate flex-1">{b}</span>
-                {b === value && <Check size={11} className="text-accent shrink-0" />}
-                {b === defaultBranch && (
-                  <span className="text-[9px] uppercase tracking-wider text-ink-400 px-1 rounded border border-ink-700">
-                    default
-                  </span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function CreatePrDialog({
-  repo,
-  cwd,
-  spec,
-  onClose,
-  onCreated,
-}: {
-  repo: GitHubRepoInfo;
-  cwd: string;
-  spec: SpecMeta | null;
-  onClose: () => void;
-  onCreated: () => void;
-}) {
-  const head = spec?.branch ?? repo.branch ?? '';
-  const defaultBranch = repo.defaultBranch ?? 'main';
-  const [title, setTitle] = useState(
-    spec ? `${spec.kind === 'bugfix' ? 'fix' : 'feat'}: ${spec.name}` : head
-  );
-  const [body, setBody] = useState(spec ? `Pull request for spec \`${spec.id}\`.` : '');
-  // Base = the branch we merge into. Default to the repo's actual default branch.
-  const [base, setBase] = useState(defaultBranch);
-  const [branches, setBranches] = useState<string[]>([]);
-  const [draft, setDraft] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const startRun = useOrchestrator((s) => s.startRun);
-  const finishRun = useOrchestrator((s) => s.finishRun);
-  // Live stream cleanup for the description generator — cancel if the dialog closes mid-run.
-  const genReqRef = useRef<string | null>(null);
-  const genOffRef = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      genOffRef.current?.();
-      if (genReqRef.current) void window.octo.claude.cancel(genReqRef.current);
-    },
-    []
-  );
-
-  // Load the remote branches (valid PR targets) for the base typeahead.
-  useEffect(() => {
-    let alive = true;
-    window.octo.github.listBranches(cwd).then((res) => {
-      if (!alive || !res.ok || !res.data) return;
-      setBranches(res.data);
-      // Keep the actual default branch selected when it exists on the remote;
-      // otherwise fall back to the first available branch.
-      if (!res.data.includes(base)) {
-        setBase(res.data.includes(defaultBranch) ? defaultBranch : res.data[0] ?? base);
-      }
-    });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd]);
-
-  const submit = async () => {
-    setBusy(true);
-    setErr(null);
-    const res = await window.octo.github.createPr({
-      cwd,
-      specId: spec?.id,
-      title: title.trim(),
-      body,
-      base: base.trim(),
-      head,
-      draft,
-    });
-    setBusy(false);
-    if (!res.ok) {
-      setErr(res.error ?? 'Failed to create pull request.');
-      return;
-    }
-    onCreated();
-  };
-
-  // Ask Claude to draft the PR description from the spec's content, streaming
-  // straight into the Description field.
-  const generateBody = async () => {
-    if (!spec || generating) return;
-    setGenerating(true);
-    setErr(null);
-
-    let files: Record<string, string> = {};
-    try {
-      files = (await window.octo.specs.read(cwd, spec.id)).files;
-    } catch {
-      // Non-fatal — the CLI backend can still read the files from disk itself.
-    }
-    const reqKey = spec.kind === 'bugfix' ? 'bugfix' : 'requirements';
-    const specBody = [
-      files[reqKey] && `## ${reqKey}.md\n\n${files[reqKey]}`,
-      files.plan && `## plan.md\n\n${files.plan}`,
-      files.tasks && `## tasks.md\n\n${files.tasks}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n---\n\n');
-
-    const requestId = crypto.randomUUID();
-    genReqRef.current = requestId;
-    setBody('');
-    startRun({
-      requestId,
-      agent: null,
-      source: 'pr-description',
-      kind: 'spec',
-      title: `PR description · ${spec.name}`,
-      specId: spec.id,
-      startedAt: Date.now(),
-      status: 'running',
-    });
-
-    const off = window.octo.claude.onEvent((ev) => {
-      if (ev.requestId !== requestId) return;
-      if (ev.type === 'delta' && ev.text) setBody((b) => b + ev.text);
-      if (ev.type === 'done') {
-        off();
-        genOffRef.current = null;
-        genReqRef.current = null;
-        setGenerating(false);
-        finishRun(requestId, 'done');
-      }
-      if (ev.type === 'error') {
-        off();
-        genOffRef.current = null;
-        genReqRef.current = null;
-        setGenerating(false);
-        setErr(ev.error ?? 'Failed to generate description.');
-        finishRun(requestId, 'error');
-      }
-    });
-    genOffRef.current = off;
-
-    const system =
-      'You write concise, well-structured GitHub pull request descriptions in GitHub-flavored Markdown. ' +
-      'Summarize what the change does and why, grounded in the spec provided. Use short sections ' +
-      '(e.g. **Summary**, **Changes**, **Testing**) with bullet points. Output only the PR body — no ' +
-      'H1/title, and do not wrap the whole response in a code fence.';
-    const userText =
-      `Write a pull request description for the ${spec.kind} spec "${spec.name}" ` +
-      `(merging \`${head}\` → \`${base}\`).\n\n` +
-      (specBody
-        ? `Base it on this spec:\n\n${specBody}`
-        : `The spec files could not be read here — read \`${spec.path}\` in the workspace and summarize the change.`);
-
-    window.octo.claude.stream({
-      requestId,
-      system,
-      messages: [{ role: 'user', content: userText }],
-      cwd,
-      source: 'pr-description',
-      specId: spec.id,
-      kind: 'spec',
-    });
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm grid place-items-center animate-fade-in p-4"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-lg bg-ink-950 border border-ink-800 shadow-xl p-4 space-y-2.5 max-h-[85%] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-2">
-          <GitPullRequest size={14} className="text-ok" />
-          <h3 className="text-xs font-semibold text-ink-50">New pull request</h3>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-[11px] text-ink-400 font-mono">
-          <span className="px-1.5 py-0.5 rounded bg-ink-800 text-ink-200">
-            {head || '(no branch)'}
-          </span>
-          →
-          <BranchCombobox
-            value={base}
-            onChange={setBase}
-            branches={branches}
-            defaultBranch={defaultBranch}
-            exclude={head}
-          />
-        </div>
-
-        <div>
-          <label className="text-[10px] uppercase tracking-wider text-ink-400">Title</label>
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Short summary"
-            className="w-full mt-1 text-xs px-2 py-1.5 rounded-md bg-ink-900 border border-ink-800 focus:border-accent outline-none"
-          />
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between">
-            <label className="text-[10px] uppercase tracking-wider text-ink-400">
-              Description
-            </label>
-            {spec && (
-              <button
-                type="button"
-                onClick={generateBody}
-                disabled={generating}
-                title="Generate a PR description from the spec with Claude"
-                className="text-[10px] flex items-center gap-1 px-1.5 py-0.5 rounded text-accent hover:bg-accent/10 disabled:opacity-50"
-              >
-                {generating ? (
-                  <Loader2 size={11} className="animate-spin" />
-                ) : (
-                  <Sparkles size={11} />
-                )}
-                {generating ? 'Generating…' : 'Generate with Claude'}
-              </button>
-            )}
-          </div>
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={4}
-            placeholder="What does this change and why?"
-            className="w-full mt-1 text-xs px-2 py-1.5 rounded-md bg-ink-900 border border-ink-800 focus:border-accent outline-none resize-none font-mono"
-          />
-        </div>
-
-        <label className="flex items-center gap-2 text-[11px] text-ink-300">
-          <input
-            type="checkbox"
-            checked={draft}
-            onChange={(e) => setDraft(e.target.checked)}
-            className="accent-accent"
-          />
-          Create as draft
-        </label>
-
-        {err && (
-          <div className="rounded-md border border-bad/30 bg-bad/5 p-2 text-[11px] text-bad flex items-start gap-1.5">
-            <AlertCircle size={12} className="mt-0.5 shrink-0" />
-            {err}
-          </div>
-        )}
-
-        <div className="flex items-center gap-2 pt-1">
-          <button
-            onClick={submit}
-            disabled={!title.trim() || !base.trim() || !head || busy}
-            className="text-xs flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-accent text-accent-fg hover:opacity-90 disabled:opacity-40"
-          >
-            {busy ? (
-              <>
-                <Loader2 size={12} className="animate-spin" /> Creating…
-              </>
-            ) : (
-              <>
-                <Plus size={12} /> Create pull request
-              </>
-            )}
-          </button>
-          <button
-            onClick={onClose}
-            className="text-xs px-3 py-1.5 rounded-md text-ink-300 hover:bg-ink-800"
-          >
-            Cancel
-          </button>
-        </div>
-        <p className="text-[10px] text-ink-500 leading-snug">
-          Octo pushes <code className="text-ink-300">{head || 'the branch'}</code> to
-          origin before opening the PR.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 /** GitHub runs through the local `gh` CLI; this says what is missing and re-checks. */
 function GhSetup({ status, onRecheck }: { status: GitHubAuthStatus; onRecheck: () => void }) {
+  const t = useT();
   return (
     <div className="space-y-2">
       <div className="flex items-start gap-2 text-[11px] text-ink-400 leading-snug">
-        <KeyRound size={13} className="text-accent mt-0.5 shrink-0" />
+        <KeyRound size={13} className="text-dim mt-0.5 shrink-0" />
         <span>
-          Pull requests go through your local <code className="text-ink-200">gh</code> CLI —{' '}
           {status.installed ? (
             <>
-              run <code className="text-ink-200">gh auth login</code> in a terminal to sign in.
+              {t(
+                'GitHub is not connected. Pull requests go through your local gh CLI — run ',
+                'GitHub no está conectado. Los pull requests pasan por tu CLI local gh — corré '
+              )}
+              <code className="text-ink-200">gh auth login</code>
+              {t(' in a terminal to sign in.', ' en una terminal para iniciar sesión.')}
             </>
           ) : (
             <>
-              install it from{' '}
-              <a
-                href="https://cli.github.com"
-                target="_blank"
-                rel="noreferrer"
-                className="text-accent hover:underline inline-flex items-center gap-0.5"
+              {t(
+                'GitHub is not connected. Pull requests go through the gh CLI, which is not installed — get it from ',
+                'GitHub no está conectado. Los pull requests pasan por el CLI gh, que no está instalado — bajalo de '
+              )}
+              <button
+                type="button"
+                onClick={() => void window.octo.shell.openUrl('https://cli.github.com')}
+                className="text-ink-100 hover:underline inline-flex items-center gap-0.5"
               >
                 cli.github.com <ExternalLink size={9} />
-              </a>{' '}
-              and run <code className="text-ink-200">gh auth login</code>.
+              </button>
+              {t(' and run ', ' y corré ')}
+              <code className="text-ink-200">gh auth login</code>.
             </>
           )}
         </span>
       </div>
       <button
+        type="button"
         onClick={onRecheck}
         className="w-full text-xs flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-ink-800 text-ink-100 hover:bg-ink-700"
       >
-        <Check size={12} /> Check again
+        <Check size={12} /> {t('Check again', 'Volver a comprobar')}
       </button>
     </div>
   );

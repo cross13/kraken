@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useWorkspace } from '../stores/workspace';
+import { useUi } from '../stores/ui';
 import { buildSteps, type Step } from './quickStart';
 
 /**
@@ -12,6 +13,8 @@ export function useSetupSteps(): { steps: Step[]; refresh: () => Promise<void> }
   const skills = useWorkspace((s) => s.skills);
   const steering = useWorkspace((s) => s.steering);
   const specs = useWorkspace((s) => s.specs);
+  // `buildSteps` reads the language at call time, so it is a dependency here.
+  const lang = useUi((s) => s.guideLang);
 
   const [backend, setBackend] = useState<'cli' | 'api'>('cli');
   const [cli, setCli] = useState<{ found: boolean; version?: string }>({ found: false });
@@ -51,7 +54,8 @@ export function useSetupSteps(): { steps: Step[]; refresh: () => Promise<void> }
         specs,
         trackers,
       }),
-    [root, backend, cli, hasApiKey, agents, skills, steering, specs, trackers]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [root, backend, cli, hasApiKey, agents, skills, steering, specs, trackers, lang]
   );
 
   return { steps, refresh };

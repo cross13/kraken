@@ -12,16 +12,18 @@ check: spec
 
 Escribís una oración en Home y te queda una carpeta de spec en `.octo/specs/<id>/` con un primer documento para leer y aprobar antes de que nada toque tu código.
 
-1. Andá a Home (o ⌘K → **New spec…**, que te pone el foco en el composer) y describí el trabajo en el composer de arriba. Sé concreto con el comportamiento que querés, no con los archivos.
-2. Mirá el chip que aparece adentro del composer. Dice `feature` o `bugfix`, adivinado por tus palabras: "bug", "fix", "crash", "error", "broken", "not working" y parecidas lo vuelven bugfix. Una feature arranca con `requirements.md`; un bugfix arranca con `bugfix.md` y su primera etapa es **Bug analysis** en vez de **Requirements**.
-3. Elegí hasta dónde llegar:
-   - **Plan** (o `Enter`) crea el spec y lo abre en su primera etapa. No arranca ningún run de Claude. Tu texto queda guardado como brief del spec, y la barra de aprobación te ofrece **Draft requirements with Claude** cuando quieras gastar un run.
-   - **Plan rápido** (o `⌘Enter`) redacta los requirements y después el plan de corrido, sin paradas de aprobación, y te deja en Build con `tasks.md` ya derivado. Usalo cuando ya sabés las respuestas.
-4. Si lo que escribiste termina en `?`, no se crea ningún spec. El texto va al Assistant (⌘J) como pregunta.
+1. Andá a Home y elegí **Hacer un plan** en la fila de cuatro trabajos de arriba, y después **Escribir un requerimiento** (aparece si hay un tracker conectado; sin tracker el cuadro ya está ahí). ⌘K → **New spec…** te lleva directo a ese cuadro. Describí ahí el trabajo. Sé concreto con el comportamiento que querés, no con los archivos.
+2. Apenas escribís algo, debajo del cuadro aparece un selector `feature` / `bugfix`, adivinado por tus palabras: "bug", "fix", "crash", "arreglar", "falla", "no funciona" y parecidas lo vuelven bugfix. Si adivinó mal, hacé clic en la otra opción. Una feature arranca con `requirements.md`; un bugfix arranca con `bugfix.md` y su primera etapa es **Bug analysis** en vez de **Requirements**. Si escribís `@` elegís el agent que lo redacta.
+3. Elegí hasta dónde llegar. El botón relleno es el camino por defecto; los demás son las acciones de texto que tiene debajo:
+   - **Hacer el plan** (o `⌘Enter`) crea el spec, redacta el primer documento y después el plan de corrido, y frena en la barra de aprobación del plan. Nada pasa a Build hasta que apruebes el plan.
+   - **Crear y redactar** crea el spec, lo abre en su primera etapa y arranca a Claude redactando solo el primer documento a partir de tu texto. Cuando termina el borrador te espera: nada avanza hasta que lo apruebes.
+   - **Plan rápido** redacta los requirements y después el plan de corrido, sin paradas de aprobación, y te deja en Build con `tasks.md` ya derivado. Usalo cuando ya sabés las respuestas.
+   - **Crear spec** crea el spec y lo abre vacío. No arranca ningún run de Claude. Tu texto queda guardado como brief del spec, y la barra debajo del documento te ofrece **Draft requirements with Claude** cuando quieras gastar un run.
+4. Para preguntar en vez de crear un spec, apretá **Preguntar**. No se crea ningún spec; el texto va al Assistant (⌘J) como pregunta. El `Enter` solo agrega un renglón: el cuadro es un área de texto.
 5. Mientras corre un borrador, una franja arriba del documento avisa que Claude lo está redactando. El documento se recarga desde disco cuando termina el run; el run en sí lo podés seguir en el Assistant.
 
 ## Tip
 
-En tus primeros specs, preferí **Plan**. Deja que la etapa de Plan frene y te haga preguntas, cosa que **Plan rápido** se saltea a propósito, y te muestra cada una de las compuertas alrededor de las que está armado el loop.
+En tus primeros specs, preferí **Crear y redactar**. Frena después del primer documento y deja que la etapa de Plan frene y te haga preguntas, cosa que **Hacer el plan** y **Plan rápido** se saltean a propósito, y te muestra cada una de las aprobaciones alrededor de las que está armado el loop. En el board, debajo de los cuatro trabajos, un spec cuyo documento sigue vacío dice **sin redactar** en su tarjeta; su menú `⋯` lo abre, muestra sus runs o lo borra, con la confirmación ahí mismo.
 
 **Siguiente:** Revisá los requirements y aclará el plan

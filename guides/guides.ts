@@ -31,6 +31,11 @@ export type GuideArea = (typeof GUIDE_AREAS)[number];
  * screen whose `?` offers it. Mirrors `Surface` + `SpecStage` + `ActivityTab` +
  * `LibrarySection` in `src/stores/ui.ts`; the app checks the two stay in step
  * with a `satisfies` (`src/lib/guides.ts`), the check script checks the files.
+ *
+ * `activity:runs`, `activity:history` and `activity:terminals` are kept as ids
+ * but no longer name tabs of Activity: Runs, Terminal and History live in the
+ * **panel** under the editor, and `openActivity` sends those three there. What
+ * a reader is told is in `GOTO_PLACE` — a guide's prose must use those names.
  */
 export const GUIDE_GOTOS = [
   'home',
@@ -56,6 +61,30 @@ export const GUIDE_GOTOS = [
   'side:changes',
 ] as const;
 export type GuideGoto = (typeof GUIDE_GOTOS)[number];
+
+/**
+ * The name of each destination as the app shows it (English). Only the ones
+ * whose id and on-screen place differ are listed; the rest read as their id.
+ */
+export const GOTO_PLACE: Partial<Record<GuideGoto, string>> = {
+  'activity:runs': 'Panel › Runs',
+  'activity:history': 'Panel › History',
+  'activity:terminals': 'Panel › Terminal',
+  'activity:specs': 'Activity › Analytics',
+};
+
+/**
+ * Names a guide must not send a reader to any more — the screen moved or was
+ * renamed. The check script reports any guide whose body still uses one.
+ */
+export const STALE_PLACES: readonly string[] = [
+  'Activity › Runs',
+  'Activity › History',
+  'Activity › Terminals',
+  'Activity › Specs',
+  'Spec Manager',
+  'Source Control',
+];
 
 /**
  * A guide can be *verified* in the app: these are Quick Start's `StepId`s, and a

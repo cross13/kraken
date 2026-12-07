@@ -11,6 +11,9 @@ import {
   Rocket,
   ArrowRight,
   Maximize2,
+  AlertTriangle,
+  RotateCcw,
+  ChevronDown,
 } from 'lucide-react';
 import { parseTasks, isTaskRunnable, summarize, type ParsedTask } from '../../lib/tasks';
 import { draftSpecDoc, firstStageFile } from '../../lib/specActions';
@@ -23,13 +26,16 @@ import {
 } from '../../lib/agentRouter';
 import { resolveAgent, resolveSkill } from '../../lib/verifyLibrary';
 import { useChat } from '../../stores/chat';
+import { useUi } from '../../stores/ui';
 import { useWorkspace } from '../../stores/workspace';
 import { useModels } from '../../stores/models';
 import { useOrchestrator, isOrchestrated } from '../../stores/orchestrator';
 import { cn } from '../../lib/cn';
+import { isMod } from '../../lib/shortcut';
+import { tr, useT } from '../../lib/i18n';
 import { OctoMark } from '../OctoMark';
 import { TaskInspector } from './TaskInspector';
-import type { SkillMeta, SpecMeta } from '../../../electron/shared/types';
+import type { ActiveRun, SkillMeta, SpecMeta } from '../../../electron/shared/types';
 
 interface Props {
   meta: SpecMeta;
@@ -39,14 +45,53 @@ interface Props {
   onReload: () => void;
   /** called when the last task completes and the spec advances to Ship */
   onShip?: () => void;
+  /** Build's Tasks | Edit tasks.md switch, drawn in this board's own header */
+  headerExtra?: React.ReactNode;
 }
 
-export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, onShip }: Props) {
+const WAVE_HELP = () =>
+  tr(
+    'A wave is a group of tasks that can run in parallel. Waves run in order: one starts when the wave before it is complete.',
+    'Una wave es un grupo de tareas que pueden correr en paralelo. Las waves corren en orden: una empieza cuando la anterior está completa.'
+  );
+
+/** 42s · 3m 07s — how long a run has been going. */
+function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+}
+
+/**
+ * A tool delta arrives as the markdown the main process builds (a bolded tool
+ * name plus a backticked path, or a fenced block for Bash). A card has room for
+ * a phrase: "Edit src/lib/session.ts", "Bash npm run typecheck".
+ */
+function toolHeadline(raw: string): string {
+  const s = raw.replace(/\p{Extended_Pictographic}/gu, ' ').trim();
+  const fenced = s.match(/```[a-z]*\n([\s\S]*?)```/);
+  const line = fenced
+    ? `${s.match(/\*\*([^*]+)\*\*/)?.[1]?.trim() ?? 'Bash'} ${fenced[1].trim().split('\n')[0]}`
+    : s.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ');
+  const t = line.trim();
+  return t.length > 72 ? `${t.slice(0, 71)}…` : t;
+}
+
+export function TaskRunner({
+  meta,
+  tasksMd,
+  planMd,
+  requirementsMd,
+  onReload,
+  onShip,
+  headerExtra,
+}: Props) {
+  const t = useT();
   const doc = useMemo(() => parseTasks(tasksMd), [tasksMd]);
   const stats = useMemo(() => summarize(doc), [doc]);
   const [refiningTaskId, setRefiningTaskId] = useState<string | null>(null);
   const [refineFeedback, setRefineFeedback] = useState('');
   const [inspectId, setInspectId] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const push = useChat((s) => s.push);
   const appendDelta = useChat((s) => s.appendDelta);
@@ -82,6 +127,65 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
     activeRuns.map((r) => r.taskId).filter(Boolean) as string[]
   );
   const anyRunning = runningCount > 0;
+
+  // What each running task is doing right now: the last tool it called. The
+  // orchestrator's run record does not carry it, so it is read off the stream
+  // (as the Travel Display does). Lost on remount — the card then shows elapsed
+  // time alone until the next tool call.
+  const [tools, setTools] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const off = window.octo.claude.onEvent((ev) => {
+      if (ev.type !== 'delta' || ev.channel !== 'tool' || !ev.text) return;
+      const run = useOrchestrator.getState().runs[ev.requestId];
+      if (!run || run.specId !== meta.id || !run.taskId) return;
+      const headline = toolHeadline(ev.text);
+      if (headline) setTools((prev) => ({ ...prev, [ev.requestId]: headline }));
+    });
+    return () => {
+      off();
+    };
+  }, [meta.id]);
+  // A clock that only ticks while something is running, for the elapsed time.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!anyRunning) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [anyRunning]);
+
+  // A task whose last run errored. Read from the orchestrator's log rather than
+  // kept in local state, so it survives this component remounting (switching
+  // sub-tab, leaving the spec and coming back). The log is most-recent-first,
+  // so the first entry per task is its latest run; a later success or a ticked
+  // box clears the failure by itself.
+  const runLog = useOrchestrator((s) => s.log);
+  const failedTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const out = new Map<string, string>();
+    for (const r of runLog) {
+      if (r.specId !== meta.id || r.kind !== 'task' || !r.taskId || seen.has(r.taskId)) continue;
+      seen.add(r.taskId);
+      if (r.status === 'error') out.set(r.taskId, r.error ?? tr('The run failed.', 'La corrida falló.'));
+    }
+    for (const t of doc.tasks) if (t.done) out.delete(t.id);
+    return out;
+  }, [runLog, meta.id, doc.tasks]);
+  /** Why autopilot stopped by itself, so "Run all" turning back on is explained. */
+  const [autopilotNote, setAutopilotNote] = useState<string | null>(null);
+
+  /** Stop one task's run and leave the rest of the wave alone. */
+  const stopTask = (taskId: string) => {
+    const run = useOrchestrator.getState().activeForTask(taskId);
+    if (!run) return;
+    void window.octo.claude.cancel(run.requestId);
+    useOrchestrator.getState().finishRun(run.requestId, 'cancelled');
+    stoppersRef.current.get(run.requestId)?.();
+  };
+  /** requestId → "this run was stopped by hand": detach, close its message, settle. */
+  const stoppersRef = useRef(new Map<string, () => void>());
+  /** Tasks the user stopped — a stop is not a failure, so autopilot says nothing. */
+  const stoppedTasksRef = useRef(new Set<string>());
 
   // A live "Improve plan" pass over tasks.md (self-review, streamed like a draft).
   const improvingPlan = Object.values(runs).some(
@@ -185,6 +289,24 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
       dependsOn: opts.dependsOn,
     });
 
+    // Settle exactly once, whichever comes first: the run's own terminal event
+    // or the user stopping this one task. A cancel reaches the main process but
+    // is not guaranteed to come back as an event, and a wave (or autopilot)
+    // waiting on a promise that never resolves is a frozen board.
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      stoppersRef.current.delete(requestId);
+      opts.onSettled?.(ok);
+    };
+    stoppersRef.current.set(requestId, () => {
+      off();
+      finish(assistantId);
+      if (opts.task) stoppedTasksRef.current.add(opts.task.id);
+      settle(false);
+    });
+
     const off = window.octo.claude.onEvent((ev) => {
       if (ev.requestId !== requestId) return;
       if (ev.type === 'delta' && ev.text) appendDelta(assistantId, ev.text, ev.channel);
@@ -200,14 +322,14 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
             taskId: opts.task.id,
           });
         }
-        opts.onSettled?.(true);
+        settle(true);
       }
       if (ev.type === 'error') {
         fail(assistantId, ev.error ?? 'Unknown error');
         off();
-        finishRun(requestId, 'error');
+        finishRun(requestId, 'error', ev.error ?? 'Unknown error');
         onReload();
-        opts.onSettled?.(false);
+        settle(false);
       }
     });
 
@@ -334,7 +456,7 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
       task,
       source: `refine:${task.id}`,
       kind: 'refine',
-      title: `Refine ${task.id}: ${task.description}`,
+      title: `${tr('Refine', 'Refinar')} ${task.id}: ${task.description}`,
       skill: skillNames(injected),
       skillBlock: skillSystemBlocks(injected),
       wave: task.waveLabel,
@@ -490,6 +612,8 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
   const autopilot = async () => {
     if (!root) return;
     setAutopilotOn(true);
+    setAutopilotNote(null);
+    stoppedTasksRef.current.clear();
     autopilotCancelRef.current = false;
     try {
       const waveNums = Array.from(new Set(doc.tasks.map((t) => t.waveNum))).sort((a, b) => a - b);
@@ -505,7 +629,27 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
           const max = useOrchestrator.getState().maxConcurrency;
           const batch = pending.slice(0, max);
           const results = await Promise.all(batch.map((t) => runTaskAsync(t)));
-          if (results.some((ok) => !ok)) return; // stop autopilot on failure
+          if (results.some((ok) => !ok)) {
+            // Stop on failure — and say so. A user-requested stop is not a failure.
+            if (!autopilotCancelRef.current) {
+              const failed = batch
+                .filter((t, i) => !results[i] && !stoppedTasksRef.current.has(t.id))
+                .map((t) => t.id);
+              if (failed.length > 0)
+                setAutopilotNote(
+                  failed.length === 1
+                    ? tr(
+                        `Run all stopped: ${failed[0]} failed. Later waves wait until it finishes.`,
+                        `Run all se detuvo: ${failed[0]} falló. Las waves siguientes esperan a que termine.`
+                      )
+                    : tr(
+                        `Run all stopped: ${failed.join(', ')} failed. Later waves wait until they finish.`,
+                        `Run all se detuvo: ${failed.join(', ')} fallaron. Las waves siguientes esperan a que terminen.`
+                      )
+                );
+            }
+            return;
+          }
         }
         if (autopilotCancelRef.current) return;
         await fireWaveCompleteAndWait(`Wave ${num}`);
@@ -530,9 +674,24 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
   // The automatic payoff: when the last task completes, the spec advances to
   // `done` and the flow navigates to Ship — no opt-in clicks. (Autopilot's own
   // advance is guarded the same way: once phase is `done` this never re-fires.)
+  //
+  // Only a completion *seen here* advances. A spec that mounts with every box
+  // already ticked was reopened on purpose ("Reopen tasks"), and advancing it
+  // again would throw the user straight back to Ship before they could touch a
+  // task; that case keeps the explicit "All complete — open Ship" button.
   const advancedRef = useRef(false);
+  const sawIncompleteRef = useRef(!stats.allDone);
+  if (!stats.allDone) sawIncompleteRef.current = true;
+  const shipNow = async () => {
+    if (root && meta.phase === 'build' && stats.allDone && stats.total > 0) {
+      advancedRef.current = true;
+      await window.octo.specs.advance(root, meta.id);
+      onReload();
+    }
+    onShip?.();
+  };
   useEffect(() => {
-    if (advancedRef.current || !root) return;
+    if (advancedRef.current || !root || !sawIncompleteRef.current) return;
     if (!stats.allDone || stats.total === 0 || anyRunning || autopilotOn) return;
     if (meta.phase !== 'build') return;
     advancedRef.current = true;
@@ -543,6 +702,17 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
     })();
   });
 
+  // Home's *Run a plan* opens Build and asks for Run all in the same breath.
+  // The request is taken once, and only when there is something to run.
+  const autopilotRef = useRef(autopilot);
+  autopilotRef.current = autopilot;
+  const autopilotAsked = useUi((s) => s.autopilotFor === meta.id);
+  useEffect(() => {
+    if (!autopilotAsked || meta.phase !== 'build' || doc.tasks.length === 0) return;
+    if (!useUi.getState().takeAutopilot(meta.id)) return;
+    if (!stats.allDone && !anyRunning && !autopilotOn) void autopilotRef.current();
+  }, [autopilotAsked, meta.id, meta.phase, doc.tasks.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // When autopilot (or anything else) flips the phase to done, land on Ship.
   const prevPhaseRef = useRef(meta.phase);
   useEffect(() => {
@@ -551,30 +721,57 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
   }, [meta.phase, onShip]);
 
   if (doc.tasks.length === 0) {
-    const phaseHint =
-      meta.phase === 'requirements'
-        ? `This spec is in the **${meta.phase}** phase. Advance twice (→ plan → build) to generate tasks.md, then come back here.`
-        : meta.phase === 'plan'
-          ? `This spec is in the **${meta.phase}** phase. Advance once (→ build) to generate tasks.md, then come back here.`
-          : `tasks.md exists but no tasks are parsed yet. Click **Ask Claude** above to have it draft real, executable tasks.`;
     return (
-      <div className="h-full grid place-items-center bg-ink-950 px-6">
-        <div className="flex items-start gap-3 max-w-md rounded-xl border border-ink-800/80 bg-ink-900/40 p-5">
-          <div className="w-8 h-8 grid place-items-center rounded-lg bg-accent/15 text-accent shrink-0">
-            <ListChecks size={16} />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-sm font-semibold text-ink-50 mb-0.5">No tasks to run yet</h3>
-            <p
-              className="text-[12px] text-ink-300 leading-snug"
-              dangerouslySetInnerHTML={{
-                __html: phaseHint.replace(/\*\*(.+?)\*\*/g, '<b class="text-ink-50">$1</b>'),
-              }}
-            />
-            <p className="text-[11px] text-ink-500 mt-2">
-              Once tasks exist (lines like <code className="text-ink-300">- [ ] T1: …</code>), each
-              one gets a Run button here.
-            </p>
+      <div className="h-full flex flex-col bg-ink-950">
+        {headerExtra && <div className="px-6 pt-3.5 shrink-0">{headerExtra}</div>}
+        <div className="flex-1 grid place-items-center px-6">
+          <div className="flex items-start gap-3 max-w-md rounded-xl border border-ink-800/80 bg-ink-900/40 p-5">
+            <div className="w-8 h-8 grid place-items-center rounded-lg bg-accent/15 text-accent shrink-0">
+              <ListChecks size={16} />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-sm font-semibold text-ink-50 mb-0.5">
+                {t('No tasks to run yet', 'Todavía no hay tareas para ejecutar')}
+              </h3>
+              <p className="text-[12px] text-ink-300 leading-snug">
+                {meta.phase === 'build' || meta.phase === 'done'
+                  ? t(
+                      'tasks.md has no task lines yet. Write them under Edit tasks.md, or let Claude draft them from the plan.',
+                      'tasks.md todavía no tiene líneas de tareas. Escribilas en Editar tasks.md, o dejá que Claude las redacte a partir del plan.'
+                    )
+                  : t(
+                      'Tasks are created when the Plan is approved. Approve it, then come back here.',
+                      'Las tareas se crean cuando se aprueba el Plan. Aprobalo y volvé acá.'
+                    )}
+              </p>
+              <p className="text-[11px] text-ink-500 mt-2">
+                {t('A task is a line like', 'Una tarea es una línea como')}{' '}
+                <code className="text-ink-300">- [ ] T1: …</code>
+                {t(' — each one gets a Start task button here.', ' — cada una recibe acá un botón Start task.')}
+              </p>
+              {meta.phase === 'build' && (
+                <button
+                  onClick={() =>
+                    void draftSpecDoc({
+                      meta,
+                      files: {
+                        [firstStageFile(meta.kind)]: requirementsMd,
+                        plan: planMd,
+                        tasks: tasksMd,
+                      },
+                      file: 'tasks',
+                    }).then(() => onReload())
+                  }
+                  disabled={improvingPlan}
+                  className="mt-3 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-accent-fg text-[12px] font-semibold hover:opacity-90 transition disabled:opacity-50"
+                >
+                  {improvingPlan ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
+                  {improvingPlan
+                    ? t('Drafting tasks…', 'Redactando tareas…')
+                    : t('Draft tasks with Claude', 'Redactar tareas con Claude')}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -593,124 +790,202 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
 
   return (
     <div className="h-full flex flex-col bg-ink-950">
-      {/* Progress header — one primary CTA: Run all (autopilot) */}
-      <div className="px-6 pt-3.5 pb-3 shrink-0 bg-ink-900/40 space-y-2.5">
+      {/* Progress header — one filled button (Run all); every other way to
+          run, and the concurrency, live in the More menu. */}
+      <div className="px-6 pt-3 pb-3 shrink-0 bg-ink-900/40 space-y-2.5">
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 grid place-items-center rounded-lg bg-accent/15 text-accent shrink-0">
-              <ListChecks size={15} />
+          {headerExtra}
+          <div className="min-w-0">
+            <div className="font-mono text-[12px] text-ink-100 tabular-nums whitespace-nowrap">
+              {stats.done}/{stats.total} {t('tasks', 'tareas')} ·{' '}
+              <span title={WAVE_HELP()} className="cursor-help underline decoration-dotted decoration-ink-600 underline-offset-2">
+                wave
+              </span>{' '}
+              {waveProgress}/{groups.length}
+              {runningCount > 0 && (
+                <span className="text-accent">
+                  {' '}
+                  · {runningCount} {t('running', 'en curso')}
+                </span>
+              )}
             </div>
-            <div className="min-w-0">
-              <div className="font-mono text-[12px] text-ink-100 tabular-nums whitespace-nowrap">
-                {stats.done}/{stats.total} tasks · wave {waveProgress}/{groups.length}
-                {runningCount > 0 && (
-                  <span className="text-accent"> · {runningCount} running</span>
-                )}
-              </div>
-              <div className="mt-1.5 w-[260px] h-[4px] rounded-full bg-elev overflow-hidden">
-                <div
-                  className={cn('h-full transition-all duration-bar', stats.allDone ? 'bg-good' : 'bg-accent')}
-                  style={{ width: `${stats.pctDone}%` }}
-                />
-              </div>
+            <div className="mt-1.5 w-[220px] max-w-full h-[4px] rounded-full bg-elev overflow-hidden">
+              <div
+                className={cn('h-full transition-all duration-bar', stats.allDone ? 'bg-good' : 'bg-accent')}
+                style={{ width: `${stats.pctDone}%` }}
+              />
             </div>
           </div>
 
           <div className="flex-1" />
 
-          {/* concurrency — the single control, mirrored in Activity */}
-          <div
-            className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] text-faint"
-            title="Max parallel agents (wave concurrency)"
-          >
-            <span>parallel</span>
-            <button
-              onClick={() => changeConcurrency(maxConcurrency - 1)}
-              disabled={maxConcurrency <= 1}
-              className="w-5 h-5 grid place-items-center rounded bg-elev text-ink-200 hover:bg-line disabled:opacity-40"
-            >
-              −
-            </button>
-            <span className="text-ink-50 w-3 text-center">{maxConcurrency}</span>
-            <button
-              onClick={() => changeConcurrency(maxConcurrency + 1)}
-              disabled={maxConcurrency >= 8}
-              className="w-5 h-5 grid place-items-center rounded bg-elev text-ink-200 hover:bg-line disabled:opacity-40"
-            >
-              +
-            </button>
-          </div>
-
           <div className="flex items-center gap-1.5 shrink-0">
             {waitingOnHook && (
               <button
                 onClick={unblockHook}
-                title="A blocking hook is running. Unblock cancels it and lets the run continue."
+                title={t(
+                  'A blocking hook is running. Unblock cancels it and lets the run continue.',
+                  'Hay un hook bloqueante en curso. Unblock lo cancela y deja seguir la corrida.'
+                )}
                 className="text-[11px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-warn/20 text-warn hover:bg-warn/30"
               >
                 <Unlock size={11} /> Unblock
               </button>
             )}
+
+            {/* More — the ways to run that are not Run all, and how many agents
+                may work at once. */}
+            <div className="relative">
+              <button
+                onClick={() => setMoreOpen((o) => !o)}
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                className="text-[12px] flex items-center gap-1 px-3 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
+              >
+                {t('More', 'Más')} <ChevronDown size={12} />
+              </button>
+              {moreOpen && (
+                <>
+                  <button
+                    aria-hidden
+                    tabIndex={-1}
+                    className="fixed inset-0 z-20 cursor-default"
+                    onClick={() => setMoreOpen(false)}
+                  />
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-10 z-30 w-[300px] rounded-xl bg-elev ring-1 ring-ink-50/[0.07] shadow-card p-1.5"
+                  >
+                    <MoreItem
+                      icon={<Play size={13} />}
+                      label={t('Run next task', 'Ejecutar la próxima tarea')}
+                      hint={t(
+                        'Starts only the first task that is ready, then stops.',
+                        'Inicia solo la primera tarea lista y se detiene.'
+                      )}
+                      disabled={anyRunning || autopilotOn || stats.allDone}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        runNext();
+                      }}
+                    />
+                    <MoreItem
+                      icon={
+                        improvingPlan ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />
+                      }
+                      label={
+                        improvingPlan
+                          ? t('Improving tasks…', 'Mejorando tareas…')
+                          : t('Improve tasks with Claude', 'Mejorar tareas con Claude')
+                      }
+                      hint={t(
+                        'Claude reviews tasks.md — coverage, wave order, task size — and fixes it in place.',
+                        'Claude revisa tasks.md — cobertura, orden de waves, tamaño de las tareas — y lo corrige en el lugar.'
+                      )}
+                      disabled={improvingPlan || anyRunning || autopilotOn}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        improvePlan();
+                      }}
+                    />
+                    {/* concurrency — the single control, mirrored in Activity */}
+                    <div
+                      className="mt-1.5 pt-2 px-2.5 pb-1.5 border-t border-ink-50/[0.06] flex items-center gap-2"
+                      title={t(
+                        'How many agents may run at once inside a wave',
+                        'Cuántos agents pueden correr a la vez dentro de una wave'
+                      )}
+                    >
+                      <span className="flex-1 text-[12px] text-dim">
+                        {t('Parallel agents', 'Agents en paralelo')}
+                      </span>
+                      <button
+                        onClick={() => changeConcurrency(maxConcurrency - 1)}
+                        disabled={maxConcurrency <= 1}
+                        aria-label={t('Fewer parallel agents', 'Menos agents en paralelo')}
+                        className="w-6 h-6 grid place-items-center rounded bg-ink-800 text-ink-200 hover:bg-line disabled:opacity-40"
+                      >
+                        −
+                      </button>
+                      <span className="font-mono text-[12px] text-ink-50 w-4 text-center tabular-nums">
+                        {maxConcurrency}
+                      </span>
+                      <button
+                        onClick={() => changeConcurrency(maxConcurrency + 1)}
+                        disabled={maxConcurrency >= 8}
+                        aria-label={t('More parallel agents', 'Más agents en paralelo')}
+                        className="w-6 h-6 grid place-items-center rounded bg-ink-800 text-ink-200 hover:bg-line disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
             {autopilotOn ? (
               <button
                 onClick={stopAutopilot}
-                className="text-[11px] flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bad/20 text-bad hover:bg-bad/30"
+                className="text-[12px] flex items-center gap-1.5 px-4 py-2 rounded-lg bg-bad/20 text-bad hover:bg-bad/30"
               >
-                <Square size={11} /> Stop autopilot
+                <Square size={11} /> {t('Stop Run all', 'Detener Run all')}
               </button>
             ) : anyRunning ? (
               <button
                 onClick={cancel}
-                className="text-[11px] flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bad/20 text-bad hover:bg-bad/30"
+                className="text-[12px] flex items-center gap-1.5 px-4 py-2 rounded-lg bg-bad/20 text-bad hover:bg-bad/30"
               >
-                <Square size={11} /> Stop {runningCount > 1 ? `(${runningCount})` : ''}
+                <Square size={11} /> {t('Stop', 'Detener')}
+                {runningCount > 1 ? ` (${runningCount})` : ''}
               </button>
             ) : stats.allDone ? (
               <button
-                onClick={onShip}
-                className="text-[11px] flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-good/20 text-ok font-semibold hover:bg-good/30 transition"
+                onClick={() => void shipNow()}
+                className="text-[12px] flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition"
               >
-                <CheckCircle2 size={12} /> All complete — open Ship <ArrowRight size={11} />
+                <CheckCircle2 size={12} /> {t('All complete — open Ship', 'Todo completo — abrir Ship')}{' '}
+                <ArrowRight size={11} />
               </button>
             ) : (
-              <>
-                <button
-                  onClick={improvePlan}
-                  disabled={improvingPlan}
-                  title="Claude critically reviews the task plan — coverage, wave ordering, granularity — and refines tasks.md in place"
-                  className="text-[11px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-accent/12 text-accent hover:bg-accent/20 transition disabled:opacity-50"
-                >
-                  {improvingPlan ? (
-                    <Loader2 size={11} className="animate-spin" />
-                  ) : (
-                    <Wand2 size={11} />
-                  )}
-                  {improvingPlan ? 'Improving…' : 'Improve plan'}
-                </button>
-                <button
-                  onClick={runNext}
-                  className="text-[11px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-elev text-ink-100 hover:bg-line transition"
-                >
-                  <Play size={11} /> Run next
-                </button>
-                <button
-                  onClick={autopilot}
-                  title="Run every remaining wave autonomously, with hooks firing between"
-                  className="text-[12px] flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition"
-                >
-                  <Rocket size={12} /> Run all
-                </button>
-              </>
+              <button
+                onClick={autopilot}
+                title={t(
+                  'Runs every remaining wave in order without stopping, with hooks firing between waves. Each task is one Claude run.',
+                  'Ejecuta todas las waves que faltan en orden y sin parar, con los hooks disparándose entre waves. Cada tarea es una corrida de Claude.'
+                )}
+                className="text-[12px] flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition"
+              >
+                <Rocket size={12} /> Run all
+              </button>
             )}
           </div>
         </div>
+
+        {autopilotNote && failedTasks.size > 0 && !autopilotOn && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 text-[12px] text-bad bg-bad/10 rounded-lg px-2.5 py-1.5"
+          >
+            <AlertTriangle size={13} className="shrink-0" />
+            <span className="flex-1">{autopilotNote}</span>
+            <button
+              onClick={() => setAutopilotNote(null)}
+              className="text-[11px] text-dim hover:text-ink-100"
+            >
+              {t('Dismiss', 'Descartar')}
+            </button>
+          </div>
+        )}
 
         {waitingOnHook && (
           <div className="flex items-center gap-2 text-[11px] text-warn bg-warn/10 rounded-lg px-2.5 py-1.5">
             <Loader2 size={12} className="animate-spin shrink-0" />
             <span className="flex-1">
-              Waiting on a blocking hook to finish before the next wave. If it's stuck, click{' '}
-              <b>Unblock</b> to cancel it and continue, or <b>Stop autopilot</b> to halt.
+              {t(
+                'Waiting on a blocking hook to finish before the next wave. If it is stuck, Unblock cancels it and continues; Stop Run all halts everything.',
+                'Esperando a que termine un hook bloqueante antes de la próxima wave. Si se trabó, Unblock lo cancela y sigue; Detener Run all frena todo.'
+              )}
             </span>
           </div>
         )}
@@ -726,14 +1001,15 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
             const waveRunning = tasks.filter((t) => runningTaskIds.has(t.id)).length;
             const blockedBy =
               !allWaveDone && !wavePending && waveRunning === 0 && num > 1
-                ? `blocked by wave ${num - 1}`
+                ? t(`waits for wave ${num - 1}`, `espera a la wave ${num - 1}`)
                 : null;
             return (
               <section key={num}>
                 <div className="flex items-center gap-2.5 mb-2.5">
                   <span
+                    title={WAVE_HELP()}
                     className={cn(
-                      'font-mono text-[11px] tracking-[0.14em] font-semibold',
+                      'font-mono text-[11px] tracking-[0.14em] font-semibold cursor-help',
                       allWaveDone ? 'text-ok' : waveRunning > 0 ? 'text-accent' : 'text-faint'
                     )}
                   >
@@ -744,7 +1020,7 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
                   ) : waveRunning > 0 ? (
                     <span className="flex items-center gap-1 font-mono text-[10px] text-accent">
                       <span className="w-2 h-2 rounded-full bg-accent animate-pulse-dot" />
-                      {waveRunning} running
+                      {waveRunning} {t('running', 'en curso')}
                     </span>
                   ) : null}
                   <span className="font-mono text-[10.5px] text-faint tabular-nums">
@@ -757,10 +1033,13 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
                   {wavePending && (
                     <button
                       onClick={() => runWave(num)}
-                      title="Run this wave's tasks in parallel"
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent/15 text-accent text-[11px] font-semibold hover:bg-accent/25 transition"
+                      title={t(
+                        "Runs this wave's ready tasks in parallel, then stops",
+                        'Ejecuta en paralelo las tareas listas de esta wave y se detiene'
+                      )}
+                      className="flex items-center gap-1 px-1.5 py-1 rounded-md text-faint text-[11px] hover:text-ink-100 transition"
                     >
-                      <Play size={10} /> Run wave
+                      <Play size={10} /> {t('Run wave', 'Ejecutar wave')}
                     </button>
                   )}
                 </div>
@@ -771,11 +1050,15 @@ export function TaskRunner({ meta, tasksMd, planMd, requirementsMd, onReload, on
                       task={t}
                       runnable={isTaskRunnable(t, doc.tasks)}
                       running={runningTaskIds.has(t.id)}
-                      agent={activeRuns.find((r) => r.taskId === t.id)?.agent ?? null}
+                      run={activeRuns.find((r) => r.taskId === t.id) ?? null}
+                      now={now}
+                      tool={tools[activeRuns.find((r) => r.taskId === t.id)?.requestId ?? ''] ?? null}
                       disabled={runningCount >= maxConcurrency && !runningTaskIds.has(t.id)}
                       refining={refiningTaskId === t.id}
                       refineFeedback={refineFeedback}
+                      error={runningTaskIds.has(t.id) ? null : (failedTasks.get(t.id) ?? null)}
                       onRun={() => runTask(t)}
+                      onStop={() => stopTask(t.id)}
                       onInspect={() => setInspectId(t.id)}
                       onRefineStart={() => startRefine(t)}
                       onRefineChange={setRefineFeedback}
@@ -805,11 +1088,15 @@ function TaskCard({
   task,
   runnable,
   running,
-  agent,
+  run,
+  now,
+  tool,
   disabled,
   refining,
   refineFeedback,
+  error,
   onRun,
+  onStop,
   onInspect,
   onRefineStart,
   onRefineChange,
@@ -819,33 +1106,96 @@ function TaskCard({
   task: ParsedTask;
   runnable: boolean;
   running: boolean;
-  agent: string | null;
+  /** the live run, while there is one — who is on it and since when */
+  run: ActiveRun | null;
+  now: number;
+  /** the last tool the run called, when one has been seen */
+  tool: string | null;
   disabled: boolean;
   refining: boolean;
   refineFeedback: string;
+  /** the last run's error, when it failed and nothing has succeeded since */
+  error: string | null;
   onRun: () => void;
+  onStop: () => void;
   onInspect: () => void;
   onRefineStart: () => void;
   onRefineChange: (v: string) => void;
   onRefineSubmit: () => void;
   onRefineCancel: () => void;
 }) {
-  const state = task.done ? 'done' : running ? 'running' : runnable ? 'ready' : 'locked';
+  const t = useT();
+  const agent = run?.agent ?? null;
+  const state = task.done
+    ? 'done'
+    : running
+      ? 'running'
+      : error
+        ? 'failed'
+        : runnable
+          ? 'ready'
+          : 'locked';
   return (
     <div
       onClick={onInspect}
-      title="Inspect task — agent, run details & transcript"
+      title={t('Open the task — agent, run details and transcript', 'Abrir la tarea — agent, detalles de la corrida y transcript')}
       className={cn(
         'group relative rounded-lg px-3 py-2 transition cursor-pointer font-mono',
-        state === 'running' ? 'bg-accent/[0.06]' : 'hover:bg-ink-50/[0.03]',
+        state === 'running'
+          ? 'bg-accent/[0.06]'
+          : state === 'failed'
+            ? 'bg-bad/[0.06] ring-1 ring-bad/25'
+            : 'hover:bg-ink-50/[0.03]',
         state === 'done' && 'opacity-60 hover:opacity-90'
       )}
     >
       {/* Kiro-style inline action line above the task text */}
       <div className="flex items-center gap-2 mb-1 text-[12px]">
         {state === 'running' ? (
-          <span className="flex items-center gap-1.5 text-accent">
-            <OctoMark animated className="w-4" /> Task in progress
+          <span className="flex items-center gap-2">
+            <span className="flex items-center gap-1.5 text-accent">
+              <OctoMark animated className="w-4" /> {t('Running', 'En curso')}
+              {run?.startedAt ? (
+                <span className="tabular-nums text-accent/80">· {elapsed(now - run.startedAt)}</span>
+              ) : null}
+            </span>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onStop();
+              }}
+              title={t(
+                'Stop this task only — the rest of the wave keeps running',
+                'Detiene solo esta tarea — el resto de la wave sigue corriendo'
+              )}
+              className="flex items-center gap-1 text-faint hover:text-bad transition"
+            >
+              <Square size={10} /> {t('Stop', 'Detener')}
+            </button>
+          </span>
+        ) : state === 'failed' && !refining ? (
+          <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-1.5 text-bad font-semibold">
+              <AlertTriangle size={12} /> {t('Failed', 'Falló')}
+            </span>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onRun();
+              }}
+              disabled={disabled || !runnable}
+              title={
+                !runnable
+                  ? t('Waits for a task that is not finished', 'Espera a una tarea que no terminó')
+                  : disabled
+                    ? t('Every parallel slot is busy — wait for a task to finish', 'Todos los lugares en paralelo están ocupados — esperá a que termine una tarea')
+                    : t('Run this task again', 'Volver a ejecutar esta tarea')
+              }
+              className="flex items-center gap-1 text-ink-100 hover:text-accent transition disabled:opacity-50"
+            >
+              <RotateCcw size={11} /> {t('Retry', 'Reintentar')}
+            </button>
+            <span className="text-faint">{t('Open the task for the full transcript', 'Abrí la tarea para ver el transcript completo')}</span>
           </span>
         ) : state === 'ready' && !refining ? (
           <button
@@ -855,7 +1205,9 @@ function TaskCard({
             }}
             disabled={disabled}
             title={
-              disabled ? 'At max concurrency — another task is running' : 'Execute this task with Claude'
+              disabled
+                ? t('Every parallel slot is busy — wait for a task to finish', 'Todos los lugares en paralelo están ocupados — esperá a que termine una tarea')
+                : t('Starts one Claude run for this task', 'Inicia una corrida de Claude para esta tarea')
             }
             className={cn(
               'flex items-center gap-1.5 transition',
@@ -867,7 +1219,7 @@ function TaskCard({
         ) : state === 'done' && !refining ? (
           <span className="flex items-center gap-2">
             <span className="flex items-center gap-1.5 text-ok">
-              <CheckCircle2 size={12} /> Completed
+              <CheckCircle2 size={12} /> {t('Completed', 'Completada')}
             </span>
             <button
               onClick={(e) => {
@@ -875,15 +1227,20 @@ function TaskCard({
                 onRefineStart();
               }}
               disabled={disabled}
-              title="The output isn't right? Give Claude targeted feedback to adjust this task's work."
+              title={t(
+                "The output isn't right? Give Claude targeted feedback to adjust this task's work.",
+                '¿El resultado no está bien? Dale a Claude feedback puntual para ajustar el trabajo de esta tarea.'
+              )}
               className="flex items-center gap-1 text-faint hover:text-ink-100 transition disabled:opacity-50"
             >
-              <Wand2 size={11} /> Refine
+              <Wand2 size={11} /> {t('Refine', 'Refinar')}
             </button>
           </span>
         ) : state === 'locked' ? (
           <span className="text-ink-600">
-            Blocked{task.dependencies.length > 0 ? ` by ${task.dependencies.join(', ')}` : ''}
+            {task.dependencies.length > 0
+              ? `${t('Waits for', 'Espera a')} ${task.dependencies.join(', ')}`
+              : t('Waits for the wave before it', 'Espera a la wave anterior')}
           </span>
         ) : null}
         <span className="ml-auto flex items-center gap-2 shrink-0">
@@ -911,25 +1268,32 @@ function TaskCard({
         <span className={cn('mr-1.5', state === 'running' ? 'text-accent' : 'text-accent-2/90')}>
           {task.id}:
         </span>
-        {task.description || '(no description)'}
+        {task.description || t('(no description)', '(sin descripción)')}
       </div>
 
-      {task.dependencies.length > 0 && !task.done && state !== 'locked' && (
-        <div className="mt-0.5 pl-8 text-[11px] italic text-accent-2/60">
-          _Depends on: {task.dependencies.join(', ')}_
+      {state === 'failed' && error && (
+        <div className="mt-1.5 rounded-md bg-bad/10 px-2 py-1.5 text-[11.5px] text-bad break-words">
+          {firstLine(error)}
         </div>
       )}
 
+      {task.dependencies.length > 0 && !task.done && state !== 'locked' && (
+        <div className="mt-0.5 pl-8 text-[11px] italic text-accent-2/60">
+          {t('Depends on', 'Depende de')}: {task.dependencies.join(', ')}
+        </div>
+      )}
+
+      {/* What the run is doing right now — a bare moving bar says only "busy". */}
       {state === 'running' && (
-        <div className="mt-2 h-[2px] rounded-full bg-elev overflow-hidden">
-          <div
-            className="h-full w-1/2 animate-flow"
-            style={{
-              background:
-                'linear-gradient(90deg, rgb(var(--accent)), rgb(var(--accent2)) 50%, rgb(var(--accent)))',
-              backgroundSize: '200% 100%',
-            }}
-          />
+        <div className="mt-1.5 pl-8 flex items-center gap-2 text-[11.5px] text-dim min-w-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse-dot shrink-0" />
+          <span className="truncate">
+            {tool ??
+              t(
+                'Working… the full transcript appears in the task once it finishes.',
+                'Trabajando… el transcript completo aparece en la tarea cuando termina.'
+              )}
+          </span>
         </div>
       )}
 
@@ -939,17 +1303,20 @@ function TaskCard({
           className="mt-2.5 rounded-lg bg-bg/60 p-2 space-y-2"
         >
           <div className="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-accent font-semibold">
-            <Wand2 size={11} /> REFINE {task.id}
+            <Wand2 size={11} /> {t('REFINE', 'REFINAR')} {task.id}
           </div>
           <textarea
             autoFocus
             value={refineFeedback}
             onChange={(e) => onRefineChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) onRefineSubmit();
+              if (e.key === 'Enter' && isMod(e.nativeEvent)) onRefineSubmit();
               if (e.key === 'Escape') onRefineCancel();
             }}
-            placeholder="What needs to change? e.g. 'use strict TypeScript types', 'add a test for the empty case'…"
+            placeholder={t(
+              "What needs to change? e.g. 'use strict TypeScript types', 'add a test for the empty case'…",
+              "¿Qué tiene que cambiar? ej. 'usá tipos estrictos de TypeScript', 'agregá un test para el caso vacío'…"
+            )}
             rows={3}
             className="w-full text-[12px] px-2 py-1.5 rounded-md bg-bg focus:ring-1 focus:ring-accent outline-none resize-y"
           />
@@ -958,19 +1325,48 @@ function TaskCard({
               onClick={onRefineCancel}
               className="text-[11px] px-2 py-1 rounded-md text-dim hover:bg-elev"
             >
-              <X size={11} className="inline -mt-0.5" /> Cancel
+              <X size={11} className="inline -mt-0.5" /> {t('Cancel', 'Cancelar')}
             </button>
             <button
               onClick={onRefineSubmit}
               disabled={!refineFeedback.trim()}
               className="text-[11px] flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent text-accent-fg hover:opacity-90 disabled:opacity-40 shadow-glow"
             >
-              <Wand2 size={11} /> Apply
+              <Wand2 size={11} /> {t('Apply', 'Aplicar')}
             </button>
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+function MoreItem({
+  icon,
+  label,
+  hint,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  hint: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      role="menuitem"
+      onClick={onClick}
+      disabled={disabled}
+      className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left text-ink-100 hover:bg-ink-50/[0.06] transition disabled:opacity-40 disabled:hover:bg-transparent"
+    >
+      <span className="mt-0.5 text-faint">{icon}</span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-[12.5px]">{label}</span>
+        <span className="block text-[11px] text-faint leading-snug mt-0.5">{hint}</span>
+      </span>
+    </button>
   );
 }
 
@@ -1073,3 +1469,8 @@ ${planMd || '(empty)'}
 ${tasksMd}`;
 }
 
+/** The first non-empty line of an error, capped — a card is not a transcript. */
+function firstLine(error: string): string {
+  const line = error.split('\n').find((l) => l.trim()) ?? error;
+  return line.length > 240 ? `${line.slice(0, 240)}…` : line;
+}

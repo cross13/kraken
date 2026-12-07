@@ -24,3 +24,4 @@ Before any run that can write — a task, a draft, an Assistant answer — Octo 
 - A git-ignored file such as `.env` is never in a checkpoint, so it is left alone and reported.
 - It needs a git repository and the local Claude CLI. Read-only runs, such as a code review, take no checkpoint.
 - It cannot be undone. To undo a single block instead, use **Revert hunk** in the file's diff.
+- It does not touch commits. If the run's changes were already committed from Changes, Ship or Repository, restoring puts the files back in the working tree and the commit stays in history.

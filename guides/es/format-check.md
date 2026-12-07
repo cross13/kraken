@@ -1,7 +1,7 @@
 ---
 id: format-check
-title: Leé el format check antes de aprobar
-summary: La tira arriba del gate lista lo que Octo no puede parsear del documento, lo separa en fixable y judgement, y no cuesta nada.
+title: Leé el chequeo de formato antes de aprobar
+summary: Una línea en la barra de aprobación cuenta lo que Octo no puede parsear del documento, la lista lo separa en arreglable y criterio, y no cuesta nada.
 track: howto
 order: 6
 area: specs
@@ -9,15 +9,17 @@ minutes: 2
 goto: spec:define
 ---
 
-Octo parsea los documentos del spec, no solo los muestra. Un id de tarea en negrita es una tarea que el runner nunca ve; un criterio sin `SHALL` nunca llega a la vista Review. El format check los atrapa mientras trabajás.
+Octo parsea los documentos del spec, no solo los muestra. Un id de tarea en negrita es una tarea que el runner nunca ve; un criterio sin `SHALL` nunca llega a la vista Review. El chequeo de formato detecta eso mientras trabajás.
 
-1. Abrí un documento del spec. Si algo está mal, aparece una tira justo arriba de la barra del gate: **N formatting issues Octo can't parse**. Si no hay tira, no hay nada que reportar.
-2. Hacé click para ver la lista. Cada hallazgo viene etiquetado:
-   - **fixable** — hay una sola respuesta correcta. Un criterio sin id `AC-n`, una historia sin `US-n`, una línea de tarea como `- [ ] **T1**: …`, un plan sin `## Tasks` o sin el título `## Critical Decisions`, una ruta de archivo en una tabla fuera de backticks, un plan que no cita ningún `AC-n`.
-   - **judgement** — lo tenés que decidir vos. Un criterio que no está en forma EARS, palabras no testeables como "fast" o "intuitive", una historia que nada testea, un criterio que no contesta ninguna historia, una tarea que depende de un id que ninguna tarea define.
-3. Apretá **Fix with Claude** para pasarle la lista a Claude como una revisión puntual. Los fixable van como instrucciones para aplicar en el lugar; los de judgement van también, marcados como que requieren criterio. El botón solo aparece si hay al menos un hallazgo fixable.
-4. O arreglalo vos en **Edit** (`⌘E`). La tira se actualiza mientras escribís.
+1. Abrí un documento del spec. Si algo está mal, el lado izquierdo de la barra de aprobación, abajo, dice **N problemas de formato** con un enlace **mostrar**. Si no hay nada ahí, no hay nada que informar.
+2. Tocá **mostrar** para abrir la lista arriba de la barra. Cada hallazgo lleva una etiqueta (pasá el mouse para ver qué significa):
+   - **arreglable** — hay exactamente una respuesta correcta. Un criterio sin id `AC-n`, una story sin `US-n`, una línea de tarea como `- [ ] **T1**: …`, un plan sin `## Tasks` o sin el encabezado `## Critical Decisions`, una ruta de archivo en una tabla fuera de backticks, un plan que no cita ningún `AC-n`.
+   - **criterio** — lo tenés que decidir vos. Un criterio que no está en forma EARS, palabras no verificables como "rápido" o "intuitivo", una story que nada prueba, un criterio que no responde a ninguna story, una tarea que depende de un id que ninguna tarea define.
+3. Abrí **Mejorar con Claude ▾** en la barra de herramientas y elegí **Arreglar formato (n)** para pasarle la lista a Claude como una revisión puntual. Lo arreglable va como instrucciones para aplicar en el lugar; lo de criterio también va, marcado como que necesita juicio. La entrada solo aparece cuando al menos un hallazgo es arreglable.
+4. O arreglalo vos en **Editar** (`⌘E`). La cuenta se actualiza mientras escribís.
+
+Los mensajes de cada hallazgo están en inglés en los dos idiomas: son el mismo texto que se le pasa a Claude.
 
 ## Por qué importa
 
-No cuesta nada. Cada hallazgo sale de los mismos parsers con los que el resto de la app lee tus documentos, calculado en la ventana — sin run, sin tokens, y no puede inventar una violación. Un solo hallazgo bloquea el gate: un plan sin una sección `## Tasks` usable, porque aprobarlo dejaría Build vacío.
+No cuesta nada. Cada hallazgo sale de los mismos parsers con los que el resto de la app lee tus documentos, calculado en la ventana — sin corrida, sin tokens, y no puede inventar una infracción. Un hallazgo bloquea el gate: un plan sin una sección `## Tasks` utilizable, porque aprobarlo dejaría Build vacío. La barra de aprobación muestra ese motivo en lugar de la línea de estado.

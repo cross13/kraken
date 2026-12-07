@@ -110,8 +110,8 @@ export const INTENTS: LearnIntent[] = [
     claude: {
       label: { en: 'Suggest 3 features for this repo', es: 'Sugerime 3 features para este repo' },
       prompt: {
-        en: 'Read this repository (README, the main source folders, any TODOs or open issues you can see) and suggest three small, concrete features that would make sense to build next. For each one, write a single paragraph I can paste into Octo’s Home composer as a spec brief: what the user sees, and what must stay true. Do not edit any files.',
-        es: 'Leé este repositorio (README, las carpetas principales, los TODOs o issues que veas) y sugerime tres features chicas y concretas que tenga sentido construir ahora. Para cada una, escribí un único párrafo que pueda pegar en el composer de Home de Octo como brief de un spec: qué ve el usuario y qué tiene que seguir siendo cierto. No edites ningún archivo.',
+        en: 'Read this repository (README, the main source folders, any TODOs or open issues you can see) and suggest three small, concrete features that would make sense to build next. For each one, write a single paragraph I can paste into Make a plan on Octo’s Home as a spec brief: what the user sees, and what must stay true. Do not edit any files.',
+        es: 'Leé este repositorio (README, las carpetas principales, los TODOs o issues que veas) y sugerime tres features chicas y concretas que tenga sentido construir ahora. Para cada una, escribí un único párrafo que pueda pegar en Hacer un plan, en el Home de Octo, como brief de un spec: qué ve el usuario y qué tiene que seguir siendo cierto. No edites ningún archivo.',
       },
     },
   },
@@ -407,7 +407,7 @@ un archivo por recurso. Validá el input con zod en el borde de la ruta.`,
     steps: [
       { guide: 'install-connect', action: go('library:settings'), label: { en: 'Open Settings', es: 'Abrir Settings' } },
       { guide: 'open-workspace', action: { kind: 'pick-workspace' }, label: { en: 'Open a folder', es: 'Abrir una carpeta' } },
-      { guide: 'quick-plan', action: { kind: 'composer' }, label: { en: 'Try Plan rápido', es: 'Probar Plan rápido' } },
+      { guide: 'quick-plan', action: { kind: 'composer' }, label: { en: 'Try Quick plan', es: 'Probar Plan rápido' } },
       { guide: 'zen-reading', action: go('spec:define'), label: { en: 'Open the spec', es: 'Abrir el spec' } },
     ],
     examples: [

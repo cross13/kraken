@@ -4,6 +4,7 @@ import { useWorkspace } from '../../stores/workspace';
 import { useUi } from '../../stores/ui';
 import { useGit } from '../../stores/git';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import { fixFindingPrompt, parseReview, SEVERITY_META } from '../../lib/codeReview';
 import { useChat } from '../../stores/chat';
 import type { FileDiff, ReviewFinding } from '../../../electron/shared/types';
@@ -111,6 +112,7 @@ function Code({ text, mark, cls }: { text: string; mark?: [number, number]; cls:
 }
 
 export function DiffEditor({ path }: { path: string }) {
+  const t = useT();
   const root = useWorkspace((s) => s.root);
   const openFile = useUi((s) => s.openFile);
   // The change list is the cheapest "the working tree moved" signal there is.
@@ -144,7 +146,7 @@ export function DiffEditor({ path }: { path: string }) {
     setRevertError(null);
     const res = await window.octo.git.revertHunk({ cwd: root, path, hunk: raw });
     setConfirming(null);
-    if (!res.ok) setRevertError(res.error ?? 'Could not revert this hunk.');
+    if (!res.ok) setRevertError(res.error ?? t('Could not revert this hunk.', 'No se pudo revertir este hunk.'));
     await refreshGit();
     // The file's line counts can come out the same; force the re-read.
     setTick((n) => n + 1);
@@ -246,10 +248,16 @@ export function DiffEditor({ path }: { path: string }) {
   };
 
   const body = () => {
-    if (!diff) return <Note>Reading the diff…</Note>;
-    if (!diff.ok) return <Note tone="bad">{diff.error ?? 'Could not read the diff.'}</Note>;
-    if (diff.binary) return <Note>Binary file — there is no text diff to show.</Note>;
-    if (blocks.length === 0) return <Note>No changes against HEAD.</Note>;
+    if (!diff) return <Note>{t('Reading the diff…', 'Leyendo el diff…')}</Note>;
+    if (!diff.ok)
+      return <Note tone="bad">{diff.error ?? t('Could not read the diff.', 'No se pudo leer el diff.')}</Note>;
+    if (diff.binary)
+      return (
+        <Note>
+          {t('Binary file — there is no text diff to show.', 'Archivo binario — no hay diff de texto para mostrar.')}
+        </Note>
+      );
+    if (blocks.length === 0) return <Note>{t('No changes against HEAD.', 'Sin cambios contra HEAD.')}</Note>;
 
     return (
       <div
@@ -267,24 +275,24 @@ export function DiffEditor({ path }: { path: string }) {
                   <span className="sticky right-2 flex items-center gap-1.5 pr-2 font-sans text-[11.5px]">
                     {confirming === b.raw ? (
                       <>
-                        <span className="text-ink-50">Put this hunk back to HEAD?</span>
+                        <span className="text-ink-50">{t('Put this hunk back to HEAD?', '¿Volver este hunk a HEAD?')}</span>
                         <button
                           onClick={() => void revert(b.raw)}
                           className="h-5 px-2 rounded bg-danger text-ink-950 font-semibold"
                         >
-                          Revert
+                          {t('Revert', 'Revertir')}
                         </button>
                         <button onClick={() => setConfirming(null)} className="h-5 px-2 rounded bg-elev text-ink-50">
-                          Cancel
+                          {t('Cancel', 'Cancelar')}
                         </button>
                       </>
                     ) : (
                       <button
                         onClick={() => setConfirming(b.raw)}
-                        title="Put this hunk back to what the last commit has"
+                        title={t('Put this hunk back to what the last commit has', 'Volver este hunk a lo que tiene el último commit')}
                         className="flex items-center gap-1 h-5 px-1.5 rounded text-faint hover:text-ink-50 hover:bg-elev"
                       >
-                        <Undo2 size={11} /> Revert hunk
+                        <Undo2 size={11} /> {t('Revert hunk', 'Revertir hunk')}
                       </button>
                     )}
                   </span>
@@ -330,7 +338,14 @@ export function DiffEditor({ path }: { path: string }) {
             </div>
           );
         })}
-        {diff.truncated && <Note>The diff was cut — this file changed more than can be shown here.</Note>}
+        {diff.truncated && (
+          <Note>
+            {t(
+              'The diff was cut — this file changed more than can be shown here.',
+              'El diff está cortado — este archivo cambió más de lo que se puede mostrar acá.'
+            )}
+          </Note>
+        )}
       </div>
     );
   };
@@ -349,35 +364,38 @@ export function DiffEditor({ path }: { path: string }) {
         {changes > 0 && (
           <>
             <span className="text-[12px] text-faint tabular-nums">
-              Change {Math.min(at + 1, changes)} of {changes}
+              {t(
+                `Change ${Math.min(at + 1, changes)} of ${changes}`,
+                `Cambio ${Math.min(at + 1, changes)} de ${changes}`
+              )}
             </span>
-            <IconBtn title="Previous change" onClick={() => go(-1)}>
+            <IconBtn title={t('Previous change', 'Cambio anterior')} onClick={() => go(-1)}>
               <ArrowUp size={13} />
             </IconBtn>
-            <IconBtn title="Next change" onClick={() => go(1)}>
+            <IconBtn title={t('Next change', 'Cambio siguiente')} onClick={() => go(1)}>
               <ArrowDown size={13} />
             </IconBtn>
           </>
         )}
-        <div role="group" aria-label="Diff layout" className="flex p-0.5 rounded-lg bg-elev">
+        <div role="group" aria-label={t('Diff layout', 'Disposición del diff')} className="flex p-0.5 rounded-lg bg-elev">
           {(['split', 'unified'] as Layout[]).map((l) => (
             <button
               key={l}
               aria-pressed={layout === l}
               onClick={() => pickLayout(l)}
               className={cn(
-                'h-6 px-2.5 rounded-md text-[12px] capitalize transition',
+                'h-6 px-2.5 rounded-md text-[12px] transition',
                 layout === l ? 'bg-ink-950 text-ink-50 font-semibold ring-1 ring-ink-700' : 'text-dim hover:text-ink-50'
               )}
             >
-              {l}
+              {l === 'split' ? t('Split', 'Dividido') : t('Unified', 'Unificado')}
             </button>
           ))}
         </div>
-        <IconBtn title="Wrap lines" active={wrap} onClick={() => setWrap((w) => !w)}>
+        <IconBtn title={t('Wrap lines', 'Ajustar líneas')} active={wrap} onClick={() => setWrap((w) => !w)}>
           <WrapText size={13} />
         </IconBtn>
-        <IconBtn title="Re-read from git" onClick={() => void refreshGit()}>
+        <IconBtn title={t('Re-read from git', 'Volver a leer de git')} onClick={() => void refreshGit()}>
           <RefreshCw size={13} />
         </IconBtn>
         {root && diff?.status !== 'D' && (
@@ -385,7 +403,7 @@ export function DiffEditor({ path }: { path: string }) {
             onClick={() => openFile(`${root}/${path}`)}
             className="flex items-center gap-1.5 h-7 px-2 rounded-lg text-[12px] text-dim hover:text-ink-50 hover:bg-elev"
           >
-            <FileCode2 size={13} /> Open file
+            <FileCode2 size={13} /> {t('Open file', 'Abrir archivo')}
           </button>
         )}
       </div>
@@ -398,7 +416,7 @@ export function DiffEditor({ path }: { path: string }) {
             AI
           </span>
           <span className="flex-1 min-w-0 truncate">
-            Last written by{' '}
+            {t('Last written by', 'Escrito por última vez por')}{' '}
             <span className="font-mono text-ink-50">
               {[author.task_id, author.agent ? `@${author.agent}` : (author.kind ?? author.source)]
                 .filter(Boolean)
@@ -407,7 +425,7 @@ export function DiffEditor({ path }: { path: string }) {
             {author.spec_id && (
               <>
                 {' '}
-                in <span className="font-mono text-ink-50">{author.spec_id}</span>
+                {t('in', 'en')} <span className="font-mono text-ink-50">{author.spec_id}</span>
               </>
             )}
           </span>
@@ -416,14 +434,14 @@ export function DiffEditor({ path }: { path: string }) {
               onClick={() => openSpec(author.spec_id!, 'build')}
               className="h-6 px-2 rounded-md bg-elev text-ink-50 hover:opacity-80"
             >
-              Open spec
+              {t('Open spec', 'Abrir spec')}
             </button>
           )}
           <button
             onClick={() => openOverlay({ kind: 'run', runId: author.run_id })}
             className="h-6 px-2 rounded-md bg-elev text-ink-50 hover:opacity-80"
           >
-            View run
+            {t('View run', 'Ver run')}
           </button>
         </div>
       )}
@@ -445,7 +463,7 @@ export function DiffEditor({ path }: { path: string }) {
       {layout === 'split' && diff?.ok && blocks.length > 0 && (
         <div className="grid grid-cols-2 border-b border-ink-800/60 text-[11.5px] text-faint shrink-0">
           <div className="px-4 py-1 border-r border-ink-800/60">HEAD</div>
-          <div className="px-4 py-1">Working tree</div>
+          <div className="px-4 py-1">{t('Working tree', 'Árbol de trabajo')}</div>
         </div>
       )}
 
@@ -461,6 +479,7 @@ export function DiffEditor({ path }: { path: string }) {
  * review of the branch (`review.md`), which may predate the code beside it.
  */
 function Finding({ finding }: { finding: ReviewFinding }) {
+  const t = useT();
   const sev = SEVERITY_META[finding.severity];
   const setPendingPrompt = useChat((s) => s.setPendingPrompt);
   const setAssistantOpen = useUi((s) => s.setAssistantOpen);
@@ -477,18 +496,18 @@ function Finding({ finding }: { finding: ReviewFinding }) {
         <div className="flex items-center gap-2 flex-wrap">
           <span className={cn('px-1.5 py-px rounded text-[10.5px] font-semibold', sev.cls)}>{sev.label}</span>
           <span className="font-semibold text-ink-50">{finding.title}</span>
-          {finding.line && <span className="font-mono text-[11px] text-faint">line {finding.line}</span>}
-          <span className="text-[11px] text-faint">from the last code review</span>
+          {finding.line && <span className="font-mono text-[11px] text-faint">{t(`line ${finding.line}`, `línea ${finding.line}`)}</span>}
+          <span className="text-[11px] text-faint">{t('from the last code review', 'del último code review')}</span>
         </div>
         <p className="mt-0.5 text-ink-200">{finding.detail}</p>
-        {finding.suggestion && <p className="mt-0.5 text-dim">Suggestion: {finding.suggestion}</p>}
+        {finding.suggestion && <p className="mt-0.5 text-dim">{t('Suggestion:', 'Sugerencia:')} {finding.suggestion}</p>}
       </div>
       <button
         onClick={fix}
-        title="Send this finding to the Assistant to fix"
+        title={t('Send this finding to the Assistant to fix', 'Mandarle este hallazgo al Assistant para que lo arregle')}
         className="shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-agent text-agent-fg text-[12px] font-semibold hover:opacity-90"
       >
-        <Wand2 size={12} /> Fix with Claude
+        <Wand2 size={12} /> {t('Fix with Claude', 'Arreglar con Claude')}
       </button>
     </div>
   );

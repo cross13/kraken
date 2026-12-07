@@ -1,4 +1,5 @@
 import type { AgentMeta, SkillMeta } from '../../electron/shared/types';
+import { tr } from './i18n';
 
 /**
  * Resolution of an agent/skill name against the *installed* library — the
@@ -42,7 +43,7 @@ export function resolveSkill(
 
 /** Short, human label for where a resolved file lives. */
 export function scopeLabel(scope?: 'workspace' | 'global'): string {
-  if (scope === 'workspace') return 'root';
+  if (scope === 'workspace') return tr('project', 'proyecto');
   if (scope === 'global') return 'global';
-  return 'not installed';
+  return tr('not installed', 'no instalado');
 }

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Palette, Check, Plus, Trash2, Hash, WrapText, Search, Lock, Download } from 'lucide-react';
 import { useSyntax } from '../../stores/syntax';
+import { useTheme, THEME_ORDER, THEME_LABEL, THEME_SWATCH, type Theme } from '../../stores/theme';
+import { useT } from '../../lib/i18n';
 import {
   BUILTIN_THEMES,
   THEME_SLOTS,
@@ -14,27 +16,9 @@ import {
   highlight,
 } from '../../lib/prism';
 import { cn } from '../../lib/cn';
+import { ConfirmButton } from '../ConfirmButton';
 import { ModuleHeader, ModuleSection, Explainer, Callout } from '../ModuleShell';
 import { LibDialogShell, LibField } from './AgentsStudio';
-
-const EXPLAINER = [
-  {
-    heading: 'What this controls',
-    body: 'How code files render in the Explorer\'s file viewer — the color theme and which language grammars are available for highlighting.',
-  },
-  {
-    heading: 'Color themes',
-    body: 'Pick a built-in scheme or install your own by defining the ten token colors. Themes are scoped to the file viewer, so they never disturb spec/markdown rendering.',
-  },
-  {
-    heading: 'Installing languages',
-    body: 'Core languages are always on. Extra grammars (Java, C#, PHP, Kotlin…) load on demand when installed — kept out of the initial bundle until you need them.',
-  },
-  {
-    heading: 'Just-in-time install',
-    body: 'Opening a file whose language isn\'t installed shows a one-click Install prompt right in the viewer, so you add exactly what you need.',
-  },
-];
 
 const SAMPLE = `// fits the best agent to each task
 function route(task: Task): Agent {
@@ -44,7 +28,14 @@ function route(task: Task): Agent {
 
 const SAMPLE_HTML = highlight(SAMPLE, 'typescript');
 
+/**
+ * Library › Appearance — the app's palette first (it re-skins everything), then
+ * the colours of code in the file viewer, which are a separate choice.
+ */
 export function SyntaxStudio() {
+  const t = useT();
+  const appTheme = useTheme((s) => s.theme);
+  const setAppTheme = useTheme((s) => s.setTheme);
   const config = useSyntax((s) => s.config);
   const setTheme = useSyntax((s) => s.setTheme);
   const removeTheme = useSyntax((s) => s.removeTheme);
@@ -64,43 +55,100 @@ export function SyntaxStudio() {
       : INSTALLABLE_LANGUAGES;
   }, [langQuery]);
 
+  const explainer = [
+    {
+      heading: t('Code themes', 'Temas de código'),
+      body: t(
+        'Pick a built-in scheme, or add your own by choosing its ten colours.',
+        'Elegí un esquema incluido, o sumá el tuyo eligiendo sus diez colores.'
+      ),
+    },
+    {
+      heading: t('Languages', 'Lenguajes'),
+      body: t(
+        'The common ones are always on. The extras (Java, C#, PHP, Kotlin…) are added here, or with one click from a file tab the first time you open such a file.',
+        'Los comunes están siempre. Los extra (Java, C#, PHP, Kotlin…) se suman acá, o con un clic desde una pestaña de archivo la primera vez que abrís uno.'
+      ),
+    },
+  ];
+
   return (
     <div className="h-full flex flex-col bg-ink-950">
       <ModuleHeader
         icon={<Palette size={18} />}
-        title="Syntax"
-        subtitle={`${installedCount} languages available · file-viewer highlighting`}
+        title={t('Appearance', 'Apariencia')}
+        subtitle={t(
+          `${THEME_LABEL[appTheme]} · app theme and code colours`,
+          `${THEME_LABEL[appTheme]} · tema de la app y colores de código`
+        )}
       />
       <div className="flex-1 overflow-y-auto">
         <div className="k-wide py-6">
-          <Explainer points={EXPLAINER} />
+          <ModuleSection
+            title={t('App theme', 'Tema de la app')}
+            desc={t(
+              'The colours of the whole app. Applies at once and is remembered.',
+              'Los colores de toda la app. Se aplica al instante y queda guardado.'
+            )}
+          >
+            <div className="k-cards" role="radiogroup" aria-label={t('App theme', 'Tema de la app')}>
+              {THEME_ORDER.map((id) => (
+                <AppThemeCard
+                  key={id}
+                  id={id}
+                  active={appTheme === id}
+                  onSelect={() => setAppTheme(id)}
+                />
+              ))}
+            </div>
+          </ModuleSection>
+
+          <h2 className="font-display text-[16px] font-bold text-ink-50 mt-9 mb-1">
+            {t('Code syntax', 'Sintaxis del código')}
+          </h2>
+          <p className="text-[12px] text-dim mb-4 leading-relaxed">
+            {t(
+              'How code looks in file tabs — its own colour theme and the languages that get highlighted. It does not change how specs and markdown look.',
+              'Cómo se ve el código en las pestañas de archivo — su propio tema de colores y los lenguajes que se resaltan. No cambia cómo se ven los specs ni el markdown.'
+            )}
+          </p>
+          <Explainer points={explainer} />
 
           {/* live preview */}
-          <ModuleSection title="Preview" desc="The active theme, exactly as the file viewer renders it.">
+          <ModuleSection
+            title={t('Preview', 'Vista previa')}
+            desc={t(
+              'The active code theme, exactly as a file tab shows it.',
+              'El tema de código activo, tal como lo muestra una pestaña de archivo.'
+            )}
+          >
             <ThemePreview theme={activeTheme()} lineNumbers={config.lineNumbers} wrap={config.wrap} large />
           </ModuleSection>
 
           {/* themes */}
           <ModuleSection
-            title="Color themes"
-            desc="Click to activate. Install a custom theme to define your own colors."
+            title={t('Code themes', 'Temas de código')}
+            desc={t(
+              'Click one to use it. Add a custom theme to choose your own colours.',
+              'Hacé clic en uno para usarlo. Sumá un tema propio para elegir tus colores.'
+            )}
             actions={
               <button
                 onClick={() => setInstalling(true)}
-                className="flex items-center gap-1.5 text-[12px] font-medium px-3 h-8 rounded-lg bg-accent text-accent-fg hover:opacity-90"
+                className="flex items-center gap-1.5 text-[12px] px-3 h-8 rounded-lg bg-elev text-dim hover:text-ink-50"
               >
-                <Plus size={13} /> Install custom
+                <Plus size={13} /> {t('Add a custom theme', 'Sumar un tema propio')}
               </button>
             }
           >
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {BUILTIN_THEMES.map((t) => (
+              {BUILTIN_THEMES.map((b) => (
                 <ThemeCard
-                  key={t.id}
-                  label={t.label}
-                  theme={t.theme}
-                  active={config.theme === t.id}
-                  onSelect={() => setTheme(t.id)}
+                  key={b.id}
+                  label={b.label}
+                  theme={b.theme}
+                  active={config.theme === b.id}
+                  onSelect={() => setTheme(b.id)}
                 />
               ))}
               {customEntries.map(([name, theme]) => (
@@ -118,19 +166,28 @@ export function SyntaxStudio() {
           </ModuleSection>
 
           {/* preferences */}
-          <ModuleSection title="Preferences" desc="Rendering options for the file viewer.">
+          <ModuleSection
+            title={t('Preferences', 'Preferencias')}
+            desc={t('How a file tab lays code out.', 'Cómo dispone el código una pestaña de archivo.')}
+          >
             <div className="space-y-1.5">
               <PrefToggle
                 icon={<Hash size={14} />}
-                label="Line numbers"
-                hint="Show a line-number gutter (hidden while wrapping)."
+                label={t('Line numbers', 'Números de línea')}
+                hint={t(
+                  'Show line numbers beside the code (hidden while long lines wrap).',
+                  'Mostrar los números de línea al lado del código (ocultos mientras se ajustan las líneas largas).'
+                )}
                 value={config.lineNumbers}
                 onChange={setLineNumbers}
               />
               <PrefToggle
                 icon={<WrapText size={14} />}
-                label="Wrap long lines"
-                hint="Soft-wrap instead of horizontal scroll."
+                label={t('Wrap long lines', 'Ajustar líneas largas')}
+                hint={t(
+                  'Continue a long line on the next row instead of scrolling sideways.',
+                  'Seguir una línea larga en la fila siguiente en vez de desplazar hacia el costado.'
+                )}
                 value={config.wrap}
                 onChange={setWrap}
               />
@@ -139,15 +196,19 @@ export function SyntaxStudio() {
 
           {/* languages */}
           <ModuleSection
-            title="Languages"
-            desc="Core grammars are always available. Install extras — they load on demand."
+            title={t('Languages', 'Lenguajes')}
+            desc={t(
+              'The common languages are always highlighted. Add the extras you use.',
+              'Los lenguajes comunes siempre se resaltan. Sumá los extra que uses.'
+            )}
           >
             <div className="flex items-center gap-2 px-2.5 h-8 rounded-lg bg-elev mb-3 max-w-xs">
               <Search size={13} className="text-faint" />
               <input
                 value={langQuery}
                 onChange={(e) => setLangQuery(e.target.value)}
-                placeholder="Search languages…"
+                placeholder={t('Search languages…', 'Buscar lenguajes…')}
+                aria-label={t('Search languages', 'Buscar lenguajes')}
                 className="flex-1 bg-transparent text-[12.5px] text-ink-50 outline-none placeholder:text-faint"
               />
             </div>
@@ -155,7 +216,7 @@ export function SyntaxStudio() {
             {!langQuery && (
               <>
                 <div className="font-mono text-[9.5px] tracking-[0.16em] text-ink-600 mb-1.5 uppercase">
-                  Core · always on
+                  {t('Always on', 'Siempre activos')}
                 </div>
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   {CORE_LANGUAGES.map((l) => (
@@ -171,7 +232,7 @@ export function SyntaxStudio() {
             )}
 
             <div className="font-mono text-[9.5px] tracking-[0.16em] text-ink-600 mb-1.5 uppercase">
-              Installable · {config.languages.length} installed
+              {t(`Extras · ${config.languages.length} added`, `Extra · ${config.languages.length} sumados`)}
             </div>
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
               {filteredLangs.map((l) => (
@@ -180,8 +241,10 @@ export function SyntaxStudio() {
             </div>
             {config.languages.length > 0 && (
               <Callout>
-                Installed grammars load the first time you open a matching file. Uninstalling just
-                stops auto-highlighting — nothing is downloaded or deleted.
+                {t(
+                  'An added language starts working the first time you open a file in it. Removing one only stops the highlighting — nothing is downloaded or deleted.',
+                  'Un lenguaje sumado empieza a funcionar la primera vez que abrís un archivo de ese tipo. Sacarlo solo detiene el resaltado — no se descarga ni se borra nada.'
+                )}
               </Callout>
             )}
           </ModuleSection>
@@ -240,37 +303,81 @@ function ThemeCard({
   onSelect: () => void;
   onRemove?: () => void;
 }) {
+  const t = useT();
   return (
     <div
       className={cn(
-        'rounded-xl p-2.5 cursor-pointer transition ring-1',
+        'relative rounded-xl transition ring-1',
         active ? 'ring-accent/60 bg-accent/[0.06]' : 'ring-ink-800/50 hover:ring-ink-700'
       )}
-      onClick={onSelect}
     >
-      <div className="flex items-center gap-1.5 mb-2">
-        <span className="text-[12px] font-medium text-ink-100 flex-1 truncate">{label}</span>
-        {custom && (
-          <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-ink-700/60 text-ink-300 uppercase">
-            custom
+      <button onClick={onSelect} aria-pressed={active} className="block w-full p-2.5 text-left">
+        <span className="flex items-center gap-1.5 mb-2 pr-5">
+          <span className="text-[12px] font-medium text-ink-100 flex-1 truncate">{label}</span>
+          {custom && (
+            <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-ink-700/60 text-ink-300 uppercase">
+              {t('yours', 'tuyo')}
+            </span>
+          )}
+          {active && <Check size={13} className="text-accent" />}
+        </span>
+        <ThemePreview theme={theme} lineNumbers={false} />
+      </button>
+      {custom && onRemove && (
+        <span className="absolute top-2 right-2">
+          <ConfirmButton
+            onConfirm={onRemove}
+            detail={t(`Remove the theme "${label}"?`, `¿Sacar el tema "${label}"?`)}
+            confirmLabel={t('Yes, remove', 'Sí, sacar')}
+            className="text-faint hover:text-bad"
+            title={t('Remove theme', 'Sacar tema')}
+            stack
+          >
+            <Trash2 size={12} aria-label={t('Remove theme', 'Sacar tema')} />
+          </ConfirmButton>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** One of the six app palettes, drawn from a few of its own colours. */
+function AppThemeCard({ id, active, onSelect }: { id: Theme; active: boolean; onSelect: () => void }) {
+  const t = useT();
+  const sw = THEME_SWATCH[id];
+  return (
+    <button
+      role="radio"
+      aria-checked={active}
+      onClick={onSelect}
+      className={cn(
+        'rounded-xl p-2.5 text-left transition ring-1',
+        active ? 'ring-accent/60 bg-accent/[0.06]' : 'ring-ink-800/50 hover:ring-ink-700'
+      )}
+    >
+      <span
+        aria-hidden
+        className="block rounded-lg p-2 mb-2 ring-1 ring-ink-800/40"
+        style={{ background: sw.frame }}
+      >
+        <span className="block rounded-md p-2.5" style={{ background: sw.panel }}>
+          <span className="block h-1.5 w-2/3 rounded-full mb-1.5" style={{ background: sw.ink }} />
+          <span className="block h-1.5 w-1/2 rounded-full mb-2.5 opacity-40" style={{ background: sw.ink }} />
+          <span className="flex items-center gap-1.5">
+            <span className="block h-3 w-9 rounded" style={{ background: sw.accent }} />
+            <span className="block h-3 w-3 rounded-full" style={{ background: sw.mark }} />
+          </span>
+        </span>
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="text-[12.5px] font-medium text-ink-100 flex-1 truncate">{THEME_LABEL[id]}</span>
+        {active && (
+          <span className="flex items-center gap-1 text-[11px] text-accent">
+            <Check size={13} /> {t('In use', 'En uso')}
           </span>
         )}
-        {active && <Check size={13} className="text-accent" />}
-        {custom && onRemove && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove();
-            }}
-            className="text-faint hover:text-bad"
-            title="Remove theme"
-          >
-            <Trash2 size={12} />
-          </button>
-        )}
-      </div>
-      <ThemePreview theme={theme} lineNumbers={false} />
-    </div>
+      </span>
+    </button>
   );
 }
 
@@ -278,6 +385,7 @@ function LanguageRow({ id, label }: { id: string; label: string }) {
   const installed = useSyntax((s) => s.config.languages.includes(id));
   const installLanguage = useSyntax((s) => s.installLanguage);
   const removeLanguage = useSyntax((s) => s.removeLanguage);
+  const t = useT();
 
   const toggle = () => {
     if (installed) {
@@ -291,6 +399,7 @@ function LanguageRow({ id, label }: { id: string; label: string }) {
   return (
     <button
       onClick={toggle}
+      aria-pressed={installed}
       className={cn(
         'flex items-center gap-2 px-3 py-2 rounded-lg text-left transition',
         installed ? 'bg-good/[0.08] ring-1 ring-good/25' : 'bg-elev/50 hover:bg-elev'
@@ -305,7 +414,7 @@ function LanguageRow({ id, label }: { id: string; label: string }) {
         {installed ? <Check size={12} /> : <Download size={12} />}
       </span>
       <span className="text-[12.5px] text-ink-100 flex-1 truncate">{label}</span>
-      <span className="text-[10px] text-faint">{installed ? 'installed' : 'install'}</span>
+      <span className="text-[10px] text-faint">{installed ? t('added', 'sumado') : t('add', 'sumar')}</span>
     </button>
   );
 }
@@ -326,6 +435,8 @@ function PrefToggle({
   return (
     <button
       onClick={() => onChange(!value)}
+      role="switch"
+      aria-checked={value}
       className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-elev/40 text-left"
     >
       <span className="text-dim shrink-0">{icon}</span>
@@ -345,6 +456,7 @@ function InstallThemeDialog({ base, onClose }: { base: SyntaxTheme; onClose: () 
   const existing = useSyntax((s) => s.config.customThemes);
   const [name, setName] = useState('');
   const [draft, setDraft] = useState<SyntaxTheme>({ ...base });
+  const t = useT();
 
   const taken = name.trim().length > 0 && !!existing[name.trim()];
   const patch = (k: keyof SyntaxTheme, v: string) => setDraft((d) => ({ ...d, [k]: v }));
@@ -357,20 +469,27 @@ function InstallThemeDialog({ base, onClose }: { base: SyntaxTheme; onClose: () 
   };
 
   return (
-    <LibDialogShell title="Install custom theme" onClose={onClose}>
+    <LibDialogShell title={t('Add a custom theme', 'Sumar un tema propio')} onClose={onClose}>
       <p className="text-[12px] text-dim mb-4">
-        Define the ten token colors. Starts from the current theme so you can tweak a few and save.
+        {t(
+          'Choose the ten colours. It starts from the current theme, so you can change a few and save.',
+          'Elegí los diez colores. Arranca del tema actual, así que podés cambiar algunos y guardar.'
+        )}
       </p>
-      <LibField label="Theme name">
+      <LibField label={t('Theme name', 'Nombre del tema')}>
         <input
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. My Midnight"
+          placeholder={t('e.g. My Midnight', 'ej. Mi Medianoche')}
           className="lib-input"
         />
       </LibField>
-      {taken && <p className="text-[11px] text-bad -mt-2 mb-3">a theme with that name exists</p>}
+      {taken && (
+        <p className="text-[11px] text-bad -mt-2 mb-3">
+          {t('A theme with that name exists.', 'Ya existe un tema con ese nombre.')}
+        </p>
+      )}
 
       <div className="mb-4">
         <ThemePreview theme={draft} lineNumbers />
@@ -385,12 +504,14 @@ function InstallThemeDialog({ base, onClose }: { base: SyntaxTheme; onClose: () 
               onChange={(e) => patch(slot.key, e.target.value)}
               className="w-7 h-7 rounded bg-transparent border border-ink-700 shrink-0 cursor-pointer"
               title={slot.label}
+              aria-label={slot.label}
             />
             <div className="min-w-0 flex-1">
               <div className="text-[11px] text-dim">{slot.label}</div>
               <input
                 value={draft[slot.key]}
                 onChange={(e) => patch(slot.key, e.target.value)}
+                aria-label={slot.label}
                 className="w-full bg-transparent text-[11px] font-mono text-ink-200 outline-none"
               />
             </div>
@@ -400,14 +521,14 @@ function InstallThemeDialog({ base, onClose }: { base: SyntaxTheme; onClose: () 
 
       <div className="flex justify-end gap-2">
         <button onClick={onClose} className="text-[12px] px-3 h-8 rounded-lg text-dim hover:text-ink-50">
-          Cancel
+          {t('Cancel', 'Cancelar')}
         </button>
         <button
           onClick={install}
           disabled={!name.trim() || taken}
           className="text-[12px] font-semibold px-4 h-8 rounded-lg bg-accent text-accent-fg disabled:opacity-40"
         >
-          Install theme
+          {t('Save theme', 'Guardar tema')}
         </button>
       </div>
     </LibDialogShell>

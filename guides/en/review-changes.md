@@ -19,7 +19,7 @@ After a build run, the question is always the same: what did it actually touch? 
 6. The strip under the toolbar names the run that last wrote the file, with **Open spec** and **View run**. **Open file** shows the whole file.
 7. If the branch has a code review, its findings for this file appear in the diff, under the line each one is about. They come from the last review, so they can be older than the code beside them. **Fix with Claude** on a finding sends that one finding to the Assistant, which opens beside the diff; it starts a run straight away, and Claude is told to say so if the finding is wrong rather than change anything.
 8. To undo one block of changes, press **Revert hunk** on its grey header row, then **Revert**. Only that block goes back to the last commit; the rest of the file stays. This cannot be undone.
-9. To commit, tick the files you want — the checkbox stages them — write a message, and press **Commit**. With nothing ticked it commits everything. The commit is local; push and open the pull request from the spec's **Ship** panel or the repository panel.
+9. To commit, tick the files you want — the checkbox stages them — and write a message. The line under the message says what will go in: the staged files, or all changed files when nothing is ticked. **Push after commit** decides whether the commit is also pushed, and the button says which will happen: **Commit** or **Commit and push**. ⌘⏎ commits. The same commit box is in the spec's **Ship** and in **Repository**; the pull request is opened from either of those.
 
 ## Tip
 

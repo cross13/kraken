@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { setRouterConfig, type RouterConfig } from '../lib/agentRouter';
+import { tr } from '../lib/i18n';
 
-// User-tunable configuration for the Agents / Skills / Orchestration modules.
+// User-tunable configuration for Library › Agents / Skills / Routing.
 // Purely renderer-side and persisted to localStorage (same pattern as
 // `models.ts`). The routing-relevant subset is pushed into the agent router via
 // `setRouterConfig`, so every run (chat, task, hook) picks it up automatically
@@ -18,15 +19,62 @@ export type RoutableAction =
   | 'audit'
   | 'review';
 
+// `label` / `hint` are getters so they are read at render time and follow the
+// interface language; the array keeps the shape every caller already uses.
+const action = (key: RoutableAction, label: [string, string], hint: [string, string]) => ({
+  key,
+  get label() {
+    return tr(label[0], label[1]);
+  },
+  get hint() {
+    return tr(hint[0], hint[1]);
+  },
+});
+
 export const ROUTABLE_ACTIONS: { key: RoutableAction; label: string; hint: string }[] = [
-  { key: 'requirements', label: 'Requirements', hint: 'Draft & refine feature requirements' },
-  { key: 'bugfix', label: 'Bug analysis', hint: 'Analyze & triage a bug report' },
-  { key: 'plan', label: 'Plan', hint: 'Draft the technical plan and its task waves' },
-  { key: 'task-execute', label: 'Task execution', hint: 'Run a task — the parallel workhorse' },
-  { key: 'task-refine', label: 'Task refine', hint: 'Adjust a completed task from feedback' },
-  { key: 'polish', label: 'Polish', hint: 'Final review pass when all tasks are done' },
-  { key: 'audit', label: 'Audit', hint: 'spec-doctor drift check (read-only)' },
-  { key: 'review', label: 'Code review', hint: 'Review a branch or pull request diff (read-only)' },
+  action(
+    'requirements',
+    ['Requirements', 'Requirements'],
+    ['Draft and refine a feature\'s requirements', 'Redactar y ajustar los requirements de una feature']
+  ),
+  action(
+    'bugfix',
+    ['Bug analysis', 'Análisis de bug'],
+    ['Analyse a bug report', 'Analizar un reporte de bug']
+  ),
+  action(
+    'plan',
+    ['Plan', 'Plan'],
+    ['Draft the technical plan and its tasks', 'Redactar el plan técnico y sus tareas']
+  ),
+  action(
+    'task-execute',
+    ['Running a task', 'Ejecutar una tarea'],
+    ['Do the work of one task', 'Hacer el trabajo de una tarea']
+  ),
+  action(
+    'task-refine',
+    ['Adjusting a task', 'Ajustar una tarea'],
+    ['Change a finished task from your feedback', 'Cambiar una tarea terminada según tu feedback']
+  ),
+  action(
+    'polish',
+    ['Polish', 'Pulido'],
+    ['Final pass when every task is done', 'Pasada final cuando todas las tareas terminaron']
+  ),
+  action(
+    'audit',
+    ['Audit', 'Auditoría'],
+    [
+      'Check that the spec and the code still agree (reads only)',
+      'Revisar que el spec y el código sigan coincidiendo (solo lectura)',
+    ]
+  ),
+  action(
+    'review',
+    ['Code review', 'Code review'],
+    ['Review a branch or PR diff (reads only)', 'Revisar el diff de una branch o PR (solo lectura)']
+  ),
 ];
 
 export interface ModuleConfig extends RouterConfig {

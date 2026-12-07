@@ -1,7 +1,7 @@
 ---
 id: run-and-ship
 title: Corré las tareas y hacé ship
-summary: Corré las tareas del plan wave por wave, o todas juntas con autopilot, y después commiteá y abrí un PR desde Ship.
+summary: Corré las tareas del plan con Run all, o wave por wave, y después commiteá y abrí un PR desde el paso Ship.
 track: start
 order: 5
 area: build
@@ -11,13 +11,13 @@ goto: spec:build
 
 Convertís `tasks.md` en código, y después lo commiteás y abrís un pull request sin salir del spec.
 
-1. Abrí la etapa Build en **Task list**. Las tareas están agrupadas en waves; el encabezado muestra cuántas van hechas y en qué wave estás. **tasks.md**, al lado, es la misma lista como documento editable.
-2. Corré una tarea con **Start task** en su tarjeta, una wave entera con **Run wave**, o la próxima tarea que se pueda correr con **Run next**. Todas las tareas de una wave corren al mismo tiempo, cada una como su propio run de Claude, hasta el número de **parallel** del encabezado (de 1 a 8).
-3. O tocá **Run all**. El autopilot corre todas las waves que quedan en orden y espera a los hooks bloqueantes entre wave y wave; el hook de code review que viene incluido es uno. **Unblock** cancela un hook que te está frenando, **Stop autopilot** para todo.
-4. Cuando termina la última tarea, el spec pasa solo a `done` y se abre la pestaña **Ship**. La primera vez que llegás escribe un resumen del trabajo en `summary.md`; **Regenerate** lo vuelve a escribir.
-5. Si estás en `main` o `master`, tocá primero **Create branch …**. Después **Commit all** agrega todo y commitea con un mensaje sacado del resumen. Si hay un remote `origin`, el botón dice **Commit all & push**.
-6. Con `origin` y el GitHub CLI logueado, la sección de pull request arma un título y un cuerpo a partir de la rama. Editalos y tocá **Create pull request**. Octo usa tu `gh` local, así que el PR sale a nombre de quien esté logueado con `gh auth login`, y la app no guarda ningún token de GitHub.
+1. Abrí el paso **Build**. Las tareas están agrupadas en waves — una wave es un grupo de tareas que pueden correr en paralelo, y las waves corren en orden. El encabezado muestra cuántas tareas están hechas y en qué wave estás. El selector de su izquierda, **Tareas | Editar tasks.md**, muestra la misma lista como un archivo que podés editar a mano.
+2. Tocá **Run all**, el único botón lleno. Corre todas las waves que faltan en orden y espera a los hooks bloqueantes entre waves; el hook de code review incluido es uno. **Unblock** cancela un hook que te está frenando, **Detener Run all** frena todo. El trabajo **Ejecutar un plan** de Home hace los dos pasos juntos: lista los specs cuyo plan ya aprobaste con sus tareas hechas/total y sus waves, te deja elegir **Agentes a la vez**, y **Ejecutar …** abre Build con Run all ya arrancado.
+3. O andá paso a paso: **Start task** en una tarjeta corre esa tarea, **Ejecutar wave** en el encabezado de una wave corre sus tareas listas, y **Más ▾ › Ejecutar la próxima tarea** corre solo la primera que está lista. **Más ▾** también tiene **Mejorar tareas con Claude** y **Agents en paralelo** (de 1 a 8) — cuántas tareas de una wave corren a la vez, cada una como su propia corrida de Claude.
+4. Mirá las tarjetas. Una tarjeta en curso muestra cuánto tiempo lleva y la herramienta que está usando en este momento (`Edit src/…`, `Bash npm test`), con **Detener** solo para esa tarea. Una tarjeta que falló se pone roja con el error y un botón **Reintentar**, y una línea debajo del encabezado dice qué tarea frenó la corrida. Hacé clic en cualquier tarjeta para ver el agent, los detalles de la corrida y — cuando termina — el transcript completo.
+5. Cuando termina la última tarea, el spec avanza solo a `done` y se abre el paso **Ship**. La primera vez que llegás escribe un resumen del trabajo en `summary.md`.
+6. Seguí los pasos de Ship en orden: creá una rama si estás en `main` o `master`, commiteá (y pusheá, si hay un remoto `origin`), y después abrí el pull request, cuyo título y cuerpo se redactan a partir de la rama. Octo llama a tu `gh` local, así que el PR se abre como quien haya iniciado sesión con `gh auth login`, y la app no guarda ningún token de GitHub.
 
 ## Tip
 
-Que las tareas de una misma wave toquen archivos distintos. Corren a la vez, y dos agentes editando el mismo archivo se pisan. Si el plan las junta, pasá una a la wave siguiente antes de tocar **Run all**. Si más adelante el código se desvía del spec, **Reopen tasks** en Ship devuelve el spec a Build.
+Mantené las tareas de una misma wave en archivos distintos. Corren a la vez, y dos agents editando el mismo archivo se pisan. Mové una a la wave siguiente antes de tocar **Run all**. Si más adelante el código se aleja del spec, **Reabrir Build** en el menú `⋯` devuelve el spec a Build.

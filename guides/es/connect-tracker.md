@@ -1,7 +1,7 @@
 ---
 id: connect-tracker
 title: Conectá un tracker de tickets
-summary: Apuntá Octo a un servidor MCP que ya tenés, iniciá sesión, elegí el proyecto y revisá qué herramienta llama cada paso.
+summary: Sumá el servidor de tu tracker a Claude Code, iniciá sesión, elegí el proyecto y revisá qué herramienta llama cada paso.
 track: howto
 order: 1
 area: tickets
@@ -10,16 +10,17 @@ goto: library:tickets
 check: tracker
 ---
 
-Un tracker vinculado a este workspace, para que Home liste sus tickets abiertos y cada spec mantenga su ticket al día. Los trackers son servidores MCP: Octo los lee de `.mcp.json` y de `~/.claude.json`, incluidas las entradas por proyecto que escribe `claude mcp add`.
+Un tracker vinculado a este proyecto, para que Home liste sus tickets abiertos y cada spec mantenga su ticket al día. Octo le habla a un tracker a través de un servidor que sumás a Claude Code (un servidor MCP): los lee de `.mcp.json` y de `~/.claude.json`, incluidas las entradas por proyecto que escribe `claude mcp add`.
 
-1. Abrí **Library › Tickets**. Cada servidor configurado aparece como una pestaña con **+**; hacé clic para agregarlo como tracker.
-2. En **Connect**, elegí **What kind of tracker**: **Jira** (el MCP de Atlassian, con nombres de herramientas fijos), **Tracker** (tareas con plan y criterios de validación) o **Generic** (herramientas descubiertas, nombres de argumentos a mejor esfuerzo). **Endpoint** sale de tu config MCP; si lo editás acá, lo pisás solo en Octo.
-3. Autenticate de una de dos formas. **Sign in** abre el navegador para OAuth y vuelve solo; los tokens se renuevan automáticamente. O pegá un valor en **Token, if you have one instead** y apretá **Save** — `Bearer …`, `Basic …` o el token pelado, cifrado con el llavero del sistema.
-4. Apretá **Connect & read tools**. Octo lee la lista de herramientas del propio servidor y asigna una a cada paso. Si falla, **Copy report** te da el intercambio completo para pegarlo donde sirva.
-5. En **Scope**, apretá **Read list** y elegí el **Atlassian site** o el **Client / project**. Sin eso no se puede listar nada. Jira además pide un **Project key**, que solo hace falta para crear issues.
-6. En **Sync**, marcá **Keep tickets in step with specs**.
-7. Abrí **Tool mapping** para ver cada paso — **Create ticket**, **Write plan**, **Link pull request**, **Search** y el resto — y la herramienta que va a llamar. Corregí las que estén mal o poné **— not mapped —**.
+1. Abrí **Library › Tickets**. Si todavía no hay ningún servidor configurado, la página muestra el comando exacto para Jira y para cualquier otro tracker, cada uno con **Copiar**. Apretá **Abrir una terminal**, corré el comando en este proyecto, y después apretá **Volver a revisar**.
+2. Cada servidor aparece como una pestaña con un **+**; hacé clic en uno para sumarlo como tracker.
+3. La línea de arriba siempre dice cuál es el paso siguiente, con su botón. Primero es **Iniciar sesión**: se abre tu navegador y vuelve solo, y la sesión se renueva sola. Si tu admin te dio un token en su lugar, pegalo en **Token, si tenés uno en su lugar** y apretá **Guardar token** — `Bearer …`, `Basic …` o el token solo, guardado cifrado en el llavero de tu sistema.
+4. Después la línea de arriba ofrece **Conectar y leer herramientas**. Octo le pregunta al tracker qué sabe hacer y empareja cada cosa que necesita con una herramienta del tracker. Si falla, **Copiar reporte** te da el intercambio completo para pegarlo donde sirva.
+5. En **Conectar**, **Qué tipo de tracker** es **Jira** (el servidor propio de Atlassian, cuyas herramientas Octo ya conoce), **Tracker** (tareas con un plan y una lista de criterios) u **Otro** (Octo empareja lo que ofrece el servidor lo mejor que puede). La **Dirección del servidor** sale de tu configuración de Claude Code; cambiarla acá la cambia solo para Octo.
+6. En **Elegir dónde**, apretá **Leer la lista** y elegí el **Sitio de Atlassian** o el **Cliente / proyecto**. Sin eso no se puede listar nada. Jira también pide una **Clave del proyecto** — el código corto antes del número de un ticket — que solo hace falta para crear tickets.
+7. En **Escribir de vuelta**, tildá **Mantener los tickets al día con los specs**. Cada cambio se muestra tal cual se enviaría, y no se envía nada hasta que lo confirmás.
+8. **Avanzado: qué herramienta hace qué** viene cerrado porque se completa solo. Abrilo para ver cada cosa que hace Octo — **Crear ticket**, **Escribir el plan**, **Vincular PR**, **Buscar** y el resto — y la herramienta que llama; cambiá las que estén mal, o poné **— ninguna —**. **Volver a leer las herramientas** también está ahí.
 
 ## Tip
 
-El descubrimiento solo completa lo vacío: un mapeo que corregiste queda corregido la próxima vez que conectes. El cartel de arriba dice **Ready** cuando está todo en su lugar.
+Leer las herramientas solo completa los blancos: un emparejamiento que corregiste queda corregido la próxima vez que conectás. La línea de arriba dice **Listo** cuando todo está en su lugar.

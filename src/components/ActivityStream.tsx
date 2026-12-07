@@ -16,22 +16,26 @@ import {
 } from 'lucide-react';
 import { useOrchestrator } from '../stores/orchestrator';
 import { cn } from '../lib/cn';
+import { useT, type Translate } from '../lib/i18n';
 import { ChatPanel } from './ChatPanel';
 import type { ActiveRun, FinishedRun, RunKind } from '../../electron/shared/types';
 
-const KIND_META: Record<RunKind, { label: string; icon: React.ReactNode }> = {
-  task: { label: 'Task', icon: <ListChecks size={12} /> },
-  refine: { label: 'Refine', icon: <Wand2 size={12} /> },
-  polish: { label: 'Polish', icon: <Sparkles size={12} /> },
-  chat: { label: 'Chat', icon: <MessageSquare size={12} /> },
-  spec: { label: 'Spec', icon: <FileText size={12} /> },
-  review: { label: 'Review', icon: <FileSearch size={12} /> },
-  audit: { label: 'Audit', icon: <Stethoscope size={12} /> },
-  hook: { label: 'Hook', icon: <Zap size={12} /> },
+// Labels are pairs, resolved at render: a table of plain strings built at module
+// load would freeze in the language the app started in.
+const KIND_META: Record<RunKind, { en: string; es: string; icon: React.ReactNode }> = {
+  task: { en: 'Task', es: 'Tarea', icon: <ListChecks size={12} /> },
+  refine: { en: 'Refine', es: 'Refinar', icon: <Wand2 size={12} /> },
+  polish: { en: 'Polish', es: 'Pulir', icon: <Sparkles size={12} /> },
+  chat: { en: 'Chat', es: 'Chat', icon: <MessageSquare size={12} /> },
+  spec: { en: 'Spec', es: 'Spec', icon: <FileText size={12} /> },
+  review: { en: 'Review', es: 'Revisión', icon: <FileSearch size={12} /> },
+  audit: { en: 'Audit', es: 'Auditoría', icon: <Stethoscope size={12} /> },
+  hook: { en: 'Hook', es: 'Hook', icon: <Zap size={12} /> },
 };
 
-function metaFor(kind?: RunKind) {
-  return (kind && KIND_META[kind]) || { label: 'Run', icon: <Bot size={12} /> };
+function metaFor(t: Translate, kind?: RunKind) {
+  const m = kind && KIND_META[kind];
+  return m ? { label: t(m.en, m.es), icon: m.icon } : { label: 'Run', icon: <Bot size={12} /> };
 }
 
 function elapsed(from?: number, to?: number) {
@@ -70,6 +74,7 @@ export function ActivityStream() {
 }
 
 function ActivityFeed() {
+  const t = useT();
   const runs = useOrchestrator((s) => s.runs);
   const log = useOrchestrator((s) => s.log);
   const [open, setOpen] = useState(true);
@@ -98,11 +103,11 @@ function ActivityFeed() {
           <ChevronRight size={13} className="text-faint" />
         )}
         <Activity size={13} className={active.length > 0 ? 'text-accent' : 'text-faint'} />
-        <span className="font-mono text-[11px] tracking-[0.12em] text-faint">ACTIVITY</span>
+        <span className="font-mono text-[11px] tracking-[0.12em] text-faint">{t('ACTIVITY', 'ACTIVIDAD')}</span>
         {active.length > 0 && (
           <span className="ml-auto flex items-center gap-1.5 font-mono text-[11px] text-accent">
             <span className="w-[6px] h-[6px] rounded-full bg-accent animate-pulse-dot" />
-            {active.length} live
+            {t(`${active.length} live`, `${active.length} en vivo`)}
           </span>
         )}
       </button>
@@ -110,7 +115,7 @@ function ActivityFeed() {
       {open && (
         <div className="overflow-y-auto px-3 py-2.5 space-y-2">
           {active.length === 0 && log.length === 0 ? (
-            <p className="px-1 py-3 text-[12px] text-faint">No agent activity yet.</p>
+            <p className="px-1 py-3 text-[12px] text-faint">{t('No agent activity yet.', 'Todavía no hay actividad de agents.')}</p>
           ) : (
             <>
               {active.map((r) => (
@@ -128,8 +133,9 @@ function ActivityFeed() {
 }
 
 function RunningCard({ run }: { run: ActiveRun }) {
+  const t = useT();
   const finishRun = useOrchestrator((s) => s.finishRun);
-  const m = metaFor(run.kind);
+  const m = metaFor(t, run.kind);
   return (
     <div className="rounded-lg bg-accent/[0.08] p-2.5 shadow-[0_0_22px_-12px_rgb(var(--accent))]">
       <div className="flex items-center gap-2 mb-1.5">
@@ -142,7 +148,8 @@ function RunningCard({ run }: { run: ActiveRun }) {
             void window.octo.claude.cancel(run.requestId);
             finishRun(run.requestId, 'cancelled');
           }}
-          title="Stop this run"
+          title={t('Stop this run', 'Detener este run')}
+          aria-label={t('Stop this run', 'Detener este run')}
           className="text-faint hover:text-danger"
         >
           <X size={12} />
@@ -166,7 +173,8 @@ function RunningCard({ run }: { run: ActiveRun }) {
 }
 
 function LogRow({ run }: { run: FinishedRun }) {
-  const m = metaFor(run.kind);
+  const t = useT();
+  const m = metaFor(t, run.kind);
   const dot =
     run.status === 'done' ? 'bg-good' : run.status === 'error' ? 'bg-danger' : 'bg-ink-600';
   return (

@@ -1,7 +1,7 @@
 ---
 id: danger-zone
-title: Empezá de cero con la Danger zone
-summary: Borrá de una todos los specs en disco y el historial de runs, sin tocar tu configuración, tus keys ni tu librería.
+title: Empezá de cero con la Zona de peligro
+summary: Borrá de una todos los specs en disco y el historial de runs, sin tocar tus ajustes, tus claves ni tu librería.
 track: howto
 order: 2
 area: setup
@@ -9,15 +9,15 @@ minutes: 2
 goto: library:settings
 ---
 
-Barrés lo que produjo el loop SDD hasta ahora y te quedás con tu setup. Nada de esto se puede deshacer. Para borrar un solo spec, usá el menú `⋯` de su tarjeta en Home.
+Barrés lo que produjo el flujo de specs hasta ahora y te quedás con tu setup. Nada de esto se puede deshacer. Para borrar un solo spec, usá el menú `⋯` de su tarjeta en Home.
 
-1. Abrí **Library › Settings** con el proyecto abierto y bajá hasta **Danger zone**, al final. Solo aparece si hay un proyecto abierto.
-2. Elegí qué se va. Los dos switches arrancan prendidos y cada uno muestra los números reales de este proyecto:
-   - **Spec files** — cada carpeta de spec bajo `.octo/specs/`, borrada del disco. Las carpetas que hayan quedado en un `.kraken/specs/` viejo entran también y se cuentan aparte.
-   - **History database** — runs, eventos de fase, runs de hooks, archivos tocados y errores. Elegí **This project** o **Every project**; lo segundo borra el historial de todos los workspaces, no solo de este.
-3. Primero frená lo que esté corriendo. Mientras haya un run activo, el panel te lo avisa y te manda a **Activity › Runs**, y la app rechaza el reset igual.
-4. Escribí `RESET` en el campo y tocá **Delete permanently**. Una línea te confirma cuántas carpetas de spec y filas de historial se borraron.
+1. Abrí **Library › Ajustes** con el proyecto abierto y bajá hasta **Zona de peligro**, el último bloque de la página, después de Conexión, Modelos, Repositorio y Avanzado. Solo aparece cuando hay un proyecto abierto.
+2. Elegí qué se va. Los dos interruptores arrancan encendidos, y cada uno muestra los números reales de este proyecto:
+   - **Archivos de specs** — todas las carpetas de spec en `.octo/specs/`, borradas del disco. Las que quedaron en un `.kraken/specs/` viejo se incluyen y se cuentan aparte.
+   - **Historial de runs** — runs, cambios de fase, runs de hooks, registros de archivos escritos, y errores. Elegí **Este proyecto** o **Todos los proyectos**; el segundo borra el historial de todos los proyectos, no solo de este.
+3. Primero frená lo que esté corriendo. Mientras hay un run en curso el bloque lo dice y te manda a la pestaña **Runs** del panel, y la app igual rechaza el borrado.
+4. Escribí `RESET` en el campo y apretá **Borrar para siempre**. Una línea confirma cuántas carpetas de spec y registros del historial se borraron.
 
 ## Lo que nunca toca
 
-Tu configuración, tu API key, los agentes, skills, hooks y steering quedan exactamente donde estaban, porque perder eso es perder tu setup, no tu desorden. Tu código tampoco se toca: solo se borran las carpetas de los specs, así que lo que una tarea ya cambió en el repositorio se queda, esté commiteado o no.
+Tus ajustes, tu API key, agents, skills, hooks y steering quedan exactamente donde están, porque perder eso es perder tu setup, no tu desorden. Tu código tampoco se toca: solo se borran las carpetas de spec, así que lo que una tarea ya cambió en el repositorio queda, commiteado o no.

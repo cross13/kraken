@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useUi } from '../../stores/ui';
 import { useGit } from '../../stores/git';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 
 interface Heading {
   level: number;
@@ -37,6 +38,7 @@ export function markdownHeadings(source: string): Heading[] {
 export function MarkdownOutline() {
   const tab = useUi((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const openFile = useUi((s) => s.openFile);
+  const t = useT();
   // Any change to the working tree may be this file changing.
   const changes = useGit((s) => s.files);
   const [open, setOpen] = useState(true);
@@ -75,7 +77,7 @@ export function MarkdownOutline() {
         className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-ink-50 hover:bg-ink-800/60 shrink-0"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        Outline
+        {t('Outline', 'Esquema')}
       </button>
       {open && (
         <div className="overflow-y-auto px-1 pb-1.5">
@@ -83,7 +85,7 @@ export function MarkdownOutline() {
             <button
               key={h.line}
               onClick={() => openFile(path, h.line)}
-              title={`Line ${h.line}`}
+              title={t(`Line ${h.line}`, `Línea ${h.line}`)}
               className={cn(
                 'w-full text-left text-xs rounded-md py-1 pr-1.5 truncate hover:bg-ink-800/60',
                 tab?.line === h.line ? 'bg-ink-50/[0.07] text-ink-50 font-medium' : 'text-ink-200',

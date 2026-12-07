@@ -134,6 +134,8 @@ import {
   normalizeScopes,
   normalizeTicketList,
   planTicketActions,
+  planTicketCreate,
+  type TicketDraft,
   parseTicketRef,
   searchArgs,
   ticketDetail,
@@ -547,10 +549,12 @@ function registerIpc() {
   ipcMain.handle('skills:list', (_e, root: string) => listSkills(root));
   ipcMain.handle('skills:read', (_e, p: string) => fs.readFile(p, 'utf8'));
   ipcMain.handle('skills:create-default', (_e, root: string) => seedDefaultSkills(root));
+  ipcMain.handle('skills:delete', (_e, root: string, p: string) => deleteSkill(root, p));
 
   ipcMain.handle('agents:list', (_e, root: string) => listAgents(root));
   ipcMain.handle('agents:read', (_e, p: string) => fs.readFile(p, 'utf8'));
   ipcMain.handle('agents:create-default', (_e, root: string) => seedDefaultAgents(root));
+  ipcMain.handle('agents:delete', (_e, root: string, p: string) => deleteAgent(root, p));
 
   ipcMain.handle('steering:list', (_e, root: string) => listSteering(root));
   ipcMain.handle('steering:create-default', (_e, root: string) => seedDefaultSteering(root));
@@ -830,6 +834,36 @@ function registerIpc() {
       }
     ) => applyTicketSync(args.root, args.specId, args.providerId, args.actions, args.eventId)
   );
+  // A ticket with no spec behind it (Home › Create a ticket). Two handlers for
+  // the same reason `plan` and `apply` are two: the renderer shows the literal
+  // call first, and only what it showed is sent.
+  ipcMain.handle(
+    'tickets:plan-create',
+    (_e, args: { root: string; providerId: string; draft: TicketDraft }) => {
+      const cfg = ticketProviders(args.root).find((p) => p.id === args.providerId);
+      if (!cfg) return { error: 'That tracker is not configured in this workspace.' };
+      return planTicketCreate(cfg, args.draft);
+    }
+  );
+  ipcMain.handle(
+    'tickets:create',
+    async (_e, args: { root: string; providerId: string; action: TicketAction }) => {
+      try {
+        if (args.action.capability !== 'create') throw new Error('Not a create action.');
+        const { cfg, conn } = await ticketConnection(args.root, args.providerId);
+        // The tool has to be the one this tracker maps to "create": the action
+        // came back from the renderer, and nothing else may ride this channel.
+        const planned = planTicketCreate(cfg, { title: 'x', description: '', kind: 'feature' });
+        if (planned.action?.tool !== args.action.tool)
+          throw new Error('That is not this tracker’s create tool.');
+        const res = await mcpCallTool(conn, args.action.tool, args.action.args);
+        if (!res.ok) return { ok: false, error: res.text || `${args.action.tool} failed.` };
+        return { ok: true, ...parseTicketRef(res.structured, res.text) };
+      } catch (err) {
+        return { ok: false, ...failure(err) };
+      }
+    }
+  );
   ipcMain.handle(
     'tickets:call',
     async (_e, args: { root: string; providerId: string; tool: string; args: Record<string, unknown> }) => {
@@ -958,8 +992,11 @@ function registerIpc() {
   );
   ipcMain.handle(
     'git:create-branch',
-    async (_e, args: { workspacePath: string; specId?: string; branch: string }) => {
-      const res = gitCreateBranch(args.workspacePath, args.branch);
+    async (
+      _e,
+      args: { workspacePath: string; specId?: string; branch: string; fromMain?: boolean }
+    ) => {
+      const res = gitCreateBranch(args.workspacePath, args.branch, args.fromMain);
       if (res.ok && args.specId) {
         try {
           patchSpecMeta(args.workspacePath, args.specId, { branch: res.branch });
@@ -1787,6 +1824,52 @@ async function listAgents(root: string): Promise<AgentMeta[]> {
     }
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The two directories a library item may be deleted from: the workspace's
+ * `.claude/<kind>` and the global `~/.claude/<kind>`. The path arrives from the
+ * renderer, so it is resolved and compared here rather than trusted.
+ */
+function libraryDirs(root: string, kind: 'agents' | 'skills'): string[] {
+  return [
+    path.resolve(root, '.claude', kind),
+    path.resolve(app.getPath('home'), '.claude', kind),
+  ];
+}
+
+/** Delete one agent file. Refuses anything that is not `<agents dir>/<name>.md`. */
+async function deleteAgent(root: string, filePath: string): Promise<void> {
+  const file = path.resolve(filePath);
+  if (
+    !root ||
+    !file.endsWith('.md') ||
+    !libraryDirs(root, 'agents').includes(path.dirname(file))
+  ) {
+    throw new Error('Refusing to delete a file outside .claude/agents');
+  }
+  if (existsSync(file)) await fs.rm(file);
+}
+
+/**
+ * Delete one skill — the whole `<skills dir>/<name>/` directory, addressed by
+ * its `SKILL.md`. A skill installed by a skill manager is a symlink into
+ * `~/.agents/skills`: only the link is removed, never the directory behind it.
+ */
+async function deleteSkill(root: string, skillFile: string): Promise<void> {
+  const file = path.resolve(skillFile);
+  const dir = path.dirname(file);
+  if (
+    !root ||
+    path.basename(file) !== 'SKILL.md' ||
+    !libraryDirs(root, 'skills').includes(path.dirname(dir))
+  ) {
+    throw new Error('Refusing to delete a directory outside .claude/skills');
+  }
+  const stat = await fs.lstat(dir).catch(() => null);
+  if (!stat) return;
+  if (stat.isSymbolicLink()) await fs.unlink(dir);
+  else await fs.rm(dir, { recursive: true });
 }
 
 // ---------- Steering files ----------

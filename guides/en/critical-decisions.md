@@ -26,11 +26,11 @@ What it decided, why, and which files or later tasks it touches. A task that mat
 
 ## How to read them
 
-1. Open the spec's `plan.md` tab and scroll to the end, or use the **CONTENTS** spine in Zen (`⌘⇧Z`) to jump to **Critical Decisions**.
-2. For each entry, read the section of the plan it contradicts. If the plan is now wrong, fix that section — by hand (`⌘E`) or with **Revise with feedback…** — so the next reader doesn't have to reconcile the two.
+1. Open the spec's **Plan** step, switch to **Edit** (`⌘E`) and scroll to the end — or press **Read** and use the **CONTENTS** spine to jump to **Critical Decisions**.
+2. For each entry, read the section of the plan it contradicts. If the plan is now wrong, fix that section — by hand in **Edit**, or with **Improve with Claude ▾ › With my feedback…** — so the next reader doesn't have to reconcile the two.
 3. Check **Affects**. A decision that changes a later task is the one to catch before that task runs.
-4. Run **Audit for drift** from the **More actions** menu (`⋯`): `spec-doctor` flags entries that contradict the plan above them, and deviations it can see in the code that were never recorded.
+4. Run **Check spec against the code** from the **More actions** menu (`⋯`): it flags entries that contradict the plan above them, and deviations it can see in the code that were never recorded.
 
 ## Tip
 
-Keep the `## Critical Decisions` heading at the end of the plan even when it's empty. The format check flags a plan without it, and fixing that is one of the things **Fix with Claude** does.
+Keep the `## Critical Decisions` heading at the end of the plan even when it's empty. The format check flags a plan without it, and fixing that is one of the things **Improve with Claude ▾ › Fix format** does.

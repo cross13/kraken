@@ -246,7 +246,9 @@ Things that were checked and are right, recorded so the next review does not red
 - **Pinned Jira tool names** (`electron/shared/jira.ts`) — deliberately not discovered
   heuristically, so a write capability can never be repointed at a read tool. Good instinct.
 - **Ticket writes** — every write is built as a `TicketAction` and shown before it is sent
-  (`tickets:plan` then `tickets:apply`). A remote server cannot cause a silent write.
+  (`tickets:plan` then `tickets:apply`; for a ticket with no spec, `tickets:plan-create` then
+  `tickets:create`, which only accepts the tracker's own create tool). A remote server cannot
+  cause a silent write.
 
 ---
 

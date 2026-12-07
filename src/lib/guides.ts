@@ -71,7 +71,9 @@ export function guidesFor(goto: GuideGoto, lang: GuideLang): Guide[] {
 export function goTo(goto: GuideGoto) {
   const ui = useUi.getState();
   const [surface, sub] = goto.split(':') as [string, string | undefined];
-  ui.closeOverlay();
+  // The guide panel is docked and non-modal: it stays open beside the screen
+  // it explains. Any other overlay would cover the destination, so it goes.
+  if (ui.overlay && ui.overlay.kind !== 'guide') ui.closeOverlay();
   if (surface === 'spec') {
     if (ui.activeSpecId) ui.openSpec(ui.activeSpecId, sub as SpecStage);
     else ui.setSurface('home');

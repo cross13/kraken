@@ -53,6 +53,7 @@ import {
 import { scopeLabel } from '../../lib/verifyLibrary';
 import type { RunRow, RunFileRow, SpecMeta, RunKind } from '../../../electron/shared/types';
 import { cn } from '../../lib/cn';
+import { useT, type Translate } from '../../lib/i18n';
 
 // Icon per run group — kept in the view (JSX) rather than the pure data layer.
 const GROUP_ICON: Record<RunGroup, (p: { size?: number }) => JSX.Element> = {
@@ -75,15 +76,27 @@ const KIND_ICON: Record<RunKind, (p: { size?: number }) => JSX.Element> = {
   hook: (p) => <Zap {...p} />,
 };
 
-const KIND_LABEL: Record<RunKind, string> = {
-  task: 'Task',
-  refine: 'Refine',
-  polish: 'Polish',
-  chat: 'Chat',
-  spec: 'Spec',
-  audit: 'Audit',
-  review: 'Review',
-  hook: 'Hook',
+// Pairs, resolved at render — a table of plain strings would freeze in the
+// language the app started in.
+const KIND_LABEL: Record<RunKind, { en: string; es: string }> = {
+  task: { en: 'Task', es: 'Tarea' },
+  refine: { en: 'Refine', es: 'Refinar' },
+  polish: { en: 'Polish', es: 'Pulir' },
+  chat: { en: 'Chat', es: 'Chat' },
+  spec: { en: 'Spec', es: 'Spec' },
+  audit: { en: 'Audit', es: 'Auditoría' },
+  review: { en: 'Review', es: 'Revisión' },
+  hook: { en: 'Hook', es: 'Hook' },
+};
+const kindLabel = (t: Translate, kind: RunKind) => t(KIND_LABEL[kind].en, KIND_LABEL[kind].es);
+
+const STATUS_LABEL: Record<NodeStatus, { en: string; es: string }> = {
+  running: { en: 'running', es: 'corriendo' },
+  queued: { en: 'queued', es: 'en cola' },
+  done: { en: 'done', es: 'listo' },
+  error: { en: 'error', es: 'error' },
+  cancelled: { en: 'cancelled', es: 'cancelado' },
+  pending: { en: 'pending', es: 'pendiente' },
 };
 
 // ---------- Node data ----------
@@ -137,6 +150,7 @@ function nodeStatus(info: RunInfo | undefined, done: boolean): NodeStatus {
 }
 
 function TaskNode({ data }: NodeProps) {
+  const t = useT();
   const d = data as TaskNodeData;
   const status: NodeStatus = nodeStatus(d.info, d.done);
   const color = STATUS_COLOR[status];
@@ -162,12 +176,12 @@ function TaskNode({ data }: NodeProps) {
         {hasWarn && <AlertTriangle size={11} className="text-warn" />}
       </div>
       <div className="text-[11px] text-ink-100 leading-snug mt-1 line-clamp-2">
-        {d.task.description || '(no description)'}
+        {d.task.description || t('(no description)', '(sin descripción)')}
       </div>
       <div className="flex items-center gap-1 mt-1.5 flex-wrap">
         <span className="text-[9px] px-1.5 py-0.5 rounded flex items-center gap-1 bg-agent/15 text-agent-text">
           <Bot size={9} />
-          {d.info?.agent ?? 'generic'}
+          {d.info?.agent ?? t('generic', 'genérico')}
           {d.info?.agentScope ? ` · ${scopeLabel(d.info.agentScope)}` : ''}
         </span>
         {d.info?.skill && (
@@ -179,7 +193,10 @@ function TaskNode({ data }: NodeProps) {
         {d.fileCount > 0 && (
           <span
             className="text-[9px] px-1.5 py-0.5 rounded flex items-center gap-1 bg-good/15 text-good"
-            title={`${d.fileCount} file${d.fileCount === 1 ? '' : 's'} written`}
+            title={t(
+              `${d.fileCount} file${d.fileCount === 1 ? '' : 's'} written`,
+              `${d.fileCount} ${d.fileCount === 1 ? 'archivo escrito' : 'archivos escritos'}`
+            )}
           >
             <FileText size={9} />
             {d.fileCount}
@@ -211,6 +228,7 @@ function WaveNode({ data }: NodeProps) {
 
 /** Header node that titles a loose-run swimlane (Hooks / Spec / Audit / Chat). */
 function GroupNode({ data }: NodeProps) {
+  const t = useT();
   const d = data as GroupNodeData;
   const meta = GROUP_META[d.group];
   const Icon = GROUP_ICON[d.group];
@@ -224,16 +242,17 @@ function GroupNode({ data }: NodeProps) {
     >
       <div className="flex items-center gap-1.5" style={{ color: meta.color }}>
         <Icon size={13} />
-        <span className="text-[11px] font-semibold uppercase tracking-wide">{meta.label}</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide">{t(meta.label.en, meta.label.es)}</span>
         <span className="ml-auto text-[10px] font-mono text-ink-400">{d.count}</span>
       </div>
-      <div className="text-[9px] text-ink-500 mt-0.5 leading-snug">{meta.hint}</div>
+      <div className="text-[9px] text-ink-500 mt-0.5 leading-snug">{t(meta.hint.en, meta.hint.es)}</div>
       <Handle type="source" position={Position.Bottom} style={{ background: meta.color }} />
     </div>
   );
 }
 
 function MiscNode({ data }: NodeProps) {
+  const t = useT();
   const d = data as MiscNodeData;
   const status = d.info.status;
   const color = STATUS_COLOR[status];
@@ -242,7 +261,7 @@ function MiscNode({ data }: NodeProps) {
   const groupColor = GROUP_META[group].color;
   const kind = d.info.kind ?? null;
   const KindIcon = kind ? KIND_ICON[kind] : null;
-  const label = d.info.title || d.info.agent || (kind ? KIND_LABEL[kind] : 'run');
+  const label = d.info.title || d.info.agent || (kind ? kindLabel(t, kind) : 'run');
 
   return (
     <div
@@ -255,14 +274,14 @@ function MiscNode({ data }: NodeProps) {
         <StatusGlyph status={status} />
         {KindIcon && <KindIcon size={10} />}
         <span className="text-[10px] font-medium text-ink-200">
-          {kind ? KIND_LABEL[kind] : 'Run'}
+          {kind ? kindLabel(t, kind) : 'Run'}
         </span>
       </div>
       <div className="text-[11px] text-ink-100 leading-snug mt-1 line-clamp-2">{label}</div>
       <div className="flex items-center gap-1 mt-1.5 flex-wrap">
         <span className="text-[9px] px-1.5 py-0.5 rounded flex items-center gap-1 bg-agent/15 text-agent-text">
           <Bot size={9} />
-          {d.info.agent ?? 'generic'}
+          {d.info.agent ?? t('generic', 'genérico')}
         </span>
         {d.info.skill && (
           <span className="text-[9px] px-1.5 py-0.5 rounded flex items-center gap-1 bg-ink-50/[0.06] text-dim">
@@ -431,6 +450,7 @@ function DetailDrawer({
   warnings: Warning[];
   onClose: () => void;
 }) {
+  const t = useT();
   const [row, setRow] = useState<RunRow | null>(null);
   const [files, setFiles] = useState<RunFileRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -479,8 +499,8 @@ function DetailDrawer({
   return (
     <div className="absolute top-0 right-0 h-full w-[380px] bg-ink-950/95 backdrop-blur border-l border-ink-800 flex flex-col z-10">
       <div className="h-9 px-3 flex items-center justify-between border-b border-ink-800 shrink-0">
-        <span className="text-xs font-semibold text-ink-100">Run verification</span>
-        <button onClick={onClose} className="text-ink-500 hover:text-ink-100">
+        <span className="text-xs font-semibold text-ink-100">{t('Run verification', 'Verificación del run')}</span>
+        <button onClick={onClose} aria-label={t('Close', 'Cerrar')} className="text-ink-500 hover:text-ink-100">
           <X size={14} />
         </button>
       </div>
@@ -508,41 +528,44 @@ function DetailDrawer({
           <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1">
             Routing
           </h4>
-          <Row label="Group">
-            {GROUP_META[runGroup(info.kind)].label}
-            {info.kind ? <span className="text-ink-500"> ({KIND_LABEL[info.kind]})</span> : ''}
+          <Row label={t('Group', 'Grupo')}>
+            {t(GROUP_META[runGroup(info.kind)].label.en, GROUP_META[runGroup(info.kind)].label.es)}
+            {info.kind ? <span className="text-ink-500"> ({kindLabel(t, info.kind)})</span> : ''}
           </Row>
-          {info.title && <Row label="Title">{info.title}</Row>}
+          {info.title && <Row label={t('Title', 'Título')}>{info.title}</Row>}
           <Row label="Agent">
-            {info.agent ?? 'generic'}{' '}
+            {info.agent ?? t('generic', 'genérico')}{' '}
             {info.agentScope && <span className="text-ink-500">({scopeLabel(info.agentScope)})</span>}
           </Row>
-          <Row label="Reason">{info.routeReason ?? '—'}</Row>
+          <Row label={t('Reason', 'Motivo')}>{info.routeReason ?? '—'}</Row>
           <Row label="Skill">
             {info.skill ?? '—'}{' '}
             {info.skillScope && <span className="text-ink-500">({scopeLabel(info.skillScope)})</span>}
           </Row>
-          <Row label="Status">{info.status}</Row>
+          <Row label={t('Status', 'Estado')}>{t(STATUS_LABEL[info.status].en, STATUS_LABEL[info.status].es)}</Row>
         </section>
 
         <section className="mb-3">
           <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1">
-            Model
+            {t('Model', 'Modelo')}
           </h4>
-          <Row label="Requested">{row?.model ?? info.model ?? '—'}</Row>
-          <Row label="Actual">{row?.resolved_model ?? info.resolvedModel ?? '—'}</Row>
-          <Row label="Source">{row?.model_source ?? '—'}</Row>
+          <Row label={t('Requested', 'Pedido')}>{row?.model ?? info.model ?? '—'}</Row>
+          <Row label={t('Actual', 'Usado')}>{row?.resolved_model ?? info.resolvedModel ?? '—'}</Row>
+          <Row label={t('Source', 'Origen')}>{row?.model_source ?? '—'}</Row>
           <Row label="Backend">{row?.backend ?? '—'}</Row>
         </section>
 
         <section className="mb-3">
           <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1">
-            Invocation
+            {t('Invocation', 'Invocación')}
           </h4>
-          {loading && <p className="text-[11px] text-ink-500">Loading run record…</p>}
+          {loading && <p className="text-[11px] text-ink-500">{t('Loading run record…', 'Cargando el registro del run…')}</p>}
           {!loading && !row && (
             <p className="text-[11px] text-ink-500">
-              No persisted record (live run — details appear once it starts).
+              {t(
+                'No persisted record (live run — details appear once it starts).',
+                'Sin registro guardado (run en vivo — los detalles aparecen cuando arranca).'
+              )}
             </p>
           )}
           {command && (
@@ -551,17 +574,17 @@ function DetailDrawer({
             </pre>
           )}
           {tools && (
-            <Row label="Tools">
+            <Row label={t('Tools', 'Herramientas')}>
               <span className="text-[10px] font-mono">{tools.join(', ')}</span>
             </Row>
           )}
-          {row?.permission_mode && <Row label="Perms">{row.permission_mode}</Row>}
-          {row?.duration_ms != null && <Row label="Duration">{fmtDuration(row.duration_ms)}</Row>}
+          {row?.permission_mode && <Row label={t('Perms', 'Permisos')}>{row.permission_mode}</Row>}
+          {row?.duration_ms != null && <Row label={t('Duration', 'Duración')}>{fmtDuration(row.duration_ms)}</Row>}
         </section>
 
         <section className="mb-3">
           <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1 flex items-center gap-1.5">
-            Output files
+            {t('Output files', 'Archivos escritos')}
             {files.length > 0 && (
               <span className="text-[9px] px-1 py-0.5 rounded bg-good/15 text-good">
                 {files.length}
@@ -570,7 +593,12 @@ function DetailDrawer({
           </h4>
           {files.length === 0 ? (
             <p className="text-[11px] text-ink-500">
-              No files recorded for this run{loading ? '…' : ' (read-only, or none written yet).'}
+              {loading
+                ? t('No files recorded for this run…', 'Sin archivos registrados para este run…')
+                : t(
+                    'No files recorded for this run (read-only, or none written yet).',
+                    'Sin archivos registrados para este run (solo lectura, o todavía no escribió ninguno).'
+                  )}
             </p>
           ) : (
             <div className="space-y-0.5">
@@ -611,7 +639,7 @@ function DetailDrawer({
         {row?.system && (
           <section className="mb-3">
             <h4 className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mb-1">
-              System
+              {t('System', 'Sistema')}
             </h4>
             <pre className="text-[10px] bg-ink-900 border border-ink-800 rounded-md p-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ink-400">
               {row.system}
@@ -634,6 +662,7 @@ function DetailDrawer({
 // ---------- Main view ----------
 
 export function AgentGraphView() {
+  const t = useT();
   const specs = useWorkspace((s) => s.specs);
   const agents = useWorkspace((s) => s.agents);
   const skills = useWorkspace((s) => s.skills);
@@ -760,7 +789,10 @@ export function AgentGraphView() {
   if (specs.length === 0) {
     return (
       <div className="h-full grid place-items-center text-ink-500 text-sm">
-        No specs yet — create a spec with a tasks.md to see its agent graph.
+        {t(
+          'No specs yet — create a spec with a tasks.md to see its agent graph.',
+          'Todavía no hay specs — creá un spec con un tasks.md para ver su grafo de agents.'
+        )}
       </div>
     );
   }
@@ -786,26 +818,33 @@ export function AgentGraphView() {
             checked={includeHistory}
             onChange={(e) => setIncludeHistory(e.target.checked)}
           />
-          Include history
+          {t('Include history', 'Incluir historial')}
         </label>
         <button
           onClick={loadHistory}
           className="text-[11px] flex items-center gap-1 text-ink-400 hover:text-ink-100"
-          title="Reload run history"
+          title={t('Reload run history', 'Recargar el historial de runs')}
         >
-          <RefreshCw size={11} /> Refresh
+          <RefreshCw size={11} /> {t('Refresh', 'Actualizar')}
         </button>
         <div className="ml-auto text-[11px] text-ink-500 flex items-center gap-3">
-          <span>{stats.runs} tracked</span>
+          <span>{t(`${stats.runs} tracked`, `${stats.runs} ${stats.runs === 1 ? 'registrado' : 'registrados'}`)}</span>
           {fileCounts.size > 0 && (
             <span className="text-good flex items-center gap-1">
               <FileText size={11} />
-              {[...fileCounts.values()].reduce((a, b) => a + b, 0)} files
+              {(() => {
+                const n = [...fileCounts.values()].reduce((a, b) => a + b, 0);
+                return t(`${n} ${n === 1 ? 'file' : 'files'}`, `${n} ${n === 1 ? 'archivo' : 'archivos'}`);
+              })()}
             </span>
           )}
           {stats.warns > 0 && (
             <span className="text-warn flex items-center gap-1">
-              <AlertTriangle size={11} /> {stats.warns} warning{stats.warns === 1 ? '' : 's'}
+              <AlertTriangle size={11} />{' '}
+              {t(
+                `${stats.warns} warning${stats.warns === 1 ? '' : 's'}`,
+                `${stats.warns} ${stats.warns === 1 ? 'advertencia' : 'advertencias'}`
+              )}
             </span>
           )}
           {stats.models.length > 0 && (
@@ -820,7 +859,7 @@ export function AgentGraphView() {
           shown); the rest are toggleable swimlanes so you can isolate, e.g., hooks. */}
       <div className="h-9 px-3 flex items-center gap-1.5 border-b border-ink-800/60 shrink-0 overflow-x-auto">
         <span className="text-[10px] uppercase tracking-wider text-ink-500 font-semibold mr-1 shrink-0">
-          Groups
+          {t('Groups', 'Grupos')}
         </span>
         {(['execution', ...LOOSE_GROUPS] as RunGroup[]).map((g) => {
           const meta = GROUP_META[g];
@@ -835,8 +874,11 @@ export function AgentGraphView() {
               onClick={() => toggleable && toggleGroup(g)}
               title={
                 toggleable
-                  ? `${meta.hint} — click to ${hidden ? 'show' : 'hide'}`
-                  : `${meta.hint} (the wave columns)`
+                  ? t(
+                      `${meta.hint.en} — click to ${hidden ? 'show' : 'hide'}`,
+                      `${meta.hint.es} — clic para ${hidden ? 'mostrar' : 'ocultar'}`
+                    )
+                  : t(`${meta.hint.en} (the wave columns)`, `${meta.hint.es} (las columnas de waves)`)
               }
               className={cn(
                 'shrink-0 flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-md border transition',
@@ -851,7 +893,7 @@ export function AgentGraphView() {
                 style={{ background: hidden ? '#3f3f46' : meta.color }}
               />
               <Icon size={11} />
-              <span className={cn(hidden && 'line-through')}>{meta.label}</span>
+              <span className={cn(hidden && 'line-through')}>{t(meta.label.en, meta.label.es)}</span>
               <span className="text-[10px] font-mono text-ink-500">{count}</span>
             </button>
           );

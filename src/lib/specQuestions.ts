@@ -106,7 +106,7 @@ export function surfaceQuestions(
 
     const off = window.octo.claude.onEvent((ev) => {
       if (ev.requestId !== requestId) return;
-      if (ev.type === 'delta' && ev.text) acc += ev.text;
+      if (ev.type === 'delta' && ev.text && (ev.channel ?? 'text') === 'text') acc += ev.text;
       if (ev.type !== 'done' && ev.type !== 'error') return;
 
       off();

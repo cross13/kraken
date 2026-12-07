@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, Clock, CornerDownRight } from 'lucide-react';
 import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
+import { useT } from '../../lib/i18n';
 import { Markdown } from '../Markdown';
 import { GUIDES, GUIDE_CHROME, goTo } from '../../lib/guides';
 import { useSetupSteps } from '../../lib/useSetupSteps';
@@ -27,7 +28,11 @@ export function GuideView({ id }: { id: string }) {
   const openOverlay = useUi((s) => s.openOverlay);
   const activeSpecId = useUi((s) => s.activeSpecId);
   const { steps } = useSetupSteps();
+  const tt = useT();
   const scroller = useRef<HTMLDivElement>(null);
+  // The panel is docked beside the screen it explains, so it is one column:
+  // the index and the guide take turns instead of squeezing each other.
+  const [indexOpen, setIndexOpen] = useState(false);
   const t = GUIDE_CHROME[lang];
 
   const list = GUIDES.byLang[lang];
@@ -50,14 +55,30 @@ export function GuideView({ id }: { id: string }) {
     return out;
   }, [list, lang, t.start]);
 
-  if (!guide) return <div className="p-6 text-[12px] text-faint">No guides bundled.</div>;
+  if (!guide)
+    return (
+      <div className="p-6 text-[12px] text-faint">
+        {tt('No guides bundled.', 'No hay guías incluidas.')}
+      </div>
+    );
 
   const startIndex = list.filter((g) => g.track === 'start').findIndex((g) => g.id === guide.id);
 
   return (
-    <div className="h-full flex min-h-0">
-      <nav className="w-[230px] shrink-0 border-r border-ink-800/60 overflow-y-auto py-4 px-3">
-        <LangToggle lang={lang} onChange={setLang} />
+    <div className="h-full flex flex-col min-h-0">
+      <div className="shrink-0 flex items-center gap-2 px-4 py-2 border-b border-ink-800/60">
+        <button
+          onClick={() => setIndexOpen((v) => !v)}
+          aria-expanded={indexOpen}
+          className="text-[12px] px-2.5 py-1 rounded-md text-dim hover:text-ink-50 hover:bg-elev transition"
+        >
+          {indexOpen ? tt('← Back to the guide', '← Volver a la guía') : tt('All guides', 'Todas las guías')}
+        </button>
+        <span className="ml-auto">
+          <LangToggle lang={lang} onChange={setLang} />
+        </span>
+      </div>
+      <nav className={cn('flex-1 min-h-0 overflow-y-auto pb-4 px-3', !indexOpen && 'hidden')}>
         {groups.map((grp) => (
           <div key={grp.label} className="mt-4">
             <div className="px-2 mb-1 text-[10.5px] uppercase tracking-[0.07em] text-ink-500 font-semibold">
@@ -68,7 +89,10 @@ export function GuideView({ id }: { id: string }) {
               return (
                 <button
                   key={g.id}
-                  onClick={() => openOverlay({ kind: 'guide', id: g.id })}
+                  onClick={() => {
+                    setIndexOpen(false);
+                    openOverlay({ kind: 'guide', id: g.id });
+                  }}
                   className={cn(
                     'w-full flex items-center gap-2 text-left text-[12px] px-2 py-1.5 rounded-md transition',
                     g.id === guide.id
@@ -94,8 +118,8 @@ export function GuideView({ id }: { id: string }) {
         ))}
       </nav>
 
-      <div ref={scroller} className="flex-1 min-w-0 overflow-y-auto">
-        <article className="k-read py-8">
+      <div ref={scroller} className={cn('flex-1 min-h-0 min-w-0 overflow-y-auto', indexOpen && 'hidden')}>
+        <article className="px-6 py-6">
           <div className="flex items-center gap-2 text-[11px] text-faint">
             <span>
               {guide.track === 'start'
@@ -149,12 +173,18 @@ export function LangToggle({
   lang: GuideLang;
   onChange: (l: GuideLang) => void;
 }) {
+  const tt = useT();
   return (
-    <div className="inline-flex rounded-lg bg-elev p-0.5">
+    <div
+      role="group"
+      aria-label={tt('Language', 'Idioma')}
+      className="inline-flex rounded-lg bg-elev p-0.5"
+    >
       {GUIDE_LANGS.map((l) => (
         <button
           key={l}
           onClick={() => onChange(l)}
+          aria-pressed={l === lang}
           className={cn(
             'px-2.5 py-1 rounded-md font-mono text-[10.5px] uppercase transition',
             l === lang ? 'bg-ink-950 text-ink-50' : 'text-faint hover:text-ink-100'
