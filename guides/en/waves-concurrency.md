@@ -14,7 +14,7 @@ A wave is a group of tasks under one `## Wave n` or `### Wave n` heading. Its ta
 1. Before you run anything, read the waves on the **Build** step's task board. Two tasks in the same wave that touch the same file will overwrite each other. Move one into the next wave, or merge them into one task. A single task can also wait on another with `(depends on T2)` on its line.
 2. Set how many tasks run at once: **More ▾ › Parallel agents** (− / +) in the Build header, or **Max parallel agents** in the **Runs** tab of the panel under the editor. They are the same setting, from 1 to 8, and it is saved. Only task runs count against it; chat and spec drafting don't take a slot.
 3. Press **Run wave** on one wave's header, or **Run all** to run every remaining wave in order.
-4. Watch the cards: each running one shows its elapsed time and the tool it is using. The **Runs** tab of the panel shows the same runs across every spec, with a per-run cancel and **Stop all**.
+4. Watch the blocks: each running one shows its elapsed time and the last lines of what its run is doing. A task that is ready while every slot is taken says **In line**. The **Runs** tab of the panel shows the same runs across every spec, with a per-run cancel and **Stop all**.
 
 ## When a task fails
 

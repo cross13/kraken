@@ -364,8 +364,8 @@ plan.md that name it, and **line-numbered outlines** of plan.md and requirements
 instruction to `Read` one section or `Grep` an id rather than a document top to bottom. Pasting the
 three documents cost ≈14k tokens per task on a real spec (56.7k characters → 4k with the brief).
 
-- **Stores/UI:** `src/stores/orchestrator.ts` + `views/TaskRunner.tsx` (waves inline in the
-  Spec flow's Build step) + `OrchestratorView` (the Runs tab of the panel under the editor).
+- **Stores/UI:** `src/stores/orchestrator.ts` + `views/TaskRunner.tsx` (the scheduler) + `build/TaskFlow.tsx`
+  (the connected flow it draws in the Spec flow's Build step) + `OrchestratorView` (the Runs tab of the panel under the editor).
 - Tasks in a wave run as **parallel concurrent Claude subprocesses** (one `requestId` each),
   capped by `maxConcurrency` — one store field, shown in the panel's Runs tab, Build's *More* menu
   and Library › Settings › Advanced.

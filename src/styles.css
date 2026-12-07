@@ -1190,3 +1190,21 @@ progress {
     animation: none;
   }
 }
+
+/* Build's task flow (components/build/TaskFlow.tsx). A new line of a run's
+   output slides in; a running block's strip sweeps because a run reports no
+   percentage. Both hold still under reduced motion. */
+@keyframes k-flow-line {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes k-flow-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.k-flow-line { animation: k-flow-line 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.k-flow-sweep { animation: k-flow-sweep 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .k-flow-line { animation: none; }
+  .k-flow-sweep { animation: none; width: 100%; }
+}

@@ -7,12 +7,9 @@ import {
   ListChecks,
   Square,
   Wand2,
-  X,
   Rocket,
   ArrowRight,
-  Maximize2,
   AlertTriangle,
-  RotateCcw,
   ChevronDown,
 } from 'lucide-react';
 import { parseTasks, isTaskRunnable, summarize, type ParsedTask } from '../../lib/tasks';
@@ -32,11 +29,10 @@ import { useWorkspace } from '../../stores/workspace';
 import { useModels } from '../../stores/models';
 import { useOrchestrator, isOrchestrated } from '../../stores/orchestrator';
 import { cn } from '../../lib/cn';
-import { isMod } from '../../lib/shortcut';
 import { tr, useT } from '../../lib/i18n';
-import { OctoMark } from '../OctoMark';
 import { TaskInspector } from './TaskInspector';
-import type { ActiveRun, SkillMeta, SpecMeta } from '../../../electron/shared/types';
+import { TaskFlow, TaskFocus, type PreviewLine, type TaskView } from '../build/TaskFlow';
+import type { SkillMeta, SpecMeta } from '../../../electron/shared/types';
 
 interface Props {
   meta: SpecMeta;
@@ -56,12 +52,6 @@ const WAVE_HELP = () =>
     'Una wave es un grupo de tareas que pueden correr en paralelo. Las waves corren en orden: una empieza cuando la anterior está completa.'
   );
 
-/** 42s · 3m 07s — how long a run has been going. */
-function elapsed(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
-}
-
 /**
  * A tool delta arrives as the markdown the main process builds (a bolded tool
  * name plus a backticked path, or a fenced block for Bash). A card has room for
@@ -75,6 +65,16 @@ function toolHeadline(raw: string): string {
     : s.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ');
   const t = line.trim();
   return t.length > 72 ? `${t.slice(0, 71)}…` : t;
+}
+
+/** A line of Claude's prose, without the markdown a preview has no room to render. */
+function proseLine(raw: string): string {
+  const t = raw
+    .replace(/^\s*(#{1,6}|[-*>]|\d+\.)\s+/, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.length > 200 ? `${t.slice(0, 199)}…` : t;
 }
 
 export function TaskRunner({
@@ -92,6 +92,8 @@ export function TaskRunner({
   const [refiningTaskId, setRefiningTaskId] = useState<string | null>(null);
   const [refineFeedback, setRefineFeedback] = useState('');
   const [inspectId, setInspectId] = useState<string | null>(null);
+  /** The task the side panel is held on; null = it follows whatever is running. */
+  const [pinId, setPinId] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
 
   const push = useChat((s) => s.push);
@@ -129,21 +131,63 @@ export function TaskRunner({
   );
   const anyRunning = runningCount > 0;
 
-  // What each running task is doing right now: the last tool it called. The
-  // orchestrator's run record does not carry it, so it is read off the stream
-  // (as the Travel Display does). Lost on remount — the card then shows elapsed
-  // time alone until the next tool call.
-  const [tools, setTools] = useState<Record<string, string>>({});
+  // What each task's run is doing: its tool calls and the lines Claude writes,
+  // read off the stream (the orchestrator's run record does not carry them) and
+  // kept per task, so a finished block still shows how it ended. Deltas arrive
+  // per token, so they are buffered and flushed a few times a second. Lost on
+  // remount — the block then shows its state alone until the next line.
+  const [previews, setPreviews] = useState<Record<string, { requestId: string; lines: PreviewLine[] }>>({});
   useEffect(() => {
+    const buf = new Map<string, { requestId: string; lines: (PreviewLine & { raw?: string })[] }>();
+    let seq = 0;
+    let timer: number | null = null;
+    const flush = () => {
+      timer = null;
+      setPreviews((prev) => {
+        const next = { ...prev };
+        for (const [taskId, p] of buf) next[taskId] = { requestId: p.requestId, lines: p.lines.slice() };
+        return next;
+      });
+    };
     const off = window.octo.claude.onEvent((ev) => {
-      if (ev.type !== 'delta' || ev.channel !== 'tool' || !ev.text) return;
+      if (ev.type !== 'delta' || !ev.text) return;
+      const channel = ev.channel ?? 'text';
+      if (channel !== 'tool' && channel !== 'text') return;
       const run = useOrchestrator.getState().runs[ev.requestId];
       if (!run || run.specId !== meta.id || !run.taskId) return;
-      const headline = toolHeadline(ev.text);
-      if (headline) setTools((prev) => ({ ...prev, [ev.requestId]: headline }));
+      let p = buf.get(run.taskId);
+      if (!p || p.requestId !== ev.requestId) {
+        p = { requestId: ev.requestId, lines: [] };
+        buf.set(run.taskId, p);
+      }
+      if (channel === 'tool') {
+        const headline = toolHeadline(ev.text);
+        if (headline) p.lines.push({ n: seq++, kind: 'tool', text: headline });
+      } else {
+        // Prose streams in fragments: grow the last line until a newline ends it.
+        // `raw` is the unfinished line as it arrived; a finished line has none.
+        const last = p.lines[p.lines.length - 1];
+        const open = last && last.kind === 'text' && last.raw !== undefined ? last : null;
+        const parts = ((open?.raw ?? '') + ev.text).split('\n');
+        if (open) p.lines.pop();
+        const lines = p.lines;
+        parts.forEach((part, i) => {
+          const text = proseLine(part);
+          if (!text) return;
+          lines.push({
+            n: open && i === 0 ? open.n : seq++,
+            kind: 'text',
+            text,
+            raw: i < parts.length - 1 ? undefined : part,
+          });
+        });
+      }
+      if (p.lines.length > 40) p.lines.splice(0, p.lines.length - 40);
+      if (timer === null) timer = window.setTimeout(flush, 120);
     });
     return () => {
       off();
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [meta.id]);
   // A clock that only ticks while something is running, for the elapsed time.
@@ -783,6 +827,41 @@ export function TaskRunner({
   const waveProgress =
     currentWaveIdx === -1 ? groups.length : currentWaveIdx + 1;
 
+  // One picture per task, shared by the flow and the side panel.
+  const slotsBusy = runningCount >= maxConcurrency;
+  const views: Record<string, TaskView> = {};
+  for (const task of doc.tasks) {
+    const run = activeRuns.find((r) => r.taskId === task.id) ?? null;
+    const error = run ? null : (failedTasks.get(task.id) ?? null);
+    const runnable = isTaskRunnable(task, doc.tasks);
+    views[task.id] = {
+      state: task.done
+        ? 'done'
+        : run
+          ? 'running'
+          : error
+            ? 'failed'
+            : !runnable
+              ? 'locked'
+              : slotsBusy
+                ? 'queued'
+                : 'ready',
+      agent: run?.agent ?? null,
+      startedAt: run?.startedAt ?? null,
+      lines: previews[task.id]?.lines ?? [],
+      error,
+    };
+  }
+  // The panel follows the work: what is running, else what broke, else what is next.
+  const autoFocusId =
+    (
+      doc.tasks.find((x) => views[x.id].state === 'running') ??
+      doc.tasks.find((x) => views[x.id].state === 'failed') ??
+      doc.tasks.find((x) => views[x.id].state === 'ready') ??
+      doc.tasks[doc.tasks.length - 1]
+    )?.id ?? null;
+  const focusTask = doc.tasks.find((x) => x.id === (pinId ?? autoFocusId)) ?? doc.tasks.find((x) => x.id === autoFocusId) ?? null;
+
   const changeConcurrency = async (n: number) => {
     const clamped = Math.max(1, Math.min(8, n));
     setMaxConcurrency(clamped);
@@ -992,86 +1071,46 @@ export function TaskRunner({
         )}
       </div>
 
-      {/* Waves inline — the tasks doc rendered as dependency waves */}
-      <div className="flex-1 overflow-y-auto px-6 pb-10 pt-3">
-        <div className="mx-auto w-full max-w-[var(--k-wide-max)] space-y-7">
-          {groups.map(([num, tasks]) => {
-            const wavePending = tasks.some((t) => !t.done && isTaskRunnable(t, doc.tasks));
-            const waveDone = tasks.filter((t) => t.done).length;
-            const allWaveDone = waveDone === tasks.length;
-            const waveRunning = tasks.filter((t) => runningTaskIds.has(t.id)).length;
-            const blockedBy =
-              !allWaveDone && !wavePending && waveRunning === 0 && num > 1
-                ? t(`waits for wave ${num - 1}`, `espera a la wave ${num - 1}`)
-                : null;
-            return (
-              <section key={num}>
-                <div className="flex items-center gap-2.5 mb-2.5">
-                  <span
-                    title={WAVE_HELP()}
-                    className={cn(
-                      'font-mono text-[11px] tracking-[0.14em] font-semibold cursor-help',
-                      allWaveDone ? 'text-ok' : waveRunning > 0 ? 'text-accent' : 'text-faint'
-                    )}
-                  >
-                    WAVE {num}
-                  </span>
-                  {allWaveDone ? (
-                    <CheckCircle2 size={13} className="text-ok" />
-                  ) : waveRunning > 0 ? (
-                    <span className="flex items-center gap-1 font-mono text-[10px] text-accent">
-                      <span className="w-2 h-2 rounded-full bg-accent animate-pulse-dot" />
-                      {waveRunning} {t('running', 'en curso')}
-                    </span>
-                  ) : null}
-                  <span className="font-mono text-[10.5px] text-faint tabular-nums">
-                    {waveDone}/{tasks.length}
-                  </span>
-                  {blockedBy && (
-                    <span className="font-mono text-[10px] text-ink-600">· {blockedBy}</span>
-                  )}
-                  <span className="flex-1 h-px bg-ink-800/70" />
-                  {wavePending && (
-                    <button
-                      onClick={() => runWave(num)}
-                      title={t(
-                        "Runs this wave's ready tasks in parallel, then stops",
-                        'Ejecuta en paralelo las tareas listas de esta wave y se detiene'
-                      )}
-                      className="flex items-center gap-1 px-1.5 py-1 rounded-md text-faint text-[11px] hover:text-ink-100 transition"
-                    >
-                      <Play size={10} /> {t('Run wave', 'Ejecutar wave')}
-                    </button>
-                  )}
-                </div>
-                <div className="ml-2 pl-4 border-l border-ink-800/60 space-y-1">
-                  {tasks.map((t) => (
-                    <TaskCard
-                      key={t.id}
-                      task={t}
-                      runnable={isTaskRunnable(t, doc.tasks)}
-                      running={runningTaskIds.has(t.id)}
-                      run={activeRuns.find((r) => r.taskId === t.id) ?? null}
-                      now={now}
-                      tool={tools[activeRuns.find((r) => r.taskId === t.id)?.requestId ?? ''] ?? null}
-                      disabled={runningCount >= maxConcurrency && !runningTaskIds.has(t.id)}
-                      refining={refiningTaskId === t.id}
-                      refineFeedback={refineFeedback}
-                      error={runningTaskIds.has(t.id) ? null : (failedTasks.get(t.id) ?? null)}
-                      onRun={() => runTask(t)}
-                      onStop={() => stopTask(t.id)}
-                      onInspect={() => setInspectId(t.id)}
-                      onRefineStart={() => startRefine(t)}
-                      onRefineChange={setRefineFeedback}
-                      onRefineSubmit={() => submitRefine(t)}
-                      onRefineCancel={cancelRefine}
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
+      {/* The plan as a connected flow, beside the task it is pointed at. */}
+      <div className="flex-1 min-h-0 flex flex-col xl:flex-row gap-3 p-3">
+        <div className="flex-1 min-h-[280px] min-w-0">
+          <TaskFlow
+            groups={groups}
+            views={views}
+            now={now}
+            selectedId={focusTask?.id ?? null}
+            slotsBusy={slotsBusy}
+            waveReady={(num) =>
+              doc.tasks.some((x) => x.waveNum === num && !x.done && !runningTaskIds.has(x.id) && isTaskRunnable(x, doc.tasks))
+            }
+            onSelect={setPinId}
+            onInspect={setInspectId}
+            onRun={runTask}
+            onStop={stopTask}
+            onRunWave={runWave}
+          />
         </div>
+        {focusTask && (
+          <div className="shrink-0 min-h-0 max-h-[45%] xl:max-h-none xl:w-[clamp(300px,26vw,380px)]">
+            <TaskFocus
+              task={focusTask}
+              view={views[focusTask.id]}
+              now={now}
+              pinned={pinId === focusTask.id && autoFocusId !== focusTask.id}
+              slotsBusy={slotsBusy && !runningTaskIds.has(focusTask.id)}
+              refining={refiningTaskId === focusTask.id}
+              refineFeedback={refineFeedback}
+              onFollow={() => setPinId(null)}
+              onInspect={() => setInspectId(focusTask.id)}
+              onRun={() => runTask(focusTask)}
+              onStop={() => stopTask(focusTask.id)}
+              onRefineStart={() => startRefine(focusTask)}
+              onRefineChange={setRefineFeedback}
+              onRefineSubmit={() => submitRefine(focusTask)}
+              onRefineCancel={cancelRefine}
+            />
+          </div>
+        )}
       </div>
 
       {inspectId &&
@@ -1081,263 +1120,6 @@ export function TaskRunner({
             <TaskInspector task={t} meta={meta} onClose={() => setInspectId(null)} />
           ) : null;
         })()}
-    </div>
-  );
-}
-
-function TaskCard({
-  task,
-  runnable,
-  running,
-  run,
-  now,
-  tool,
-  disabled,
-  refining,
-  refineFeedback,
-  error,
-  onRun,
-  onStop,
-  onInspect,
-  onRefineStart,
-  onRefineChange,
-  onRefineSubmit,
-  onRefineCancel,
-}: {
-  task: ParsedTask;
-  runnable: boolean;
-  running: boolean;
-  /** the live run, while there is one — who is on it and since when */
-  run: ActiveRun | null;
-  now: number;
-  /** the last tool the run called, when one has been seen */
-  tool: string | null;
-  disabled: boolean;
-  refining: boolean;
-  refineFeedback: string;
-  /** the last run's error, when it failed and nothing has succeeded since */
-  error: string | null;
-  onRun: () => void;
-  onStop: () => void;
-  onInspect: () => void;
-  onRefineStart: () => void;
-  onRefineChange: (v: string) => void;
-  onRefineSubmit: () => void;
-  onRefineCancel: () => void;
-}) {
-  const t = useT();
-  const agent = run?.agent ?? null;
-  const state = task.done
-    ? 'done'
-    : running
-      ? 'running'
-      : error
-        ? 'failed'
-        : runnable
-          ? 'ready'
-          : 'locked';
-  return (
-    <div
-      onClick={onInspect}
-      title={t('Open the task — agent, run details and transcript', 'Abrir la tarea — agent, detalles de la corrida y transcript')}
-      className={cn(
-        'group relative rounded-lg px-3 py-2 transition cursor-pointer font-mono',
-        state === 'running'
-          ? 'bg-accent/[0.06]'
-          : state === 'failed'
-            ? 'bg-bad/[0.06] ring-1 ring-bad/25'
-            : 'hover:bg-ink-50/[0.03]',
-        state === 'done' && 'opacity-60 hover:opacity-90'
-      )}
-    >
-      {/* Kiro-style inline action line above the task text */}
-      <div className="flex items-center gap-2 mb-1 text-[12px]">
-        {state === 'running' ? (
-          <span className="flex items-center gap-2">
-            <span className="flex items-center gap-1.5 text-accent">
-              <OctoMark animated className="w-4" /> {t('Running', 'En curso')}
-              {run?.startedAt ? (
-                <span className="tabular-nums text-accent/80">· {elapsed(now - run.startedAt)}</span>
-              ) : null}
-            </span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onStop();
-              }}
-              title={t(
-                'Stop this task only — the rest of the wave keeps running',
-                'Detiene solo esta tarea — el resto de la wave sigue corriendo'
-              )}
-              className="flex items-center gap-1 text-faint hover:text-bad transition"
-            >
-              <Square size={10} /> {t('Stop', 'Detener')}
-            </button>
-          </span>
-        ) : state === 'failed' && !refining ? (
-          <span className="flex items-center gap-2.5">
-            <span className="flex items-center gap-1.5 text-bad font-semibold">
-              <AlertTriangle size={12} /> {t('Failed', 'Falló')}
-            </span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onRun();
-              }}
-              disabled={disabled || !runnable}
-              title={
-                !runnable
-                  ? t('Waits for a task that is not finished', 'Espera a una tarea que no terminó')
-                  : disabled
-                    ? t('Every parallel slot is busy — wait for a task to finish', 'Todos los lugares en paralelo están ocupados — esperá a que termine una tarea')
-                    : t('Run this task again', 'Volver a ejecutar esta tarea')
-              }
-              className="flex items-center gap-1 text-ink-100 hover:text-accent transition disabled:opacity-50"
-            >
-              <RotateCcw size={11} /> {t('Retry', 'Reintentar')}
-            </button>
-            <span className="text-faint">{t('Open the task for the full transcript', 'Abrí la tarea para ver el transcript completo')}</span>
-          </span>
-        ) : state === 'ready' && !refining ? (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onRun();
-            }}
-            disabled={disabled}
-            title={
-              disabled
-                ? t('Every parallel slot is busy — wait for a task to finish', 'Todos los lugares en paralelo están ocupados — esperá a que termine una tarea')
-                : t('Starts one Claude run for this task', 'Inicia una corrida de Claude para esta tarea')
-            }
-            className={cn(
-              'flex items-center gap-1.5 transition',
-              disabled ? 'text-ink-600 cursor-not-allowed' : 'text-accent hover:text-accent-2'
-            )}
-          >
-            <Play size={11} /> Start task
-          </button>
-        ) : state === 'done' && !refining ? (
-          <span className="flex items-center gap-2">
-            <span className="flex items-center gap-1.5 text-ok">
-              <CheckCircle2 size={12} /> {t('Completed', 'Completada')}
-            </span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onRefineStart();
-              }}
-              disabled={disabled}
-              title={t(
-                "The output isn't right? Give Claude targeted feedback to adjust this task's work.",
-                '¿El resultado no está bien? Dale a Claude feedback puntual para ajustar el trabajo de esta tarea.'
-              )}
-              className="flex items-center gap-1 text-faint hover:text-ink-100 transition disabled:opacity-50"
-            >
-              <Wand2 size={11} /> {t('Refine', 'Refinar')}
-            </button>
-          </span>
-        ) : state === 'locked' ? (
-          <span className="text-ink-600">
-            {task.dependencies.length > 0
-              ? `${t('Waits for', 'Espera a')} ${task.dependencies.join(', ')}`
-              : t('Waits for the wave before it', 'Espera a la wave anterior')}
-          </span>
-        ) : null}
-        <span className="ml-auto flex items-center gap-2 shrink-0">
-          {running && agent && (
-            <span className="text-[10px] text-faint truncate max-w-[130px]">{agent}</span>
-          )}
-          {task.agent && <span className="text-[10px] text-accent/80">@{task.agent}</span>}
-          <Maximize2
-            size={12}
-            className="text-faint opacity-0 group-hover:opacity-100 transition"
-          />
-        </span>
-      </div>
-
-      {/* the task as it reads in tasks.md */}
-      <div
-        className={cn(
-          'text-[13px] leading-relaxed',
-          task.done ? 'line-through decoration-ink-700 text-faint' : 'text-ink-100'
-        )}
-      >
-        <span className={cn('mr-2', task.done ? 'text-ok' : 'text-faint')}>
-          [{task.done ? 'x' : ' '}]
-        </span>
-        <span className={cn('mr-1.5', state === 'running' ? 'text-accent' : 'text-accent-2/90')}>
-          {task.id}:
-        </span>
-        {task.description || t('(no description)', '(sin descripción)')}
-      </div>
-
-      {state === 'failed' && error && (
-        <div className="mt-1.5 rounded-md bg-bad/10 px-2 py-1.5 text-[11.5px] text-bad break-words">
-          {firstLine(error)}
-        </div>
-      )}
-
-      {task.dependencies.length > 0 && !task.done && state !== 'locked' && (
-        <div className="mt-0.5 pl-8 text-[11px] italic text-accent-2/60">
-          {t('Depends on', 'Depende de')}: {task.dependencies.join(', ')}
-        </div>
-      )}
-
-      {/* What the run is doing right now — a bare moving bar says only "busy". */}
-      {state === 'running' && (
-        <div className="mt-1.5 pl-8 flex items-center gap-2 text-[11.5px] text-dim min-w-0">
-          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse-dot shrink-0" />
-          <span className="truncate">
-            {tool ??
-              t(
-                'Working… the full transcript appears in the task once it finishes.',
-                'Trabajando… el transcript completo aparece en la tarea cuando termina.'
-              )}
-          </span>
-        </div>
-      )}
-
-      {refining && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="mt-2.5 rounded-lg bg-bg/60 p-2 space-y-2"
-        >
-          <div className="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-accent font-semibold">
-            <Wand2 size={11} /> {t('REFINE', 'REFINAR')} {task.id}
-          </div>
-          <textarea
-            autoFocus
-            value={refineFeedback}
-            onChange={(e) => onRefineChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && isMod(e.nativeEvent)) onRefineSubmit();
-              if (e.key === 'Escape') onRefineCancel();
-            }}
-            placeholder={t(
-              "What needs to change? e.g. 'use strict TypeScript types', 'add a test for the empty case'…",
-              "¿Qué tiene que cambiar? ej. 'usá tipos estrictos de TypeScript', 'agregá un test para el caso vacío'…"
-            )}
-            rows={3}
-            className="w-full text-[12px] px-2 py-1.5 rounded-md bg-bg focus:ring-1 focus:ring-accent outline-none resize-y"
-          />
-          <div className="flex items-center justify-end gap-1.5">
-            <button
-              onClick={onRefineCancel}
-              className="text-[11px] px-2 py-1 rounded-md text-dim hover:bg-elev"
-            >
-              <X size={11} className="inline -mt-0.5" /> {t('Cancel', 'Cancelar')}
-            </button>
-            <button
-              onClick={onRefineSubmit}
-              disabled={!refineFeedback.trim()}
-              className="text-[11px] flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent text-accent-fg hover:opacity-90 disabled:opacity-40 shadow-glow"
-            >
-              <Wand2 size={11} /> {t('Apply', 'Aplicar')}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -1454,10 +1236,4 @@ function buildRefineSystem(
 - If the feedback is ambiguous or contradicts the spec, ask the user **one** clarifying question before editing.
 
 ${taskBrief({ task, specRel, reqLabel, requirementsMd, planMd, tasksMd })}`;
-}
-
-/** The first non-empty line of an error, capped — a card is not a transcript. */
-function firstLine(error: string): string {
-  const line = error.split('\n').find((l) => l.trim()) ?? error;
-  return line.length > 240 ? `${line.slice(0, 240)}…` : line;
 }
