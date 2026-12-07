@@ -558,7 +558,19 @@ is kept in `localStorage['octo.homeJob']` (default `plan`).
   orchestrator's `maxConcurrency`, 1–4 here), and **Run …**, which calls
   `ui.requestAutopilot(specId)` and opens Build — `TaskRunner` takes the request and starts Run
   all. With every task already ticked the button is *Open Build* and requests nothing; with no
-  approved plan the form points at *Make a plan*.
+  approved plan the form points at *Make a plan*. With a tracker enabled a switch adds a second
+  source, **From a ticket**: the open tickets with no spec, each probed once through
+  `tickets:detail` (`usePlanProbes` — three at a time, cached per `provider|key|updated` for the
+  session, only while this source is on screen) and labelled with what it carries: *n tasks ·
+  n waves*, *plan not approved*, *no plan*. Tickets with a plan sort first; the line under the
+  list says where the plan was read from (`TicketDetail.planSource`) and *Read the plan* opens
+  the ticket overlay. The one filled button follows the probe: **Run KEY** → `runPlanFromTicket`
+  (seed + link the spec, advance to Build, `requestAutopilot`; a plan with no `## Tasks` first
+  gets one `draftSpecDoc` run with a *tasks only* instruction, and the spec stops on Plan if that
+  still yields none), **Review the plan of KEY** → `reviewPlanFromTicket` when the tracker says
+  the plan is unapproved (lands on the plan's approval bar; nothing runs), **Make the plan for
+  KEY** → `makePlanFromTicket` when there is none. A plan run from its ticket is linked with
+  `plan-approved` already applied, so the ticket panel never offers to post it back.
 - **Bugfix / Hotfix** (`HotfixForm`) — the short path, `startFix`: always a `bugfix` spec, drafted
   through the Quick plan chain with no stops, landing on Build. **Hotfix, on its own branch**
   first creates `hotfix/<slug>` (`hotfixBranchName`: ASCII, lowercase, ≤ 40 chars) from
@@ -723,16 +735,26 @@ run with `source: 'spec:<file>'` is live for this spec, and a failed draft is a 
 document (*See the run* / *Open Settings*).
 
 **Clarify is a step, and it is skipped when there is nothing to ask.** Approving Requirements goes
-to Clarify only when there are open questions; with none it goes to Plan, whose empty state offers
-**Draft plan with Claude** (filled) and **Find open decisions first** (secondary — runs the
-question finder and moves to Clarify). Clarify stays reachable from the step row once Requirements
+to Clarify only when there are open questions; with none it goes to Plan **and starts the plan
+draft** (`Gate.drafts` — the button reads *Approve requirements → draft the plan* and its tooltip
+names the run, so the run is never a surprise; nothing is started when `plan.md` already has
+content). An empty Plan step reached any other way still offers **Draft plan with Claude**
+(filled) and **Find open decisions first** (secondary — runs the question finder and moves to
+Clarify). Clarify stays reachable from the step row once Requirements
 is approved. The plan run itself still **clarifies before drafting** (Cursor's Plan Mode
 behaviour): when a decision would materially change the plan and `## Resolved Decisions` does not
 cover it, the run writes 1–4 questions into the requirement file's `## Open Questions` and stops
 without writing `plan.md`. `SpecFlow` then moves to Clarify — **only** for this spec's `spec:plan`
-run that actually added questions (the effect used to fire on any run finishing) — under a
-dismissible strip: *Claude stopped before planning to ask N questions.* It only ever stops once,
-and Revise / Improve / Quick Plan (`noStops`) never stop at all. The plan's own shape (areas +
+run that ended with `plan.md` still empty and questions open (new ones, or ones it found still
+unanswered) — under a dismissible strip: *Claude stopped before planning to ask N questions.*
+**A finished run over a still-empty plan is never silent**: with no question to answer, the gate
+bar's status line says the run wrote nothing and that the next draft will not stop. Either case
+sets `planAsked`, as does a question finder that came back empty, and from then on the gate bar's
+Draft passes `noStops` — the asking round is spent, so pressing Draft again cannot loop. It only
+ever stops once, and Revise / Improve / Quick Plan (`noStops`) never stop at all.
+`parseOpenQuestions` is tolerant for the same reason: a numbered or un-boxed item counts when it
+is a question (`1. Which store?`), and `- [ ] None` / `N/A` / *Ninguna* is a filled-in empty
+section, not a question that sends a simple spec to Clarify to answer the word "None". The plan's own shape (areas +
 literal contracts + `## Critical Decisions`) is documented in
 [`data-model.md`](./data-model.md#planmd-anatomy-cursor-style).
 
@@ -1451,7 +1473,8 @@ draft**. `QuestionsView` renders in two variants —
 - **`variant="stage"`** — the **Clarify step** of the spec's step row. Approving the Requirements
   gate lands here **only when there are open questions**; with none it goes straight to Plan. One
   footer button says what it does — **Apply N decisions and draft the plan** (or *…and open the
-  plan* when `plan.md` already exists, *Go to Plan* with nothing to apply) — which writes the
+  plan* when `plan.md` already exists; with **no questions at all** and no plan it is *Draft the
+  plan*, so an empty Clarify is not a dead end; *Go to Plan* otherwise) — which writes the
   decisions and, if `plan.md` is empty, starts the plan draft (with `noStops`, since the user just
   had their round). *Find open decisions* appears once: in the empty state, or as *Find more* in
   the header when questions exist. The five-buttons-for-three-actions empty stop is gone.

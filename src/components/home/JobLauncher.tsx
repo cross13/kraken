@@ -25,11 +25,14 @@ import {
   planSpec,
   planSpecFromTicket,
   quickPlanSpec,
+  reviewPlanFromTicket,
+  runPlanFromTicket,
   specKindFromText,
   startFix,
 } from '../../lib/specActions';
 import { draftTicket, type DraftedTicket } from '../../lib/ticketDraft';
 import { parseTasks, summarize } from '../../lib/tasks';
+import { extractTasksSection } from '../../../electron/shared/planTasks';
 import { useT } from '../../lib/i18n';
 import { isMod } from '../../lib/shortcut';
 import { cn } from '../../lib/cn';
@@ -40,6 +43,7 @@ import type {
   SpecKind,
   SpecMeta,
   TicketAction,
+  TicketDetail,
   TicketProviderConfig,
   TicketSummary,
 } from '../../../electron/shared/types';
@@ -284,7 +288,17 @@ export function JobLauncher({ tickets, onError }: Props) {
               onError={onError}
             />
           )}
-          {job === 'run' && <RunForm specs={specs} goPlan={() => setJob('plan')} />}
+          {job === 'run' && (
+            <RunForm
+              root={root}
+              specs={specs}
+              groups={tickets.groups}
+              loading={tickets.loading}
+              hasProviders={providers.length > 0}
+              goPlan={() => setJob('plan')}
+              onError={onError}
+            />
+          )}
           {job === 'hotfix' && <HotfixForm onError={onError} />}
         </div>
       </div>
@@ -922,9 +936,86 @@ function PlanForm({
 
 // ───────────────────────────── 03 · Run a plan ─────────────────────────────
 
-function RunForm({ specs, goPlan }: { specs: SpecMeta[]; goPlan: () => void }) {
+/**
+ * What one ticket's plan looks like from here: read once per ticket version
+ * and kept for the session, so switching jobs and back asks the tracker nothing.
+ */
+type PlanProbe =
+  | { state: 'none' }
+  | { state: 'failed'; error: string }
+  | { state: 'plan'; detail: TicketDetail; tasks: number; waves: number };
+
+const probeCache = new Map<string, Promise<PlanProbe>>();
+
+function probePlan(root: string, tk: TicketSummary): Promise<PlanProbe> {
+  const id = `${root}|${tk.provider}|${tk.key}|${tk.updated ?? ''}`;
+  let hit = probeCache.get(id);
+  if (!hit) {
+    hit = window.octo.tickets
+      .detail({ root, providerId: tk.provider, ticket: tk })
+      .then((res): PlanProbe => {
+        const plan = res.detail.plan?.trim();
+        if (!plan) return res.ok ? { state: 'none' } : { state: 'failed', error: res.error ?? '' };
+        const section = extractTasksSection(plan);
+        const doc = section ? parseTasks(section) : null;
+        return {
+          state: 'plan',
+          detail: res.detail,
+          tasks: doc?.tasks.length ?? 0,
+          waves: doc ? new Set(doc.tasks.map((x) => x.waveNum)).size : 0,
+        };
+      })
+      .catch((e): PlanProbe => ({ state: 'failed', error: message(e) }));
+    probeCache.set(id, hit);
+    // A failure is not a fact about the ticket: let the next look ask again.
+    void hit.then((r) => r.state === 'failed' && probeCache.delete(id));
+  }
+  return hit;
+}
+
+/** Reads the plan of every listed ticket, three at a time, as rows resolve. */
+function usePlanProbes(root: string, items: TicketSummary[], enabled: boolean) {
+  const [probes, setProbes] = useState<Record<string, PlanProbe>>({});
+  const ids = items.map((tk) => `${tk.provider}:${tk.key}:${tk.updated ?? ''}`).join('|');
+  useEffect(() => {
+    if (!enabled || items.length === 0) return;
+    let live = true;
+    const queue = [...items];
+    const worker = async () => {
+      for (let tk = queue.shift(); tk && live; tk = queue.shift()) {
+        const res = await probePlan(root, tk);
+        const id = `${tk.provider}:${tk.key}`;
+        if (live) setProbes((prev) => ({ ...prev, [id]: res }));
+      }
+    };
+    void Promise.all([worker(), worker(), worker()]);
+    return () => {
+      live = false;
+    };
+  }, [root, ids, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  return probes;
+}
+
+function RunForm({
+  root,
+  specs,
+  groups,
+  loading,
+  hasProviders,
+  goPlan,
+  onError,
+}: {
+  root: string;
+  specs: SpecMeta[];
+  groups: TicketGroup[];
+  loading: boolean;
+  hasProviders: boolean;
+  goPlan: () => void;
+  onError: (m: string) => void;
+}) {
   const t = useT();
   const openSpec = useUi((s) => s.openSpec);
+  const openOverlay = useUi((s) => s.openOverlay);
   const requestAutopilot = useUi((s) => s.requestAutopilot);
   const maxConcurrency = useOrchestrator((s) => s.maxConcurrency);
   const setMaxConcurrency = useOrchestrator((s) => s.setMaxConcurrency);
@@ -961,22 +1052,258 @@ function RunForm({ specs, goPlan }: { specs: SpecMeta[]; goPlan: () => void }) {
   const chosen = ready.find((s) => s.id === picked) ?? ready[0];
   const left = chosen ? (stats[chosen.id]?.total ?? 0) - (stats[chosen.id]?.done ?? 0) : 0;
 
+  // ---- the other source: a plan that lives on a ticket ----
+  const [from, setFrom] = useState<'specs' | 'tickets'>(
+    () => (ready.length === 0 && hasProviders ? 'tickets' : 'specs')
+  );
+  const source = hasProviders ? from : 'specs';
+  const [query, setQuery] = useState('');
+  const [pickedTicket, setPickedTicket] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // A ticket with a spec is on the board already — and, once approved, in the
+  // other list. What is left here is work whose plan exists only in the tracker.
+  const open = useMemo(() => {
+    const taken = new Set(specs.map((s) => s.ticket?.key).filter(Boolean));
+    return groups
+      .flatMap((g) => g.tickets.map((tk) => ({ tk, provider: g.provider })))
+      .filter(({ tk }) => !taken.has(tk.key));
+  }, [groups, specs]);
+  const probes = usePlanProbes(
+    root,
+    useMemo(() => open.map((o) => o.tk), [open]),
+    source === 'tickets'
+  );
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rank = (p?: PlanProbe) => (p?.state === 'plan' ? 0 : p ? 2 : 1);
+    return open
+      .map((o) => ({ ...o, probe: probes[`${o.tk.provider}:${o.tk.key}`] }))
+      .filter(({ tk }) => !q || `${tk.key} ${tk.title}`.toLowerCase().includes(q))
+      .sort((a, b) => rank(a.probe) - rank(b.probe));
+  }, [open, probes, query]);
+  const row = rows.find(({ tk }) => `${tk.provider}:${tk.key}` === pickedTicket) ?? rows[0];
+  const probe = row?.probe;
+  const plan = probe?.state === 'plan' ? probe : null;
+  const unapproved = plan?.detail.planApproved === false;
+
+  const launch = (fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    void fn()
+      .catch((e) => onError(message(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const where = (d: TicketDetail) =>
+    d.planSource === 'subtask'
+      ? t(`read from its sub-task ${d.planRef ?? ''}`, `leído de su sub-task ${d.planRef ?? ''}`)
+      : d.planSource === 'comment'
+        ? t('read from a comment', 'leído de un comentario')
+        : d.planSource === 'description'
+          ? t('read from the description', 'leído de la descripción')
+          : t('read from the ticket', 'leído del ticket');
+
+  const concurrency = (
+    <div className="flex items-center gap-2.5">
+      <span className="text-[12px] font-medium text-faint">{t('Agents at once', 'Agentes a la vez')}</span>
+      <Seg
+        ariaLabel={t('Agents at once', 'Agentes a la vez')}
+        value={Math.min(maxConcurrency, 4)}
+        onChange={setMaxConcurrency}
+        options={[1, 2, 3, 4].map((n) => ({ value: n, label: String(n) }))}
+      />
+    </div>
+  );
+
   return (
     <>
       <Heading
         title={t('Run a plan', 'Ejecutar un plan')}
-        text={t(
-          'Only plans you already approved are listed. Tasks run wave by wave.',
-          'Solo aparecen los planes que ya aprobaste. Las tareas corren wave por wave.'
-        )}
+        text={
+          source === 'tickets'
+            ? t(
+                'The plan is read from the ticket — nothing is drafted again. Tasks run wave by wave.',
+                'El plan se lee del ticket — no se redacta de nuevo. Las tareas corren wave por wave.'
+              )
+            : t(
+                'Only plans you already approved are listed. Tasks run wave by wave.',
+                'Solo aparecen los planes que ya aprobaste. Las tareas corren wave por wave.'
+              )
+        }
       />
-      {ready.length === 0 ? (
+      {hasProviders && (
+        <Seg
+          ariaLabel={t('Where the plan is', 'Dónde está el plan')}
+          value={source}
+          onChange={setFrom}
+          options={[
+            { value: 'specs', label: t(`Approved here (${ready.length})`, `Aprobados acá (${ready.length})`) },
+            { value: 'tickets', label: t('From a ticket', 'Desde un ticket') },
+          ]}
+        />
+      )}
+
+      {source === 'tickets' ? (
+        <>
+          <div className="relative">
+            <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+            <input
+              className={cn(field, 'pl-8 py-2')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label={t('Find a ticket', 'Buscar un ticket')}
+              placeholder={t('Find a ticket…', 'Buscar un ticket…')}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5 max-h-[126px] overflow-y-auto -mr-2 pr-2">
+            {rows.slice(0, 40).map(({ tk, provider, probe: p }) => {
+              const on = row?.tk.key === tk.key && row?.tk.provider === tk.provider;
+              return (
+                <button
+                  key={`${provider.id}:${tk.key}`}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setPickedTicket(`${tk.provider}:${tk.key}`)}
+                  className={cn(
+                    'flex items-center gap-2.5 px-3 py-2 rounded-[10px] border text-left transition',
+                    on ? 'border-accent bg-elev/60' : 'border-ink-800 hover:border-ink-600'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'w-3.5 h-3.5 rounded-full shrink-0',
+                      on ? 'border-[4.5px] border-accent' : 'border-[1.5px] border-ink-600'
+                    )}
+                  />
+                  <TrackerMark provider={provider} size={12} />
+                  <span className="font-mono text-[11.5px] text-dim shrink-0">{tk.key}</span>
+                  <span className={cn('text-[13px] truncate', p && p.state !== 'plan' ? 'text-dim' : 'text-ink-50')}>
+                    {tk.title}
+                  </span>
+                  <span className="ml-auto shrink-0 text-[11.5px] tabular-nums">
+                    {!p ? (
+                      <Loader2 size={12} className="animate-spin text-faint" />
+                    ) : p.state === 'plan' ? (
+                      p.detail.planApproved === false ? (
+                        <span className="text-warn">{t('plan not approved', 'plan sin aprobar')}</span>
+                      ) : (
+                        <span className="text-good">
+                          {p.tasks > 0
+                            ? `${p.tasks} ${p.tasks === 1 ? 'task' : 'tasks'} · ${p.waves} ${p.waves === 1 ? 'wave' : 'waves'}`
+                            : t('plan', 'plan')}
+                        </span>
+                      )
+                    ) : p.state === 'failed' ? (
+                      <span className="text-bad">{t('not read', 'no se leyó')}</span>
+                    ) : (
+                      <span className="text-faint">{t('no plan', 'sin plan')}</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            {rows.length === 0 && (
+              <p className="m-0 py-3 text-[12.5px] text-faint">
+                {loading
+                  ? t('Reading the trackers…', 'Leyendo los trackers…')
+                  : query
+                    ? t('No open ticket matches.', 'Ningún ticket abierto coincide.')
+                    : t('No open tickets without a spec.', 'No hay tickets abiertos sin spec.')}
+              </p>
+            )}
+          </div>
+
+          {row && (
+            <p className="m-0 text-[12px] leading-relaxed text-dim" aria-live="polite">
+              {!probe ? (
+                t(`Reading ${row.tk.key}…`, `Leyendo ${row.tk.key}…`)
+              ) : probe.state === 'failed' ? (
+                <span className="text-bad">
+                  {t(`${row.tk.key} could not be read`, `No se pudo leer ${row.tk.key}`)}
+                  {probe.error ? `: ${probe.error}` : '.'}
+                </span>
+              ) : probe.state === 'none' ? (
+                t(
+                  `${row.tk.key} carries no plan yet. Make one from the ticket and it stops for your approval.`,
+                  `${row.tk.key} todavía no trae un plan. Hacelo desde el ticket y frena a esperar tu aprobación.`
+                )
+              ) : (
+                <>
+                  {unapproved
+                    ? t('The plan is written but not approved in the tracker', 'El plan está escrito pero sin aprobar en el tracker')
+                    : probe.detail.planApproved
+                      ? t(
+                          `Plan approved${probe.detail.planApprovedBy ? ` by ${probe.detail.planApprovedBy}` : ''}`,
+                          `Plan aprobado${probe.detail.planApprovedBy ? ` por ${probe.detail.planApprovedBy}` : ''}`
+                        )
+                      : 'Plan'}
+                  {', '}
+                  {where(probe.detail)}.{' '}
+                  {!unapproved &&
+                    probe.tasks === 0 &&
+                    t(
+                      'It has no task list: Claude adds the waves first, changing nothing else. ',
+                      'No tiene lista de tareas: Claude agrega las waves primero, sin cambiar nada más. '
+                    )}
+                  <button
+                    className={cn(quiet, 'text-[12px]')}
+                    onClick={() => openOverlay({ kind: 'ticket', ticket: row.tk, provider: row.provider })}
+                  >
+                    {t('Read the plan', 'Leer el plan')}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+
+          {plan && !unapproved && concurrency}
+
+          <button
+            className={cn(primary, 'mt-auto')}
+            disabled={!row || !probe || probe.state === 'failed' || busy}
+            onClick={() => {
+              if (!row || !probe) return;
+              if (!plan) launch(() => makePlanFromTicket(row.tk));
+              else if (unapproved) launch(() => reviewPlanFromTicket(row.tk));
+              else launch(() => runPlanFromTicket(row.tk));
+            }}
+          >
+            {busy ? <Loader2 size={15} className="animate-spin" /> : plan && !unapproved ? <Play size={15} /> : null}
+            {!row
+              ? t('Run a plan', 'Ejecutar un plan')
+              : !probe || probe.state === 'failed'
+                ? t(`Run ${row.tk.key}`, `Ejecutar ${row.tk.key}`)
+                : !plan
+                  ? t(`Make the plan for ${row.tk.key}`, `Hacer el plan de ${row.tk.key}`)
+                  : unapproved
+                    ? t(`Review the plan of ${row.tk.key}`, `Revisar el plan de ${row.tk.key}`)
+                    : t(`Run ${row.tk.key}`, `Ejecutar ${row.tk.key}`)}
+          </button>
+          <p className="m-0 text-center text-[12px] text-faint">
+            {unapproved
+              ? t(
+                  'It opens on the plan’s approval bar. Nothing runs until you approve.',
+                  'Abre en la barra de aprobación del plan. No corre nada hasta que apruebes.'
+                )
+              : t(
+                  'A spec is created from the ticket and linked to it; the plan is not posted back.',
+                  'Se crea un spec desde el ticket, vinculado a él; el plan no se vuelve a publicar.'
+                )}
+          </p>
+        </>
+      ) : ready.length === 0 ? (
         <>
           <p className="m-0 text-[13px] text-dim leading-relaxed">
-            {t(
-              'No plan is approved yet. Make one, approve it, and it shows up here.',
-              'Todavía no hay ningún plan aprobado. Hacé uno, aprobalo, y aparece acá.'
-            )}
+            {hasProviders
+              ? t(
+                  'No plan is approved here yet. Make one and approve it, or run one that is already on a ticket.',
+                  'Todavía no hay ningún plan aprobado acá. Hacé uno y aprobalo, o ejecutá uno que ya esté en un ticket.'
+                )
+              : t(
+                  'No plan is approved yet. Make one, approve it, and it shows up here.',
+                  'Todavía no hay ningún plan aprobado. Hacé uno, aprobalo, y aparece acá.'
+                )}
           </p>
           <button className={cn(primary, 'mt-auto')} onClick={goPlan}>
             {t('Make a plan', 'Hacer un plan')}
@@ -1016,15 +1343,7 @@ function RunForm({ specs, goPlan }: { specs: SpecMeta[]; goPlan: () => void }) {
               );
             })}
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className="text-[12px] font-medium text-faint">{t('Agents at once', 'Agentes a la vez')}</span>
-            <Seg
-              ariaLabel={t('Agents at once', 'Agentes a la vez')}
-              value={Math.min(maxConcurrency, 4)}
-              onChange={setMaxConcurrency}
-              options={[1, 2, 3, 4].map((n) => ({ value: n, label: String(n) }))}
-            />
-          </div>
+          {concurrency}
           <button
             className={cn(primary, 'mt-auto')}
             disabled={!chosen}

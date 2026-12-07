@@ -138,6 +138,9 @@ export function SpecFlow({ specId }: { specId: string }) {
   // Set when a plan run came back with questions instead of a plan, so the jump
   // to Clarify is explained instead of just happening.
   const [clarifyNote, setClarifyNote] = useState<number | null>(null);
+  // The plan's one round of asking is spent — a run stopped without drafting,
+  // or the question finder came back empty — so the next draft must not stop.
+  const [planAsked, setPlanAsked] = useState(false);
 
   const debounceRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
@@ -214,11 +217,24 @@ export function SpecFlow({ specId }: { specId: string }) {
         setViews((prev) => ({ ...prev, [written]: 'review' }));
       }
       if (written === 'plan' && isStubDoc(res.files.plan ?? '')) {
+        // The run ended without a plan. Either way the screen has to say so:
+        // a finished run over a still-empty document reads as a hang.
         const pending = openQuestionsIn(res.files[firstStageFile(res.meta.kind)] ?? '');
-        if (pending > openAtStartRef.current) {
+        setPlanAsked(true);
+        if (pending > 0) {
+          // Its questions — new ones, or the ones it found still unanswered.
           setPlanTab('clarify');
           setClarifyNote(pending);
+        } else {
+          setSurfaceNote(
+            t(
+              'Claude finished without writing the plan and left no question to answer. Draft again — this time it will not stop to ask.',
+              'Claude terminó sin escribir el plan y no dejó ninguna pregunta para responder. Redactá de nuevo — esta vez no va a frenar a preguntar.'
+            )
+          );
         }
+      } else if (written === 'plan') {
+        setSurfaceNote(null);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -406,6 +422,12 @@ export function SpecFlow({ specId }: { specId: string }) {
       // question it was a forced empty screen between the user and the plan.
       const pending = openQuestionsIn(res.files[firstStageFile(updated.kind)] ?? '');
       goStep(pending > 0 ? 'clarify' : 'plan');
+      // With nothing to answer the plan is the only next thing, so approving
+      // starts it: an empty Plan step waiting for a second click read as a hang.
+      // The run may still ask once — that lands on Clarify, as it always did.
+      if (pending === 0 && isStubDoc(res.files.plan ?? '')) {
+        void draftSpecDoc({ meta: res.meta, files: res.files, file: 'plan', noStops: planAsked });
+      }
     } else if (from === 'plan') {
       goStep('build');
     }
@@ -438,6 +460,7 @@ export function SpecFlow({ specId }: { specId: string }) {
       if (meta.phase === 'requirements') openOverlay({ kind: 'questions', specId: meta.id });
       else goStep('clarify');
     } else {
+      setPlanAsked(true);
       setSurfaceNote(
         t(
           'Claude found no open decision that would change the plan.',
@@ -483,6 +506,7 @@ export function SpecFlow({ specId }: { specId: string }) {
         ? {
             label: firstLabel,
             next: openQuestionCount > 0 ? 'Clarify' : 'Plan',
+            drafts: openQuestionCount === 0 && isStubDoc(files.plan ?? ''),
             atGate: phaseIdx === 0,
             blocked: null,
             onApprove: approve,
@@ -543,6 +567,7 @@ export function SpecFlow({ specId }: { specId: string }) {
       onFindQuestions={docKey === 'plan' ? () => void findQuestions() : undefined}
       surfacing={surfacing}
       note={surfaceNote}
+      noStops={docKey === 'plan' && planAsked}
     />
   ) : null;
 
@@ -896,6 +921,8 @@ interface Gate {
   label: string;
   /** the step approving it opens */
   next: string;
+  /** approving also starts the run that drafts the next document */
+  drafts?: boolean;
   /** true while this is the document the spec is waiting on */
   atGate: boolean;
   /** why it can't be approved yet, or null */
@@ -928,6 +955,7 @@ function DocStage({
   onFindQuestions,
   surfacing,
   note,
+  noStops,
 }: {
   meta: SpecMeta;
   files: Record<string, string>;
@@ -950,6 +978,8 @@ function DocStage({
   surfacing: boolean;
   /** a one-line result to show in the status line (e.g. "no open decision found") */
   note: string | null;
+  /** the asking round is already spent: this draft must write the document */
+  noStops: boolean;
 }) {
   const t = useT();
   const [revising, setRevising] = useState(false);
@@ -1012,7 +1042,7 @@ function DocStage({
   const draft = () => {
     // The composer text that created this spec grounds the very first draft.
     const isFirst = file === firstStageFile(meta.kind);
-    void draftSpecDoc({ meta, files, file, brief: isFirst ? meta.brief : undefined, domainSkills });
+    void draftSpecDoc({ meta, files, file, brief: isFirst ? meta.brief : undefined, domainSkills, noStops });
   };
   const selfReview = () => void draftSpecDoc({ meta, files, file, improve: true, domainSkills });
   const fixFormat = () =>
@@ -1355,15 +1385,21 @@ function DocStage({
                     disabled={approving || drafting || !!gate.blocked}
                     title={
                       gate.blocked ??
-                      t(
-                        `Marks ${stepLabel} approved and opens ${gate.next}. No run is started.`,
-                        `Marca ${stepLabel} como aprobado y abre ${gate.next}. No inicia ninguna corrida.`
-                      )
+                      (gate.drafts
+                        ? t(
+                            `Marks ${stepLabel} approved, opens ${gate.next} and starts one Claude run that drafts plan.md.`,
+                            `Marca ${stepLabel} como aprobado, abre ${gate.next} e inicia una corrida de Claude que redacta plan.md.`
+                          )
+                        : t(
+                            `Marks ${stepLabel} approved and opens ${gate.next}. No run is started.`,
+                            `Marca ${stepLabel} como aprobado y abre ${gate.next}. No inicia ninguna corrida.`
+                          ))
                     }
                     className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
                   >
                     {approving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                    {t('Approve', 'Aprobar')} {stepLabel} <ArrowRight size={12} /> {gate.next}
+                    {t('Approve', 'Aprobar')} {stepLabel} <ArrowRight size={12} />{' '}
+                    {gate.drafts ? t('draft the plan', 'redactar el plan') : gate.next}
                   </button>
                 ) : (
                   <button

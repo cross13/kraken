@@ -248,7 +248,7 @@ const api = {
         error?: string;
       }>,
     /** Attach an existing ticket to a spec, without creating anything. */
-    link: (args: { root: string; specId: string; ticket: TicketSummary }) =>
+    link: (args: { root: string; specId: string; ticket: TicketSummary; applied?: string[] }) =>
       ipcRenderer.invoke('tickets:link', args) as Promise<SpecMeta | null>,
     hasToken: (server: string) => ipcRenderer.invoke('tickets:has-token', server) as Promise<boolean>,
     /** How this server is authenticated right now. */
