@@ -257,6 +257,8 @@ In your chat reply, list the improvements you made as short bullets (what + why)
     createdAt: Date.now(),
     streaming: true,
     agent: routed.name ?? undefined,
+    // The drafting panel reads its live feed back out of this message.
+    runId: requestId,
   });
   chat.setBusy(true, requestId);
 

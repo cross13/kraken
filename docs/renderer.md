@@ -515,7 +515,7 @@ ids are suffixed with `useId()`, because many instances share one document.
   platform (`buildResources: resources`), and `main.ts` sets the dev dock icon (macOS) and the
   win/linux window icon from the same PNG.
 - Live-state touchpoints use the animated mark instead of a spinner: the Assistant "Working…" bar
-  and streaming avatar (`ChatPanel`), the spec drafting banner (`SpecFlow`), "Task in progress"
+  and streaming avatar (`ChatPanel`), the spec drafting panel (`DraftActivity`), "Task in progress"
   (`TaskRunner`), the Runs header (`OrchestratorView`) and the Travel Display header (`WideApp`).
 
 ## Home (`views/HomeView.tsx`)
@@ -759,9 +759,20 @@ when the gate was already passed. **Approve advances the phase AND navigates** (
 `setSpecStage`). The **Plan gate has a hard precondition**: approving it derives `tasks.md` from
 the plan's `## Tasks` section, so a plan without one disables Approve and says why
 (`extractTasksSection` from `electron/shared/planTasks.ts`) rather than dropping the user into an
-empty Build. A "Claude is drafting…" banner with its own **Stop** shows whenever an orchestrator
-run with `source: 'spec:<file>'` is live for this spec, and a failed draft is a strip above the
-document (*See the run* / *Open Settings*).
+empty Build. Whenever an orchestrator run with `source: 'spec:<file>'` is live for this spec,
+**`DraftActivity`** shows it on the document itself — following a draft never requires the Runs
+panel. On an empty (or stub) document it takes the document's place (`variant="stage"`): the
+mascot, the phase in words (*Exploring your code* / *Writing plan.md* / *Running a command*, from
+the newest tool call), the elapsed time, chips for the **agent**, the **model** (the run's own, or
+the Settings default by its discovered label — never just "default") and each injected skill,
+counters (files read · searches · writes · commands) and the last steps as they happen, newest at
+full strength, with **Stop** and *Full transcript* (the Assistant). Over a document that already
+has content (a revision) it is a one-line strip with the same phase, time, current step, agent and
+model, and *Show steps* opens the feed. The feed is `useRunFeed(requestId)` (`lib/runFeed.ts`),
+read back from the chat message the run streams into (`ChatMessage.runId`, set by `draftSpecDoc`)
+rather than from `claude:event`, so a spec opened halfway through a draft started from Home still
+shows it from the first step; `toolHeadline` / `proseLine` there are shared with the task board's
+cards. A failed draft is a strip above the document (*See the run* / *Open Settings*).
 
 **Clarify is a step, and it is skipped when there is nothing to ask.** Approving Requirements goes
 to Clarify only when there are open questions; with none it goes to Plan **and starts the plan
@@ -1650,4 +1661,4 @@ Small pieces every surface uses, so the same thing behaves the same everywhere:
 - **Run errors are surfaced where the user is.** `orchestrator.finishRun(id, 'error', message)`
   keeps the message on the `FinishedRun`; the spec stage shows a failed draft as a strip above the
   document (with *See the run* / *Open Settings*) instead of leaving it in a closed Assistant, and
-  the drafting banner has its own **Stop**.
+  the drafting panel (`DraftActivity`) has its own **Stop**.

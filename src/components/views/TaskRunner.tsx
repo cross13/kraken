@@ -44,6 +44,7 @@ import { useUi } from '../../stores/ui';
 import { taskBrief } from '../../lib/taskContext';
 import { useWorkspace } from '../../stores/workspace';
 import { useModels } from '../../stores/models';
+import { proseLine, toolHeadline } from '../../lib/runFeed';
 import { useOrchestrator, isOrchestrated } from '../../stores/orchestrator';
 import { cn } from '../../lib/cn';
 import { tr, useT } from '../../lib/i18n';
@@ -69,31 +70,6 @@ const WAVE_HELP = () =>
     'A wave is a group of tasks that can run in parallel. Waves run in order: one starts when the wave before it is complete.',
     'Una wave es un grupo de tareas que pueden correr en paralelo. Las waves corren en orden: una empieza cuando la anterior está completa.'
   );
-
-/**
- * A tool delta arrives as the markdown the main process builds (a bolded tool
- * name plus a backticked path, or a fenced block for Bash). A card has room for
- * a phrase: "Edit src/lib/session.ts", "Bash npm run typecheck".
- */
-function toolHeadline(raw: string): string {
-  const s = raw.replace(/\p{Extended_Pictographic}/gu, ' ').trim();
-  const fenced = s.match(/```[a-z]*\n([\s\S]*?)```/);
-  const line = fenced
-    ? `${s.match(/\*\*([^*]+)\*\*/)?.[1]?.trim() ?? 'Bash'} ${fenced[1].trim().split('\n')[0]}`
-    : s.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ');
-  const t = line.trim();
-  return t.length > 72 ? `${t.slice(0, 71)}…` : t;
-}
-
-/** A line of Claude's prose, without the markdown a preview has no room to render. */
-function proseLine(raw: string): string {
-  const t = raw
-    .replace(/^\s*(#{1,6}|[-*>]|\d+\.)\s+/, '')
-    .replace(/\*\*|__|`/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return t.length > 200 ? `${t.slice(0, 199)}…` : t;
-}
 
 export function TaskRunner({
   meta,

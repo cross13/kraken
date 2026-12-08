@@ -33,6 +33,7 @@ import { SpecReview } from './SpecReview';
 import { RequirementsReview } from './RequirementsReview';
 import { ZenReader } from './ZenReader';
 import { StageBriefing } from './StageBriefing';
+import { DraftActivity } from './DraftActivity';
 import { ShipView } from './ShipView';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { OctoMark } from '../OctoMark';
@@ -1076,6 +1077,11 @@ function DocStage({
       ) ?? null
   );
   const drafting = draftRun !== null;
+  const stopDraft = () => {
+    if (!draftRun) return;
+    void window.octo.claude.cancel(draftRun.requestId);
+    useOrchestrator.getState().finishRun(draftRun.requestId, 'cancelled');
+  };
   const draftError = useOrchestrator((s) => {
     const last = s.log.find((r) => r.specId === meta.id && r.source === `spec:${file}`);
     return last && last.status === 'error' ? last : null;
@@ -1236,27 +1242,8 @@ function DocStage({
         )}
       </div>
 
-      {drafting && (
-        <div className="flex items-center gap-2.5 px-6 py-2 bg-accent/[0.07] text-accent text-[12px] shrink-0">
-          <OctoMark animated className="w-[18px]" />
-          <span className="flex-1">
-            {t(
-              `Claude is writing ${fileName} — the document refreshes when it finishes. Watch progress in the Assistant (⌘J).`,
-              `Claude está escribiendo ${fileName} — el documento se actualiza cuando termina. Seguí el progreso en el Assistant (⌘J).`
-            )}
-          </span>
-          {draftRun && (
-            <button
-              onClick={() => {
-                void window.octo.claude.cancel(draftRun.requestId);
-                useOrchestrator.getState().finishRun(draftRun.requestId, 'cancelled');
-              }}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] text-dim hover:text-bad hover:bg-bad/10 transition"
-            >
-              <Square size={10} /> {t('Stop', 'Detener')}
-            </button>
-          )}
-        </div>
+      {draftRun && !(empty || stub) && (
+        <DraftActivity run={draftRun} fileName={fileName} variant="strip" onStop={stopDraft} />
       )}
 
       {!drafting && draftError && draftError.requestId !== dismissedError && (
@@ -1295,17 +1282,21 @@ function DocStage({
 
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0">
-          <DocBody
-            meta={meta}
-            files={files}
-            file={file}
-            content={content}
-            view={view}
-            reviewable={reviewable}
-            onChange={onChange}
-            onEdit={() => onView('edit')}
-            draftLabel={gate ? draftLabel : null}
-          />
+          {draftRun && (empty || stub) ? (
+            <DraftActivity run={draftRun} fileName={fileName} variant="stage" onStop={stopDraft} />
+          ) : (
+            <DocBody
+              meta={meta}
+              files={files}
+              file={file}
+              content={content}
+              view={view}
+              reviewable={reviewable}
+              onChange={onChange}
+              onEdit={() => onView('edit')}
+              draftLabel={gate ? draftLabel : null}
+            />
+          )}
         </div>
         {/* Hidden below 1180px, the same breakpoint `.k-split` uses to decide a
             window is wide enough for a primary column plus an aside. */}
