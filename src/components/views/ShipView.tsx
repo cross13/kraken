@@ -13,6 +13,7 @@ import {
 import { useWorkspace, useIsMultiRepo } from '../../stores/workspace';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { touchedRepos, withRelatedPrs } from '../../lib/shipRepos';
+import { branchNameProblem, isSharedBranch } from '../../lib/branches';
 import { IMPLICIT_REPO_ID, specRepoState } from '../../../electron/shared/repos';
 import { useUi } from '../../stores/ui';
 import { useGit, gitTarget } from '../../stores/git';
@@ -138,7 +139,17 @@ function ShipSteps({
     Object.values(meta.repos ?? {}).find((r) => r.branch)?.branch ??
     meta.branch ??
     `feat/${meta.id}`;
-  const onProtectedBranch = branch === 'main' || branch === 'master';
+  // A shared branch (main, develop, release/…) is not where one spec's work goes.
+  const onProtectedBranch = isSharedBranch(branch);
+  const [branchName, setBranchName] = useState(targetBranch);
+  const [nameEdited, setNameEdited] = useState(false);
+  // The form stays reachable on a branch of your own too — to cut another one.
+  const [branchFormOpen, setBranchFormOpen] = useState(false);
+  useEffect(() => {
+    if (!nameEdited) setBranchName(targetBranch);
+  }, [targetBranch, nameEdited]);
+  const nameProblem = branchNameProblem(branchName);
+  const sameAsCurrent = branchName.trim() === branch;
   const specDone = meta.phase === 'done';
 
   const createBranch = async () => {
@@ -148,12 +159,17 @@ function ShipSteps({
       const res = await window.octo.git.createBranch({
         workspacePath: root,
         specId: meta.id,
-        branch: targetBranch,
+        branch: branchName.trim(),
+        // Where it is cut from — so the pull request goes back to that branch.
+        baseBranch: branch ?? undefined,
         ...(({ specRoot, repoId: r }) => ({ specRoot, repoId: r }))(gitTarget(rid)),
       });
       if (!res.ok)
         setBranchError(res.error ?? t('Could not create the branch.', 'No se pudo crear el branch.'));
-      else setStayOnBase(false);
+      else {
+        setStayOnBase(false);
+        setBranchFormOpen(false);
+      }
       await refreshGit();
       await refreshAll();
     } catch (e) {
@@ -260,7 +276,7 @@ function ShipSteps({
             <>
               <code className="font-mono text-ink-100">{branch}</code>
               {onProtectedBranch &&
-                ` · ${t('shipping from the default branch', 'se entrega desde el branch por defecto')}`}
+                ` · ${t('a shared branch — shipping from it', 'un branch compartido — se entrega desde ahí')}`}
             </>
           );
         return !isRepo
@@ -270,8 +286,8 @@ function ShipSteps({
             )
           : branch
             ? t(
-                `You are on ${branch}. Give this spec its own branch before committing.`,
-                `Estás en ${branch}. Dale a este spec su propio branch antes de commitear.`
+                `You are on ${branch}, a shared branch. Give this spec its own branch before committing — your uncommitted changes come with you.`,
+                `Estás en ${branch}, un branch compartido. Dale a este spec su propio branch antes de commitear — tus cambios sin commitear vienen con vos.`
               )
             : t(
                 'HEAD is detached. Create the branch to commit onto.',
@@ -376,20 +392,52 @@ function ShipSteps({
       body: (
         <div className="space-y-2.5">
           <div className="flex items-center gap-3 flex-wrap">
-            {(!branchDone || onProtectedBranch) && (
-              <button
-                type="button"
-                onClick={createBranch}
-                disabled={!!busy}
-                className={cn(
-                  'inline-flex items-center gap-1.5 text-[12px] px-3.5 py-2 rounded-lg font-semibold transition disabled:opacity-50',
-                  current === 'branch'
-                    ? 'bg-accent text-accent-fg hover:opacity-90'
-                    : 'bg-elev text-ink-100 hover:bg-line'
-                )}
+            {(!branchDone || onProtectedBranch || branchFormOpen) && (
+              <form
+                className="flex items-center gap-2 flex-wrap"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!nameProblem && !sameAsCurrent && !busy) void createBranch();
+                }}
               >
-                {busy === 'branch' ? <Loader2 size={12} className="animate-spin" /> : <GitBranch size={12} />}
-                {t('Create branch', 'Crear branch')} <span className="font-mono font-normal">{targetBranch}</span>
+                <label className="sr-only" htmlFor={`ship-branch-${rid}`}>
+                  {t('Branch name', 'Nombre del branch')}
+                </label>
+                <input
+                  id={`ship-branch-${rid}`}
+                  value={branchName}
+                  onChange={(e) => {
+                    setBranchName(e.target.value);
+                    setNameEdited(true);
+                  }}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  aria-invalid={nameProblem === 'invalid'}
+                  className={cn(
+                    'h-9 w-[min(100%,22rem)] px-2.5 rounded-lg bg-bg font-mono text-[12.5px] text-ink-50 outline-none focus:ring-1',
+                    nameProblem === 'invalid' ? 'ring-1 ring-bad focus:ring-bad' : 'ring-1 ring-ink-50/[0.12] focus:ring-accent'
+                  )}
+                />
+                <button
+                  type="submit"
+                  disabled={!!busy || !!nameProblem || sameAsCurrent}
+                  className={cn(
+                    'shrink-0 inline-flex items-center gap-1.5 text-[12px] px-3.5 py-2 rounded-lg font-semibold transition disabled:opacity-50',
+                    current === 'branch'
+                      ? 'bg-accent text-accent-fg hover:opacity-90'
+                      : 'bg-elev text-ink-100 hover:bg-line'
+                  )}
+                >
+                  {busy === 'branch' ? <Loader2 size={12} className="animate-spin" /> : <GitBranch size={12} />}
+                  {branch
+                    ? t(`Create branch from ${branch}`, `Crear branch desde ${branch}`)
+                    : t('Create branch', 'Crear branch')}
+                </button>
+              </form>
+            )}
+            {isRepo && branchDone && !onProtectedBranch && !branchFormOpen && (
+              <button type="button" onClick={() => setBranchFormOpen(true)} className={quietLink}>
+                {t('Create another branch…', 'Crear otro branch…')}
               </button>
             )}
             {isRepo && onProtectedBranch && !stayOnBase && (
@@ -403,6 +451,14 @@ function ShipSteps({
               </button>
             )}
           </div>
+          {nameProblem === 'invalid' && (
+            <p className="text-[12px] text-bad">
+              {t(
+                'Git does not accept that name — no spaces, no "..", none of ~ ^ : ? * [ \\, and it cannot end in "/" or ".lock".',
+                'Git no acepta ese nombre — sin espacios, sin "..", sin ~ ^ : ? * [ \\, y no puede terminar en "/" ni ".lock".'
+              )}
+            </p>
+          )}
           {branchError && (
             <p role="alert" className="flex items-start gap-1.5 text-[12px] text-bad">
               <AlertCircle size={13} className="shrink-0 mt-0.5" /> {branchError}

@@ -58,6 +58,8 @@ export function CodeReviewPanel({
   const root = useWorkspace((s) => s.root)!;
   const gitRoot = useGit((s) => s.repos[repoId ?? IMPLICIT_REPO_ID]?.path) ?? root;
   const st = specRepoState(meta, repoId);
+  // The branch this one was cut from, when Ship recorded it — else git's default base.
+  const reviewBase = st.baseBranch;
   const refreshAll = useWorkspace((s) => s.refreshAll);
   const [review, setReview] = useState<CodeReview | null>(null);
   const [reviewedHead, setReviewedHead] = useState<string | null>(st.review?.sha ?? null);
@@ -84,7 +86,7 @@ export function CodeReviewPanel({
   useEffect(() => {
     let alive = true;
     window.octo.git
-      .branchDiff({ cwd: gitRoot })
+      .branchDiff({ cwd: gitRoot, base: reviewBase })
       .then((d) => alive && setHead(d.head))
       .catch(() => undefined);
     return () => {
@@ -94,7 +96,7 @@ export function CodeReviewPanel({
 
   const start = async () => {
     setError(null);
-    const diff = await window.octo.git.branchDiff({ cwd: gitRoot });
+    const diff = await window.octo.git.branchDiff({ cwd: gitRoot, base: reviewBase });
     if (!diff.ok)
       return setError(diff.error ?? t('Could not read the branch diff.', 'No se pudo leer el diff del branch.'));
     if (!diff.patch.trim())

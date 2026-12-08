@@ -25,6 +25,8 @@ export interface SpecMeta {
   brief?: string;
   // Optional git workflow state — set when the user creates a branch or commits.
   branch?: string;
+  /** the branch Ship cut `branch` from — the PR's and the review's default base */
+  baseBranch?: string;
   committedAt?: string;
   lastCommitHash?: string;
   lastCommitPushed?: boolean;
@@ -47,6 +49,8 @@ export interface SpecMeta {
 /** What a spec knows about its work in one repository. */
 export interface SpecRepoState {
   branch?: string;
+  /** the branch Ship cut this one from (e.g. `develop`) — the PR's and the review's default base */
+  baseBranch?: string;
   committedAt?: string;
   lastCommitHash?: string;
   lastCommitPushed?: boolean;

@@ -174,6 +174,9 @@ entry carries a `source` (`'api' | 'cli-config' | 'catalog'`) so the UI states h
 See [`backends.md`](./backends.md) → Model discovery.
 
 ### `git`
+`createBranch` also takes `baseBranch` — the branch the new one is cut from — and records it as
+`SpecMeta.baseBranch` (or `repos[id].baseBranch`) unless the branch already existed.
+
 **Multi-repo:** every handler's `cwd` / `workspacePath` is the **repository** git runs in. The
 ones that record onto a spec — `checkout`, `createBranch`, `commitPush`, and `github.createPr` /
 `mergePr` — also take optional `specRoot` (the workspace holding the spec) and `repoId`, and write

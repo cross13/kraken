@@ -69,7 +69,7 @@ whether HEAD has moved since.
 — exists only in a workspace made of several repositories (`WorkspaceManifest`; resolved into
 `WorkspaceRepo[]` by `electron/workspaceRepos.ts`). Without it the folder is the one repository,
 id `'.'`. In a multi-repo workspace `spec.json` gains `repos: Record<repoId, SpecRepoState>`
-(`branch`, `committedAt`, `lastCommitHash`, `lastCommitPushed`, `prNumber`, `prUrl`, `prState`,
+(`branch`, `baseBranch`, `committedAt`, `lastCommitHash`, `lastCommitPushed`, `prNumber`, `prUrl`, `prState`,
 `review`); the top-level fields of the same names stay the implicit repository's and a single-repo
 spec never has the key. See [`subsystems.md`](./subsystems.md) → Multi-repo workspaces.
 

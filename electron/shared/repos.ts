@@ -80,6 +80,7 @@ export function specRepoState(meta: SpecMeta, repoId: string | null | undefined)
   if (!repoId || repoId === IMPLICIT_REPO_ID) {
     return {
       branch: meta.branch,
+      baseBranch: meta.baseBranch,
       committedAt: meta.committedAt,
       lastCommitHash: meta.lastCommitHash,
       lastCommitPushed: meta.lastCommitPushed,

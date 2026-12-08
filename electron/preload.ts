@@ -499,6 +499,8 @@ const api = {
       /** multi-repo: the workspace holding the spec, and the repository git ran in */
       specRoot?: string;
       repoId?: string;
+      /** the branch this one is cut from — recorded on the spec so its PR targets it */
+      baseBranch?: string;
     }) =>
       ipcRenderer.invoke('git:create-branch', args) as Promise<{
         ok: boolean;

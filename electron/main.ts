@@ -1081,12 +1081,20 @@ function registerIpc() {
         fromMain?: boolean;
         specRoot?: string;
         repoId?: string;
+        /** the branch this one is cut from — recorded so the PR targets it */
+        baseBranch?: string;
       }
     ) => {
       const res = gitCreateBranch(args.workspacePath, args.branch, args.fromMain);
       if (res.ok && args.specId) {
         try {
-          patchSpecRepo(args.workspacePath, args.specId, args, { branch: res.branch });
+          patchSpecRepo(args.workspacePath, args.specId, args, {
+            branch: res.branch,
+            // An existing branch keeps the base it was cut from.
+            ...(args.baseBranch && !res.existed && args.baseBranch !== res.branch
+              ? { baseBranch: args.baseBranch }
+              : {}),
+          });
         } catch {
           // non-fatal
         }

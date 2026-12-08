@@ -85,7 +85,10 @@ export function PrComposer({
   const [body, setBody] = useState('');
   const [bodyEdited, setBodyEdited] = useState(false);
   // null = let GitHub's default branch decide, as before base could be chosen.
-  const [baseChoice, setBaseChoice] = useState<string | null>(null);
+  const [baseChoice, setBaseChoice] = useState<string | null>(
+    // The branch Ship cut this one from (develop, say) is where its PR goes back to.
+    () => (meta ? specRepoState(meta, repoKey).baseBranch ?? null : null)
+  );
   const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
   const [draft, setDraft] = useState(false);
   const [writing, setWriting] = useState(false);
