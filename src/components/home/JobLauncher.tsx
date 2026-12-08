@@ -38,6 +38,8 @@ import { isMod } from '../../lib/shortcut';
 import { cn } from '../../lib/cn';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { JobScene, prefersStill, type JobId } from './JobScenes';
+import { BranchPicker } from './BranchPicker';
+import { useGit } from '../../stores/git';
 import { useTicketSearch, type TicketGroup } from '../views/TicketInbox';
 import type {
   SpecKind,
@@ -273,7 +275,9 @@ export function JobLauncher({ tickets, onError }: Props) {
           </div>
         )}
 
-        <div ref={form} key={job} className="min-w-0 p-6 flex flex-col gap-3.5 min-h-[440px]">
+        <div className="min-w-0 p-6 flex flex-col gap-3.5 min-h-[440px]">
+          <BranchPicker onError={onError} />
+        <div ref={form} key={job} className="flex-1 min-h-0 flex flex-col gap-3.5">
           {job === 'ticket' && (
             <TicketForm root={root} providers={providers} reloadTickets={tickets.reload} onError={onError} />
           )}
@@ -300,6 +304,7 @@ export function JobLauncher({ tickets, onError }: Props) {
             />
           )}
           {job === 'hotfix' && <HotfixForm onError={onError} />}
+        </div>
         </div>
       </div>
     </div>
@@ -1417,6 +1422,7 @@ function HotfixForm({ onError }: { onError: (m: string) => void }) {
   const [text, setText] = useState('');
   const [hotfix, setHotfix] = useState(false);
   const [busy, setBusy] = useState(false);
+  const branch = useGit((s) => s.branch);
   const hasText = Boolean(text.trim());
 
   const go = () => {
@@ -1480,7 +1486,10 @@ function HotfixForm({ onError }: { onError: (m: string) => void }) {
           <>
             {t('Branch', 'Rama')}{' '}
             <span className="font-mono">{hasText ? hotfixBranchName(text) : 'hotfix/…'}</span>{' '}
-            {t('from', 'desde')} <span className="font-mono">main</span>.
+            {t('from', 'desde')} <span className="font-mono">{branch ?? 'HEAD'}</span>
+            {branch && branch !== 'main' && branch !== 'master'
+              ? t(' — hotfixes usually start from main; pick it above.', ' — un hotfix suele salir de main; elegila arriba.')
+              : '.'}
           </>
         ) : (
           t('It stays on the branch you are on.', 'Queda en la rama en la que estás.')

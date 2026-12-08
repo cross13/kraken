@@ -212,6 +212,8 @@ results arrive through `claude.onEvent(handler)`.
   index and *Sharpen your own skills* live in Learn (`LearnReference.tsx`). **Home** (`HomeView`) is
   **four jobs over a board**. `JobLauncher` (`components/home/`) is the one place work starts:
   four tabs — **Create a ticket · Make a plan · Run a plan · Bugfix / Hotfix** — over one block
+  headed by the **branch picker** (`BranchPicker`: *Work on [branch ▾]* — checks out or creates a
+  branch in the active repository before any job starts),
   showing that job alone, its **stage** (`JobScenes.tsx`: a GSAP timeline per job on the
   `--actbar*` tokens, none at all under reduced motion, dropped when the block is too narrow) and
   its **form** with exactly one filled button; the last job is kept in `octo.homeJob`. *Create a
@@ -231,7 +233,7 @@ results arrive through `claude.onEvent(handler)`.
   comment), and **Run KEY** (`runPlanFromTicket`) copies that plan into a linked spec and runs it
   without drafting it again — an unapproved tracker plan lands on the plan's approval bar instead. *Bugfix / Hotfix*
   (`startFix`) is the short path: always a bugfix spec, both documents with no stops, landing on
-  Build; **Hotfix** first cuts `hotfix/<slug>` from `main` (else `master`; `git:create-branch` with `fromMain`), and a branch git refuses
+  Build; **Hotfix** first cuts `hotfix/<slug>` from the branch picked above the form (recorded as `baseBranch`), and a branch git refuses
   is reported while the drafting goes on. The surface scrolls; under the jobs sits the board:
   the **Inbox** (`TicketInbox` — the open tickets,
   **one lane per tracker** plus an *Already has a spec* lane pairing each covered ticket with its

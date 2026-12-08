@@ -531,6 +531,17 @@ Bugfix / Hotfix** — pick the job; below them one block shows that job alone: i
 left and its **form** on the right, the form carrying **exactly one filled button**. The last job
 is kept in `localStorage['octo.homeJob']` (default `plan`).
 
+- **The branch picker** (`BranchPicker.tsx`) heads the form column for every job — *Work on
+  [branch ▾]* — because each job starts writing on whatever is checked out, so the branch is
+  chosen **before** the work starts. It reads and acts on the **active repository** (`gitTarget()`;
+  in a multi-repo workspace the `RepoSwitcher` sits beside it): the popover lists
+  `git:list-branches` (newest first, shared branches tagged) with a filter, picking one is a real
+  `git:checkout` (uncommitted changes ride along when git allows; a refusal goes to Home's error
+  strip and nothing moves), and a filter text that is a new, valid name offers *New branch X from
+  current* (`git:create-branch`, no spec). It is not spec-aware — no `specId` is sent — and
+  afterwards refreshes the `git` store, so the status bar, Changes and the Hotfix line follow. On
+  a shared branch (`isSharedBranch`) it says Ship will ask for one of the spec's own.
+
 - **The stage** (`JobScenes.tsx`) is a 560×320 drawing per job, animated with **GSAP** (a renderer
   dependency) as one looping timeline built against the scene's own nodes inside a
   `gsap.context`, reverted on unmount — only the scene on screen has a timeline. It is coloured
@@ -590,8 +601,11 @@ is kept in `localStorage['octo.homeJob']` (default `plan`).
   `plan-approved` already applied, so the ticket panel never offers to post it back.
 - **Bugfix / Hotfix** (`HotfixForm`) — the short path, `startFix`: always a `bugfix` spec, drafted
   through the Quick plan chain with no stops, landing on Build. **Hotfix, on its own branch**
-  first creates `hotfix/<slug>` (`hotfixBranchName`: ASCII, lowercase, ≤ 40 chars) from
-  `main` (else `master`, else `origin/HEAD`) through `git:create-branch` with `fromMain`, recording it on the spec; a branch git refuses is
+  first creates `hotfix/<slug>` (`hotfixBranchName`: ASCII, lowercase, ≤ 40 chars) from the
+  branch picked in the **branch picker** (i.e. HEAD of the active repository) through
+  `git:create-branch`, recording it on the spec with that branch as `baseBranch` so the PR and
+  the review target it; the line under the button names the base and suggests `main` when the
+  pick is something else. A branch git refuses is
   reported in Home's error strip and the drafting goes on.
 
 A failure in any of them lands in the one error strip under the launcher (`onError`), and a

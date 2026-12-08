@@ -22,7 +22,7 @@ A bugfix spec runs the same three stages as a feature, but its first document is
 
 When the bug cannot wait for approvals, use Home's fourth job instead. Pick **Bugfix / Hotfix**, write what broke, and press **Start the bugfix** (or `⌘Enter`). It is always a bugfix spec: Claude writes the bug analysis and then the fix plan back to back, with no stops, and leaves the spec on **Build** ready to run. Nobody approved either document, so read the plan before **Run all**.
 
-Under **Urgency**, **Hotfix, on its own branch** does the same and first creates a branch named `hotfix/<short-name>` from `main` (or `master` when there is no `main`), whatever branch you are on. Uncommitted changes come along when they apply cleanly; when they do not, git refuses — the line under the button shows the exact name before you press **Start the hotfix**. If git refuses the branch, Home says why and the drafting goes on in the branch you were in.
+Under **Urgency**, **Hotfix, on its own branch** does the same and first creates a branch named `hotfix/<short-name>` from the branch shown in **Work on** above the form — pick `main` there first; the line under the button reminds you when you are on something else. Uncommitted changes come along when they apply cleanly; when they do not, git refuses — the line under the button shows the exact name before you press **Start the hotfix**. If git refuses the branch, Home says why and the drafting goes on in the branch you were in.
 
 ## Tip
 

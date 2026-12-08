@@ -12,7 +12,7 @@ check: spec
 
 You type one sentence on Home and get a spec folder under `.octo/specs/<id>/` with a first document you can read and approve before anything touches your code.
 
-1. Go to Home and pick **Make a plan** in the row of four jobs at the top, then **Write a requirement** (shown when a tracker is connected; without one the box is already there). ⌘K → **New spec…** takes you straight to that box. Describe the work in it. Be concrete about the behaviour you want, not the files.
+1. Go to Home and pick **Make a plan** in the row of four jobs at the top, check the branch in **Work on** at the top of the form (pick another, or type a new name to create one), then **Write a requirement** (shown when a tracker is connected; without one the box is already there). ⌘K → **New spec…** takes you straight to that box. Describe the work in it. Be concrete about the behaviour you want, not the files.
 2. Once you have typed something, a `feature` / `bugfix` switch appears under the box, guessed from your words: "bug", "fix", "crash", "broken", "not working" and the like make it a bugfix. If the guess is wrong, click the other option. A feature starts with `requirements.md`; a bugfix starts with `bugfix.md` and its first stage is **Bug analysis** instead of **Requirements**. Typing `@` picks the agent that drafts it.
 3. Pick how far to go. The filled button is the default; the others are the text actions under it:
    - **Make the plan** (or `⌘Enter`) creates the spec, drafts the first document and then the plan back to back, and stops at the plan's approval bar. Nothing moves to Build until you approve the plan.

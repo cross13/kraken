@@ -3,6 +3,7 @@ import { useWorkspace } from '../stores/workspace';
 import { useOrchestrator } from '../stores/orchestrator';
 import { useModels } from '../stores/models';
 import { useUi, stageForPhase } from '../stores/ui';
+import { gitTarget, useGit } from '../stores/git';
 import { tr } from './i18n';
 import {
   matchingSkills,
@@ -713,15 +714,22 @@ export async function startFix(
   if (!root) return null;
   const spec = await ws.createSpec(specNameFromText(text), 'bugfix', text);
   if (opts.hotfix) {
+    // Cut from the branch picked on Home (what is checked out), recorded as
+    // the base so the PR and the code review target it.
+    const where = gitTarget();
+    const base = useGit.getState().branch ?? undefined;
     const res = await window.octo.git
       .createBranch({
-        workspacePath: root,
+        workspacePath: where.cwd ?? root,
         specId: spec.id,
         branch: hotfixBranchName(text),
-        fromMain: true,
+        specRoot: where.specRoot,
+        repoId: where.repoId,
+        baseBranch: base,
       })
       .catch((e) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
     if (!res.ok) opts.onBranchError?.(('error' in res && res.error) || 'git refused the branch');
+    else void useGit.getState().refresh();
   }
   useUi.getState().openSpec(spec.id, 'define');
   await runQuickPlan(spec, root, text, 'bugfix');
