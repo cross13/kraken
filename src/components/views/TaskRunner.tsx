@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   ChevronDown,
   Plus,
+  X,
 } from 'lucide-react';
 import {
   addTask,
@@ -48,6 +49,7 @@ import { cn } from '../../lib/cn';
 import { tr, useT } from '../../lib/i18n';
 import { TaskInspector } from './TaskInspector';
 import { TaskFlow, TaskFocus, type PreviewLine, type TaskView } from '../build/TaskFlow';
+import { TaskBoard } from '../build/TaskBoard';
 import type { SkillMeta, SpecMeta, WorkspaceRepo } from '../../../electron/shared/types';
 
 interface Props {
@@ -114,6 +116,16 @@ export function TaskRunner({
   const [refineMode, setRefineMode] = useState<'refine' | 'rework'>('refine');
   const [refineFeedback, setRefineFeedback] = useState('');
   const [inspectId, setInspectId] = useState<string | null>(null);
+  // The connected flow (which task waits for which), opened over the board on demand.
+  const [graphOpen, setGraphOpen] = useState(false);
+  useEffect(() => {
+    if (!graphOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setGraphOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [graphOpen]);
   /** The task the side panel is held on; null = it follows whatever is running. */
   const [pinId, setPinId] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -1272,26 +1284,50 @@ export function TaskRunner({
         )}
       </div>
 
-      {/* The plan as a connected flow, beside the task it is pointed at. */}
+      {/* The tasks sorted by state, beside the one the board is pointed at; the
+          connected flow of dependencies opens over the board on demand. */}
       <div className="flex-1 min-h-0 flex flex-col xl:flex-row gap-3 p-3">
         <div className="flex-1 min-h-[280px] min-w-0 flex flex-col gap-2">
-          <div className="flex-1 min-h-0">
-          <TaskFlow
-            groups={groups}
-            views={views}
-            now={now}
-            selectedId={focusTask?.id ?? null}
-            slotsBusy={slotsBusy}
-            waveReady={(num) =>
-              doc.tasks.some((x) => x.waveNum === num && !x.done && !runningTaskIds.has(x.id) && canRun(x, doc.tasks))
-            }
-            onSelect={setPinId}
-            onInspect={setInspectId}
-            onRun={runTask}
-            onStop={stopTask}
-            onRunWave={runWave}
-          />
-          </div>
+          {(() => {
+            const board = {
+              groups,
+              views,
+              now,
+              selectedId: focusTask?.id ?? null,
+              slotsBusy,
+              waveReady: (num: number) =>
+                doc.tasks.some((x) => x.waveNum === num && !x.done && !runningTaskIds.has(x.id) && canRun(x, doc.tasks)),
+              onSelect: setPinId,
+              onInspect: setInspectId,
+              onRun: runTask,
+              onStop: stopTask,
+              onRunWave: runWave,
+            };
+            return graphOpen ? (
+              <div className="flex-1 min-h-0 flex flex-col rounded-xl bg-[rgb(var(--actbar))]">
+                <div className="shrink-0 flex items-center gap-2 px-4 pt-3 text-[12.5px] text-[rgb(var(--actbar-ink))]">
+                  <b className="font-semibold text-[rgb(var(--actbar-ink-strong))]">{t('Dependencies', 'Dependencias')}</b>
+                  <span className="truncate">
+                    {t('a line runs from each task to the ones that wait for it', 'una línea va de cada tarea a las que la esperan')}
+                  </span>
+                  <button
+                    autoFocus
+                    onClick={() => setGraphOpen(false)}
+                    className="ml-auto shrink-0 flex items-center gap-1 h-6 px-2 rounded-md text-[11.5px] font-semibold text-[rgb(var(--actbar-ink-strong))] bg-[rgb(var(--actbar-ink-strong)/0.1)] hover:bg-[rgb(var(--actbar-ink-strong)/0.18)] transition"
+                  >
+                    <X size={12} /> {t('Back to the board', 'Volver al tablero')}
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0">
+                  <TaskFlow {...board} compact />
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0">
+                <TaskBoard {...board} onOpenGraph={() => setGraphOpen(true)} />
+              </div>
+            );
+          })()}
           {doc.cancelled.length > 0 && (
             <ul
               aria-label={t('Cancelled tasks', 'Tareas canceladas')}

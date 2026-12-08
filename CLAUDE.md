@@ -285,20 +285,26 @@ results arrive through `claude.onEvent(handler)`.
   *Apply N decisions and draft the plan* writes `## Resolved Decisions` and drafts. A Plan run
   that hits an unsettled decision writes its questions into `## Open Questions` and stops instead
   of guessing (once only; Revise/Improve/Quick Plan pass `noStops`), which moves the spec to
-  Clarify under a strip saying why. **Build** renders tasks as a **connected flow**
-  (`components/build/TaskFlow.tsx` over the `TaskRunner` engine): one column per wave, one block
-  per task, one wire per dependency, on the `--actbar*` tokens, moving with Home's stage
-  vocabulary but only on real state changes (a dot lands on the task a run takes, the tick pops,
-  the wires leaving a finished task draw themselves). **Run all** = autopilot is the one filled
+  Clarify under a strip saying why. **Build** renders tasks as a **board sorted by state**
+  (`components/build/TaskBoard.tsx` over the `TaskRunner` engine): four columns — Blocked · Ready ·
+  Running · Done — on the `--actbar*` tokens, each task one element placed by arithmetic, so a
+  change of state is its card travelling to the next column (a failed task leads *Ready*: it waits
+  on you). **Dependencies** opens the **connected flow** in the board's place
+  (`components/build/TaskFlow.tsx`: one column per wave, one block per task, one wire per
+  dependency, moving with Home's stage vocabulary on real state changes); *Back to the board* or
+  Esc closes it. **Run all** = autopilot is the one filled
   button, *More ▾* holds Run next / Improve tasks / parallel agents, and a `Tasks | Edit tasks.md`
-  switch reaches the raw file. A block shows the **last lines of what its run is doing** and one
+  switch reaches the raw file. A card shows the **last line of what its run is doing** and one
   action (Start task / **Stop** / **Retry**); the side panel (`TaskFocus`) follows the running
   task and reads it in full, with Refine and the inspector. **Ship** (`ShipView`) is the
   last step and the automatic payoff: the spec auto-advances to `done` when the last task
   completes, `CompletionSummary` auto-generates into `summary.md` (an aside), and a **numbered
   stepper in the order you act** — Branch → Commit → Code review (optional) → Pull request →
   Tracker — shows one current step with the one filled button, finished steps folded to their
-  result. **Activity** (`ActivitySurface`) is **Analytics** = `SpecsStudio`, the per-spec run
+  result. **Branch** asks for a branch of the spec's own whenever you stand on a shared one
+  (`main`, `develop`, `release/…` — `lib/branches.ts`): the name is editable, it is cut from where
+  you are with your uncommitted work, and that base is recorded as `baseBranch` so the PR and the
+  code review target it. **Activity** (`ActivitySurface`) is **Analytics** = `SpecsStudio`, the per-spec run
   analytics · **Context** = `ContextStudio`, what every run carries before its prompt (the CLI's own
   load + Octo's steering/agent/skills, sized from disk by `context:inventory`) against what the
   runs measured, with deterministic advice on where to cut · **Reviews** = `PrReviewStudio` ·

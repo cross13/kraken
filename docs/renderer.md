@@ -790,28 +790,41 @@ section, not a question that sends a simple spec to Clarify to answer the word "
 literal contracts + `## Critical Decisions`) is documented in
 [`data-model.md`](./data-model.md#planmd-anatomy-cursor-style).
 
-**Build** renders `TaskRunner` — the plan as a **connected flow** (`components/build/TaskFlow.tsx`)
-beside the task it is pointed at. The flow is one column per wave, one block per task and one
-wire per dependency (`ParsedTask.dependencies`; a wire only runs forward, and a dependency inside
-the same wave bows through the gutter), on the activity bar's tokens (`--actbar*`) like Home's
-stage. The layout is arithmetic over fixed block sizes — nothing is measured — and the board
-scrolls inside its own container when the plan is wider or taller than the window.
+**Build** renders `TaskRunner` — the tasks as a **board sorted by state**
+(`components/build/TaskBoard.tsx`) beside the task it is pointed at, with the **connected flow** of
+dependencies (`components/build/TaskFlow.tsx`) one click away. Both sit on the activity bar's
+tokens (`--actbar*`) like Home's stage, take the same props, and scroll inside their own container.
 
-- **A block shows what its instance is doing**: id, agent, the task, the **last three lines of its
-  run** (tool calls in mono, Claude's own lines in text), and one action — **Start task** / **Stop**
-  / **Retry**. Its state is one of `done · running · failed · ready · queued · locked`; `queued` is
-  a ready task with every parallel slot taken.
-- **The motion is Home's stage vocabulary, driven by real state** (GSAP, same eases as
-  `JobScenes`): the orange dot lands on a task when a run takes it and bursts when it lets go, the
-  tick pops when the task completes and the wires leaving it draw themselves green, a failed block
-  shakes. React owns the resting values and the tweens only travel between them, so a remount lands
-  on the same picture; under `prefers-reduced-motion` nothing tweens. A run reports no percentage,
-  so a running block's strip sweeps instead of filling.
+- **The board is four columns — Blocked · Ready · Running · Done** — and a task sits in the column
+  for its state (`locked` / `ready`, `queued` and `failed` / `running` / `done`; `queued` is a ready
+  task with every parallel slot taken, and a failed task leads *Ready* because it waits on you).
+  *Ready* and *Running* hold **cards** (id, the task, one line, one action — **Start task** /
+  **Retry** / **Stop**); *Blocked* and *Done* hold **chips** two abreast (id + task, what it waits
+  for in the tooltip), so a plan of thirty tasks still fits. *Run wave N* sits in *Ready*'s header
+  while the current wave has something to start.
+- **A task is one element for its whole life, placed by arithmetic** (`layout()` returns `calc()`
+  strings over column percentages), so a change of state is the card
+  travelling to its new column on a CSS transition (`.k-board-item`). The agent's dot and the tick
+  pop in (`.k-board-pop`), a failure shakes once (`.k-board-shake`), a running card's strip sweeps
+  because a run reports no percentage; all of it holds still under `prefers-reduced-motion`.
+- **Dependencies opens the connected flow in the board's place** (`graphOpen` in `TaskRunner`;
+  *Back to the board* or Esc closes it): one column per wave, one block per task and one wire per
+  dependency (`ParsedTask.dependencies`; a wire only runs forward, and a dependency inside the same
+  wave bows through the gutter). It is the same live state, drawn `compact`: one line per block
+  (id, task, state) so a plan of thirty tasks shows its wires without scrolling; selecting a block
+  points the side panel at it, which is where its actions are. `TaskFlow` without `compact` still
+  draws the full block (agent, the last three lines of the run, Start / Stop / Retry). The motion
+  is Home's stage on GSAP: the dot lands and bursts, the tick pops, the wires leaving a finished
+  task draw themselves green, a failed block shakes.
+- **The board measures one thing — its own width** (a `ResizeObserver`, rounded to 20px): the two
+  card columns split what the chips leave and an empty one steps aside for the other (`shares`),
+  and a chip column goes one to three abreast, dropping the task's words when there is no room
+  for them (`chipFit`).
 - **The side panel (`TaskFocus`) reads one task in full**: the whole description, agent,
-  dependencies, the run's lines so far, the error, and the actions a block has no room for —
+  dependencies, the run's lines so far, the error, and the actions a card has no room for —
   **Refine** (the feedback form lives here) and **Open the task** (`TaskInspector`). It follows the
-  work (running → failed → next ready); clicking a block pins it, *Follow the running task* lets go.
-  Double-clicking a block opens the inspector directly.
+  work (running → failed → next ready); clicking a card pins it, *Follow the running task* lets go.
+  Double-clicking a card opens the inspector directly.
 - **The lines are read off the stream**, not stored: `TaskRunner` keeps the last 40 `tool` / `text`
   deltas per task (prose is rebuilt line by line from token fragments, flushed every 120 ms), so
   they are empty after a remount until the next line arrives. The transcript of record is the
@@ -892,6 +905,19 @@ through `inPlanTasks`, so the plan keeps naming the work that is there.
   it (`taskLine`), `addTask` appends it to the wave with the next free id (`nextTaskId`), and the
   task is selected, **not started**. Adding or restoring on a shipped spec sets its phase back to
   `build`.
+
+### Ship's Branch step (`ShipSteps` + `lib/branches.ts`)
+
+The step is *done* only on a branch of the spec's own. On a **shared** branch — `isSharedBranch`:
+`main`, `master`, `develop`/`dev`, `trunk`, `staging`, `production`, `release/…` — it is the
+current step and shows an **editable name** (default: the spec's recorded branch, else the one
+another repository of the spec uses, else `feat/<id>`; `branchNameProblem` blocks what git would
+refuse) beside **Create branch from <current>**. `git:create-branch` cuts it from HEAD, so
+uncommitted work rides along, and records `baseBranch` (the branch it was cut from) on the spec's
+state for that repository. `PrComposer` starts its base on that branch and `CodeReviewPanel`
+diffs against it, so work cut from `develop` is reviewed against and proposed to `develop`.
+*Ship from <branch> instead* stays as the explicit way out, and on a branch of your own the step
+offers *Create another branch…*.
 
 ### Committing (`components/CommitBox.tsx`)
 

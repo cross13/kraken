@@ -43,10 +43,15 @@ export interface TaskView {
   needsRepo?: boolean;
 }
 
-const W = 264;
-const H = 172;
-const GAP_X = 64;
-const GAP_Y = 24;
+/** A block's size and the space around it. `COMPACT` is the diagram read for its wires alone. */
+interface Dims {
+  W: number;
+  H: number;
+  GAP_X: number;
+  GAP_Y: number;
+}
+const FULL: Dims = { W: 264, H: 172, GAP_X: 64, GAP_Y: 24 };
+const COMPACT: Dims = { W: 236, H: 44, GAP_X: 56, GAP_Y: 10 };
 const HEAD = 36;
 
 const pop = { duration: 0.34, ease: 'back.out(2.6)' };
@@ -79,7 +84,7 @@ interface Wire {
 }
 
 /** Columns by wave, each centred on the tallest; wires only run forward. */
-function layout(groups: [number, ParsedTask[]][]) {
+function layout(groups: [number, ParsedTask[]][], { W, H, GAP_X, GAP_Y }: Dims) {
   const tallest = Math.max(1, ...groups.map(([, ts]) => ts.length));
   const height = HEAD + tallest * H + (tallest - 1) * GAP_Y;
   const width = groups.length * W + Math.max(0, groups.length - 1) * GAP_X;
@@ -122,12 +127,15 @@ export function TaskFlow({
   selectedId,
   slotsBusy,
   waveReady,
+  compact = false,
   onSelect,
   onInspect,
   onRun,
   onStop,
   onRunWave,
 }: {
+  /** one line per block — id, task, state — so a long plan's wires fit on screen */
+  compact?: boolean;
   groups: [number, ParsedTask[]][];
   views: Record<string, TaskView>;
   now: number;
@@ -144,7 +152,9 @@ export function TaskFlow({
 }) {
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
-  const { width, height, placed, wires } = useMemo(() => layout(groups), [groups]);
+  const dims = compact ? COMPACT : FULL;
+  const { W, GAP_X } = dims;
+  const { width, height, placed, wires } = useMemo(() => layout(groups, dims), [groups, dims]);
 
   // The board arrives the way a scene does on Home's stage.
   useEffect(() => {
@@ -272,6 +282,8 @@ export function TaskFlow({
               x={x}
               y={y}
               now={now}
+              dims={dims}
+              compact={compact}
               selected={selectedId === task.id}
               slotsBusy={slotsBusy}
               onSelect={() => onSelect(task.id)}
@@ -292,6 +304,8 @@ function TaskNode({
   x,
   y,
   now,
+  dims,
+  compact,
   selected,
   slotsBusy,
   onSelect,
@@ -304,6 +318,8 @@ function TaskNode({
   x: number;
   y: number;
   now: number;
+  dims: Dims;
+  compact: boolean;
   selected: boolean;
   slotsBusy: boolean;
   onSelect: () => void;
@@ -363,7 +379,8 @@ function TaskNode({
         'Elegila para seguir esta tarea — doble clic para ver los detalles de la corrida y el transcript'
       )}
       className={cn(
-        'group absolute flex flex-col gap-1.5 rounded-[10px] border px-3.5 pt-3 pb-2.5 cursor-pointer outline-none transition-[background-color,border-color,opacity]',
+        'group absolute flex flex-col gap-1.5 rounded-[10px] border cursor-pointer outline-none transition-[background-color,border-color,opacity]',
+        compact ? 'justify-center px-3' : 'px-3.5 pt-3 pb-2.5',
         'bg-[rgb(var(--actbar-ink-strong)/0.05)] hover:bg-[rgb(var(--actbar-ink-strong)/0.09)]',
         'focus-visible:ring-2 focus-visible:ring-[rgb(var(--actbar-ink-strong))]',
         ink,
@@ -375,7 +392,7 @@ function TaskNode({
         state === 'locked' && 'opacity-50',
         selected && 'ring-1 ring-[rgb(var(--actbar-ink-strong))]'
       )}
-      style={{ left: x, top: y, width: W, height: H }}
+      style={{ left: x, top: y, width: dims.W, height: dims.H }}
     >
       <span
         data-dot={task.id}
@@ -386,7 +403,13 @@ function TaskNode({
 
       <div className="flex items-center gap-2 min-w-0">
         <span className={cn('font-mono text-[12px] font-semibold', strong)}>{task.id}</span>
-        {agent && <span className="font-mono text-[11.5px] truncate">@{agent}</span>}
+        {compact ? (
+          <span className={cn('flex-1 min-w-0 truncate text-[12.5px] font-semibold', strong)} title={task.description}>
+            {task.description || t('(no description)', '(sin descripción)')}
+          </span>
+        ) : (
+          agent && <span className="font-mono text-[11.5px] truncate">@{agent}</span>
+        )}
         <span className="ml-auto flex items-center gap-1.5 shrink-0 text-[11.5px] tabular-nums">
           {state === 'failed' && <AlertTriangle size={12} className={strong} />}
           <span className={cn((state === 'failed' || state === 'running') && strong)}>{status}</span>
@@ -403,6 +426,8 @@ function TaskNode({
         </span>
       </div>
 
+      {!compact && (
+        <>
       <div className={cn('text-[13.5px] font-semibold truncate', strong)} title={task.description}>
         {task.description || t('(no description)', '(sin descripción)')}
       </div>
@@ -482,6 +507,8 @@ function TaskNode({
           </button>
         ) : null}
       </div>
+        </>
+      )}
     </div>
   );
 }
