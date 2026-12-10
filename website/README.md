@@ -6,19 +6,18 @@ desktop app (its own `package.json`, `tsconfig`, Tailwind).
 **Stack:** Vite · React 18 · React Router · **React Flow** (`@xyflow/react`) ·
 Framer Motion · Tailwind · lucide-react.
 
-**Aesthetic: Signal** — the desktop app's own palette, mirrored from
-`src/styles.css` (`:root[data-theme='signal']`) into `tailwind.config.cjs`. Brand
-green `#76B900` on brand grey `#1E1E1E`, violet `#9B6BFF` for anything that waits
-on a human, **radius 0**, **no shadows**, hierarchy from a lighter grey plus a 1px
-line. Space Grotesk (display) / Hanken Grotesk (body) / JetBrains Mono.
-
-> Two accents, one role each: green = execute & progress, violet = agent, wait &
-> decide. Never both on the same control. That rule is the reason the site reads
-> as the app rather than as marketing for it.
+**Aesthetic: Brasa** — the desktop app's default palette, mirrored from `src/styles.css`
+(`:root[data-theme='brasa']`) into `tailwind.config.cjs` with the **same class names** the app
+uses: ink to act (`accent` is ink, the one filled button), paper to work (`bg` sheets on the
+`rail` frame), and **one orange accent** (`agent`) for what waits on you — never decoration.
+Inter for text, JetBrains Mono for ids and code, small radii. The one charcoal surface is the
+app's activity bar (`actbar*`), used here for the product diagrams (the task board, the CTA).
+`ink-600` is decoration only on paper: never use it for text.
 
 The mark is `src/components/Octo.tsx` — **Mochi**, the cyberpunk daifuku mirrored from
 the app's `src/components/wide/OctoMascot.tsx` (a port of the sibling Cross app's
-mascot), so the site and the app show the same creature. `detail="mark"` is the
+mascot), so the site and the app show the same creature. Its visor light on the site is
+Brasa's signal orange (`agent-signal`, #FF5A1F). `detail="mark"` is the
 14–26px form (body, antenna, visor, eyes); `detail="full"` is what you want from ~64px
 up — halo, circuits, cheeks and mouth.
 
@@ -74,12 +73,16 @@ devDependency doesn't pull browsers into the image.
 
 | Route | What |
 | --- | --- |
-| `/` | Hero + the spec's on-disk shape, the SDD loop as React Flow, the two backends, six differentiators, orchestration, CTA |
-| `/features` | Every capability, grouped the way the app is: the loop · the engine · your setup · at scale |
-| `/workflow` | The methodology, the interactive React Flow diagram, and what ends each stage |
-| `/docs` | First run + an index of the repo's `docs/*` |
-| `/download` | Requirements and the three install steps |
+| `/` | Hero + a diagram of the IDE shell, Home's four jobs (interactive), the five-step loop, Clarify, the Build board (a live scheduling simulation), Ship's stepper, six differentiators, the two backends, CTA |
+| `/features` | Every capability, grouped: the shell · the loop · trust · your setup · the engine · at scale |
+| `/workflow` | The methodology, the interactive React Flow diagram, what ends each of the five steps, the off-the-happy-path controls, Zen and traceability |
+| `/guides`, `/es/guides` | The shared user guides (see above) |
+| `/docs` | An index of the repo's `docs/*` and the commands |
+| `/download` | Requirements and the four install steps, ending in Quick Start |
 
+The product diagrams live in `src/components/product/` (`AppShell`, `JobLauncher`,
+`TaskBoard`, `SpecSteps` → `StepRow` + `ShipStepper`). They are drawn from the app's tokens and
+copy, not screenshots: **when the app's UX changes, update them with the matching page copy**.
 React Flow lives in `src/components/flow/` (`SddFlow` linear loop on Home,
 `WorkflowFlow` interactive diagram on Workflow, shared themed `nodes`).
 
@@ -104,7 +107,7 @@ node scripts/shoot-site.mjs   # screenshots the website pages → preview/ (need
 ```
 
 > **Before trusting it:** its view selectors were written against the pre-redesign
-> UI and have not been re-verified against the current four-surface shell. Expect
+> UI and have not been re-verified against the current IDE shell. Expect
 > to fix the selectors. Once the captures are real again, wire them back into the
 > pages — until then the site uses honest diagrams built from the same tokens as
 > the app, never mock screenshots dressed up as real ones.

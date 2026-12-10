@@ -38,13 +38,13 @@ export function Guide({ lang }: { lang: GuideLang }) {
           <nav className="sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto pr-2">
             <Link
               to={guideHref(lang)}
-              className="mb-5 flex items-center gap-1.5 text-sm text-ink-400 hover:text-ink-100"
+              className="mb-5 flex items-center gap-1.5 text-sm text-ink-400 hover:text-ink-50"
             >
               <ArrowLeft size={14} /> {t.all}
             </Link>
             {groups.map((grp) => (
               <div key={grp.label} className="mb-5">
-                <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-600">
+                <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-ink-500">
                   {grp.label}
                 </div>
                 {grp.items.map((g) => (
@@ -68,11 +68,11 @@ export function Guide({ lang }: { lang: GuideLang }) {
         <article className="min-w-0 max-w-[72ch]">
           <Link
             to={guideHref(lang)}
-            className="mb-6 flex items-center gap-1.5 text-sm text-ink-400 hover:text-ink-100 lg:hidden"
+            className="mb-6 flex items-center gap-1.5 text-sm text-ink-400 hover:text-ink-50 lg:hidden"
           >
             <ArrowLeft size={14} /> {t.all}
           </Link>
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.16em] text-ink-600">
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] uppercase tracking-[0.14em] text-ink-500">
             <span>
               {guide.track === 'start'
                 ? `${t.start} · ${String(guide.order).padStart(2, '0')}`
@@ -85,10 +85,10 @@ export function Guide({ lang }: { lang: GuideLang }) {
               <LangSwitch lang={lang} hrefFor={(l) => guideHref(l, guide.id)} />
             </span>
           </div>
-          <h1 className="mt-4 font-display text-3xl font-bold leading-[1.1] tracking-tight text-ink-50 sm:text-4xl">
+          <h1 className="mt-4 text-3xl font-semibold leading-[1.1] tracking-tight text-ink-50 sm:text-4xl">
             {guide.title}
           </h1>
-          <p className="mt-3 text-[17px] leading-relaxed text-ink-300">{guide.summary}</p>
+          <p className="mt-3 text-[17px] leading-relaxed text-ink-400">{guide.summary}</p>
 
           <div
             className="guide-prose mt-10"
@@ -98,26 +98,26 @@ export function Guide({ lang }: { lang: GuideLang }) {
 
           <p className="mt-10 border-l-2 border-agent pl-4 text-sm text-ink-400">{t.inApp}</p>
 
-          <div className="mt-10 grid gap-px border border-line bg-line sm:grid-cols-2">
+          <div className="mt-10 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2">
             {prev ? (
-              <Link to={guideHref(lang, prev.id)} className="group bg-panel p-5 hover:bg-card">
-                <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-600">
+              <Link to={guideHref(lang, prev.id)} className="group bg-bg p-5 hover:bg-panel">
+                <span className="flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-ink-500">
                   <ArrowLeft size={12} /> {t.prev}
                 </span>
                 <span className="mt-1.5 block text-[15px] font-semibold text-ink-100">{prev.title}</span>
               </Link>
             ) : (
-              <span className="hidden bg-panel sm:block" />
+              <span className="hidden bg-bg sm:block" />
             )}
             {next ? (
-              <Link to={guideHref(lang, next.id)} className="group bg-panel p-5 text-right hover:bg-card">
-                <span className="flex items-center justify-end gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-600">
+              <Link to={guideHref(lang, next.id)} className="group bg-bg p-5 text-right hover:bg-panel">
+                <span className="flex items-center justify-end gap-1.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-ink-500">
                   {t.next} <ArrowRight size={12} />
                 </span>
                 <span className="mt-1.5 block text-[15px] font-semibold text-ink-100">{next.title}</span>
               </Link>
             ) : (
-              <span className="hidden bg-panel sm:block" />
+              <span className="hidden bg-bg sm:block" />
             )}
           </div>
 
@@ -125,7 +125,7 @@ export function Guide({ lang }: { lang: GuideLang }) {
             href={`${GITHUB_URL}/blob/main/guides/${lang}/${guide.id}.md`}
             target="_blank"
             rel="noreferrer"
-            className="mt-6 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-100"
+            className="mt-6 inline-flex items-center gap-1.5 text-sm text-ink-500 hover:text-ink-50"
           >
             {t.edit} <ArrowUpRight size={14} />
           </a>

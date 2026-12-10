@@ -10,12 +10,14 @@ import { useId } from 'react';
  * body, antenna, visor, eyes) and `full` (≥64px — plus the halo, circuit
  * traces, data port, cheeks and mouth).
  *
- * On the site it is always in its resting `work` light, Signal's #C4F06A.
- * Mochi's body colours are literals in the app too: the lavender skin and the
+ * On the site it is always in its resting `work` light. On Brasa's paper that
+ * light is the palette's one signal orange (#FF5A1F, `agent-signal`) — the ink
+ * the app uses for `work` would vanish against the dark visor glass. Mochi's
+ * body colours are literals in the app too: the lavender skin and the
  * cyan-to-magenta rim are the character, only the light follows the theme.
  */
 
-const LIGHT = '#C4F06A';
+const LIGHT = '#FF5A1F';
 const INK = '#2E2850';
 const GLASS = '#120F22';
 const BODY =
@@ -114,7 +116,7 @@ export function OctoMark({ className = '', detail = 'mark' }: { className?: stri
 }
 
 /**
- * The trailing zero: the mark's abstraction. The green bar is Mochi's visor,
+ * The trailing zero: the mark's abstraction. The orange bar is Mochi's visor,
  * cutting across the counter exactly as the visor cuts across the body — which
  * is what makes the two zeros of `0ct0` rhyme instead of merely repeat.
  */
@@ -122,7 +124,7 @@ export function BarZero({ className = '' }: { className?: string }) {
   return (
     <svg viewBox="0 0 84 108" className={className} xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <ellipse cx={42} cy={56} rx={30} ry={44} fill="none" stroke="currentColor" strokeWidth={13} />
-      <rect x={0} y={41} width={84} height={11} fill="#A6E62E" />
+      <rect x={0} y={41} width={84} height={11} fill="#FF5A1F" />
     </svg>
   );
 }
@@ -139,17 +141,17 @@ export function Wordmark({ size = 'nav' }: { size?: 'nav' | 'hero' }) {
         {/* `full` from ~64px up: the halo, circuits, cheeks and mouth are what
             make Mochi a face rather than a blob at hero size. */}
         <OctoMark className="-mb-2 h-24 w-24 sm:h-32 sm:w-32" detail="full" />
-        <span className="font-display text-[5.5rem] font-bold leading-[0.78] tracking-[-0.045em] text-ink-100 sm:text-[7rem]">
+        <span className="text-[5.5rem] font-semibold leading-[0.78] tracking-[-0.05em] text-ink-50 sm:text-[7rem]">
           ct
         </span>
-        <BarZero className="ml-0.5 h-[4.8rem] w-[3.7rem] text-ink-100 sm:h-[6.1rem] sm:w-[4.7rem]" />
+        <BarZero className="ml-0.5 h-[4.8rem] w-[3.7rem] text-ink-50 sm:h-[6.1rem] sm:w-[4.7rem]" />
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-2.5" aria-label="0ct0">
       <OctoMark className="h-[22px] w-[22px]" />
-      <span className="font-display text-[19px] font-bold tracking-tight text-ink-100">
+      <span className="text-[19px] font-semibold tracking-tight text-ink-50">
         ct<span className="text-accent-text">0</span>
       </span>
     </span>

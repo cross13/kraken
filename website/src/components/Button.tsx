@@ -4,12 +4,12 @@ import type { ReactNode } from 'react';
 type Variant = 'primary' | 'ghost';
 
 const base =
-  'group inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+  'group inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2';
 
 const variants: Record<Variant, string> = {
-  // Green is fill-only, and #0F1400 is the only ink allowed on it.
+  // Ink is the filled button — exactly one per screen, as in the app.
   primary: 'bg-accent text-accent-fg hover:bg-accent-hi',
-  ghost: 'border border-line text-ink-100 hover:border-ink-600 hover:bg-card',
+  ghost: 'border border-line bg-bg text-ink-100 hover:border-ink-600',
 };
 
 interface Props {

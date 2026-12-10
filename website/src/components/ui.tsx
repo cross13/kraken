@@ -18,9 +18,9 @@ export function Section({
   );
 }
 
-/** Square status dot — even the dots are squares in this system. */
+/** Status dot: ink = it acts, orange = it waits on you. */
 export function Dot({ tone = 'accent' }: { tone?: 'accent' | 'agent' }) {
-  return <span className={`h-1.5 w-1.5 ${tone === 'accent' ? 'bg-accent' : 'bg-agent'}`} />;
+  return <span className={`h-1.5 w-1.5 rounded-full ${tone === 'accent' ? 'bg-accent' : 'bg-agent'}`} />;
 }
 
 export function Eyebrow({ children, tone = 'accent' }: { children: ReactNode; tone?: 'accent' | 'agent' }) {
@@ -74,15 +74,15 @@ export function SectionHeading({
   return (
     <div className={`flex max-w-2xl flex-col gap-4 ${a}`}>
       <Eyebrow tone={tone}>{eyebrow}</Eyebrow>
-      <h2 className="font-display text-3xl font-bold leading-[1.06] tracking-tight text-ink-50 sm:text-4xl">
+      <h2 className="text-3xl font-semibold leading-[1.1] tracking-[-0.025em] text-ink-50 sm:text-[2.5rem]">
         {title}
       </h2>
-      {blurb && <p className="text-[17px] leading-relaxed text-ink-300">{blurb}</p>}
+      {blurb && <p className="text-[17px] leading-relaxed text-ink-400">{blurb}</p>}
     </div>
   );
 }
 
-/** A labelled hairline panel — the site's one container shape. */
+/** A labelled sheet — the site's one container shape. */
 export function Panel({
   label,
   children,
@@ -95,7 +95,7 @@ export function Panel({
   return (
     <div className={`panel ${className}`}>
       {label && (
-        <div className="border-b border-line px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-600">
+        <div className="border-b border-line bg-panel px-4 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-ink-500">
           {label}
         </div>
       )}

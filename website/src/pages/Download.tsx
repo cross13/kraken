@@ -1,7 +1,7 @@
 import { Section, Reveal, Eyebrow, Panel } from '../components/ui';
 import { Button } from '../components/Button';
 import { GITHUB_URL } from '../components/site';
-import { Terminal, Cpu, HardDrive, Package, AlertTriangle } from 'lucide-react';
+import { Terminal, Cpu, HardDrive, Package, AlertTriangle, Github } from 'lucide-react';
 
 const REQS = [
   {
@@ -21,6 +21,12 @@ const REQS = [
     label: 'Claude access',
     value: 'CLI or API key',
     note: 'One of the two backends below. Without one, the app cannot talk to Claude at all.',
+  },
+  {
+    icon: Github,
+    label: 'Optional',
+    value: 'gh · a tracker',
+    note: 'The GitHub CLI (gh auth login) for pull requests and reviews — the app stores no GitHub token. Jira or another MCP tracker for the ticket inbox.',
   },
 ];
 
@@ -47,6 +53,15 @@ npm install`,
     code: `npm run dev            # electron-vite dev + HMR
 npm run package:mac    # or package:win / package:linux`,
   },
+  {
+    n: '04',
+    title: 'Open a folder and follow Quick Start',
+    body: 'Quick Start opens by itself on a new install. Three required steps — a folder, Claude, Octo’s defaults (agents, skills, steering and hooks installed into .claude/ and .octo/) — each checked against real state; the rest are tagged recommended or optional.',
+    code: `Folder        ✓  ~/code/acme-web
+Claude        ✓  CLI 2.x · signed in
+Octo defaults ✓  12 agents · 7 skills · 3 hooks
+Tracker          optional — Library › Tickets`,
+  },
 ];
 
 export function Download() {
@@ -56,12 +71,12 @@ export function Download() {
         <Reveal>
           <div className="flex max-w-3xl flex-col gap-5">
             <Eyebrow>Install</Eyebrow>
-            <h1 className="font-display text-4xl font-bold leading-[1.06] tracking-tight text-ink-50 sm:text-5xl">
+            <h1 className="text-4xl font-semibold leading-[1.06] tracking-tight text-ink-50 sm:text-5xl">
               Build it from source.
             </h1>
-            <p className="text-[17px] leading-relaxed text-ink-300">
+            <p className="text-[17px] leading-relaxed text-ink-400">
               There are no signed installers yet — this is pre-1.0 and the honest way to run it is
-              from the repo. Three steps, and the first one you may already have done.
+              from the repo. Four steps, and the first one you may already have done.
             </p>
             <div className="flex flex-wrap gap-3">
               <Button href={GITHUB_URL}>Open the repo</Button>
@@ -74,15 +89,15 @@ export function Download() {
       </Section>
 
       <Section className="py-10">
-        <div className="grid gap-5 md:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {REQS.map((r, i) => (
             <Reveal key={r.label} delay={0.05 * i} className="h-full">
               <div className="card h-full p-5">
                 <div className="flex items-center gap-2.5 text-ink-400">
                   <r.icon size={16} strokeWidth={1.75} />
-                  <span className="font-mono text-[10px] uppercase tracking-[0.16em]">{r.label}</span>
+                  <span className="font-mono text-[10.5px] uppercase tracking-[0.14em]">{r.label}</span>
                 </div>
-                <div className="mt-3 font-display text-lg font-semibold tracking-tight text-ink-50">
+                <div className="mt-3 text-lg font-semibold tracking-tight text-ink-50">
                   {r.value}
                 </div>
                 <p className="mt-2 text-sm leading-relaxed text-ink-500">{r.note}</p>
@@ -100,16 +115,16 @@ export function Download() {
                 <div className="grid gap-6 p-6 sm:p-8 lg:grid-cols-[1fr_1.2fr] lg:gap-10">
                   <div>
                     <div className="flex items-baseline gap-3">
-                      <span className="font-display text-3xl font-bold leading-none text-accent-text">
+                      <span className="font-mono text-2xl font-medium leading-none text-ink-500">
                         {s.n}
                       </span>
-                      <h2 className="font-display text-lg font-semibold tracking-tight text-ink-50">
+                      <h2 className="text-lg font-semibold tracking-tight text-ink-50">
                         {s.title}
                       </h2>
                     </div>
                     <p className="mt-3 text-sm leading-relaxed text-ink-400">{s.body}</p>
                   </div>
-                  <pre className="min-w-0 overflow-x-auto border border-line bg-rail p-4 font-mono text-[12.5px] leading-relaxed text-ink-300">
+                  <pre className="min-w-0 overflow-x-auto rounded-md border border-line bg-panel p-4 font-mono text-[12.5px] leading-relaxed text-ink-300">
                     <code>{s.code}</code>
                   </pre>
                 </div>
@@ -123,9 +138,9 @@ export function Download() {
         <div className="grid gap-5 md:grid-cols-2">
           <Reveal className="h-full">
             <div className="card h-full p-6">
-              <div className="flex items-center gap-2.5 text-accent-text">
+              <div className="flex items-center gap-2.5 text-ink-50">
                 <Cpu size={17} strokeWidth={1.75} />
-                <h3 className="font-display text-base font-semibold text-ink-100">
+                <h3 className="text-base font-semibold text-ink-100">
                   Using the API instead
                 </h3>
               </div>
@@ -135,11 +150,11 @@ export function Download() {
                   href="https://console.anthropic.com/settings/keys"
                   target="_blank"
                   rel="noreferrer"
-                  className="text-accent-text underline underline-offset-2 hover:text-accent-num"
+                  className="text-ink-50 underline decoration-line underline-offset-2 hover:decoration-ink-50"
                 >
                   console.anthropic.com
                 </a>{' '}
-                and paste it into Settings › Connection. It is encrypted through Electron{' '}
+                and paste it into Library › Settings › Connection, where it is checked on save. It is encrypted through Electron{' '}
                 <code className="font-mono text-[13px] text-ink-200">safeStorage</code> into your OS
                 keychain, and only ever sent to{' '}
                 <code className="font-mono text-[13px] text-ink-200">api.anthropic.com</code>. Where
@@ -152,7 +167,7 @@ export function Download() {
             <div className="card h-full p-6">
               <div className="flex items-center gap-2.5 text-agent-text">
                 <AlertTriangle size={17} strokeWidth={1.75} />
-                <h3 className="font-display text-base font-semibold text-ink-100">
+                <h3 className="text-base font-semibold text-ink-100">
                   If the CLI is not found
                 </h3>
               </div>
@@ -163,7 +178,7 @@ export function Download() {
                 <code className="font-mono text-[13px] text-ink-200">~/.local/bin</code>,{' '}
                 <code className="font-mono text-[13px] text-ink-200">/opt/homebrew/bin</code> and the
                 usual system directories. If detection still fails, hit{' '}
-                <b className="text-ink-200">Re-detect</b> in Settings › Connection.
+                <b className="text-ink-100">Re-detect</b> in Library › Settings › Connection.
               </p>
             </div>
           </Reveal>
