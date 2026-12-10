@@ -46,23 +46,20 @@ The public site is this `website/` directory only — the Electron renderer in t
 repo's `src/` is desktop-only (it depends on the `window.octo` IPC bridge) and is
 **not** web-hostable.
 
-We ship a **Docker + nginx** image and a **DigitalOcean App Platform** spec:
+Nothing deploys it automatically: a push to `main` publishes nothing. What the repo carries is a
+**Docker + nginx** image that any container host can run:
 
 | File | What |
 | --- | --- |
 | `website/Dockerfile` | Multi-stage build from the **repo-root** context: `node:22-alpine` copies `website/` + `guides/`, runs `npm ci && npm run build`, then `nginx:alpine` serves `dist/`. |
 | `website/nginx.conf` | Listens on **80**, SPA fallback (`try_files ... /index.html`) for `BrowserRouter` deep links, gzip, immutable cache for hashed `/assets/`. |
 | `.dockerignore` (repo root) | Allowlist: excludes everything but `website/` and `guides/` (and their build output). |
-| `.do/app.yaml` (repo root) | App Platform spec — `source_dir: /` (build context = repo root, for `guides/`), `dockerfile_path: website/Dockerfile` (repo-root relative), `http_port: 80`, deploy-on-push from `main`. |
 
 ```bash
-# Build + run the production image locally (parity with DigitalOcean):
+# Build + run the production image locally:
 cd website
 npm run docker:build
 npm run docker:run        # -> http://localhost:80  (may need sudo to bind :80)
-
-# Or via DigitalOcean (from repo root, with doctl authenticated):
-doctl apps create --spec .do/app.yaml
 ```
 
 Sanity check after deploy: reload directly on `/docs` — it must render, not 404 (proves the

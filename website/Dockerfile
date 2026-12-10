@@ -1,4 +1,4 @@
-# Build context is the REPO ROOT (see .do/app.yaml and the docker:build script):
+# Build context is the REPO ROOT (see the docker:build script):
 # the site renders the guides in guides/, which are shared with the desktop app
 # and so live outside website/. The root .dockerignore keeps everything else out.
 
