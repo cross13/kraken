@@ -542,6 +542,23 @@ is kept in `localStorage['octo.homeJob']` (default `plan`).
   afterwards refreshes the `git` store, so the status bar, Changes and the Hotfix line follow. On
   a shared branch (`isSharedBranch`) it says Ship will ask for one of the spec's own.
 
+- **The start gate** (`StartGate.tsx`) is the question between pressing a job's button and the job
+  starting: **which base branch, and do we pull first?** Every form hands its start to the launcher
+  through `askStart({label, run, branch?})` instead of running it; the gate takes the form's place
+  (the form is hidden, not unmounted, so *Back* loses nothing; changing job drops the request). It
+  embeds the same `BranchPicker` and two options — *Pull first* (default, remembered in
+  `localStorage['octo.startPull']`) and *Start as it is*. The pull is `git:pull-fast-forward` on
+  **every** repository of the workspace whose branch has an upstream, then a refresh of the git and
+  workspace stores, then `run()`. A pull that fails starts nothing and offers *Start without
+  pulling*. It warns when runs are in progress, and when the spec being run has another branch; Run
+  a plan re-reads its spec after the answer, because specs are files and may not exist on the branch
+  picked. Not asked: *Ask*, sending an already drafted ticket, *Open Build* with nothing left to run,
+  and a workspace with no git repository. The **Plan** / **Quick plan** buttons of a
+  ticket ask the same thing: `TicketDetailView` shows the gate in the slide-over, and an inbox row
+  opens that slide-over directly on it (`{kind: 'ticket', start: 'plan' | 'quick'}`; *Back* then
+  closes it). `needsStartGate()` is the one test for whether to ask. Because a pull can bring in a
+  teammate's spec, `planSpecFromTicket` refuses a ticket that already has one.
+
 - **The stage** (`JobScenes.tsx`) is a 560×320 drawing per job, animated with **GSAP** (a renderer
   dependency) as one looping timeline built against the scene's own nodes inside a
   `gsap.context`, reverted on unmount — only the scene on screen has a timeline. It is coloured

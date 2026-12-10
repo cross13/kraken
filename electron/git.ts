@@ -1123,6 +1123,38 @@ function gitAsync(
   });
 }
 
+export interface FastForwardResult extends PullResult {
+  /** commits the pull brought in */
+  commits?: number;
+}
+
+/**
+ * Bring the current branch up to date before work starts on it: fast-forward
+ * only, so it either moves the branch or changes nothing — never a merge
+ * commit, never a conflict left in the tree. Async: it waits on the network.
+ */
+export async function gitPullFastForward(cwd: string): Promise<FastForwardResult> {
+  const branch = gitCurrentBranch(cwd);
+  if (!branch) return { ok: false, error: 'Not on a branch (detached HEAD?).', output: '' };
+  const before = git(cwd, ['rev-parse', 'HEAD']).stdout.trim();
+  const res = await gitAsync(cwd, ['pull', '--ff-only'], 60_000);
+  const output = `$ git pull --ff-only\n${res.stdout}${res.stderr}`;
+  if (res.status !== 0) {
+    // Say why, without the fetch log and git's multi-line hints around it.
+    const why = res.stderr
+      .split('\n')
+      .filter((l) => l.trim() && !/^hint:|^From |\s->\s/.test(l))
+      .join('\n')
+      .trim();
+    const error = /not possible to fast-forward/i.test(res.stderr)
+      ? `${branch} and its remote branch have both moved on, so it cannot be fast-forwarded. Merge or rebase it first.`
+      : why || 'git pull failed.';
+    return { ok: false, branch, error, output };
+  }
+  const count = git(cwd, ['rev-list', '--count', `${before}..HEAD`]);
+  return { ok: true, branch, output, commits: Number(count.stdout.trim()) || 0 };
+}
+
 /** Past this a file's diff is listed but not inlined — same rule GitHub applies. */
 const FILE_PATCH_CAP = 400_000;
 

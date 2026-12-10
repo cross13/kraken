@@ -22,7 +22,7 @@ Un spec de bugfix recorre las mismas tres etapas que una feature, pero su primer
 
 Cuando el bug no puede esperar aprobaciones, usá el cuarto trabajo de Home. Elegí **Bugfix / Hotfix**, escribí qué se rompió y apretá **Arrancar bugfix** (o `⌘Enter`). Siempre es un spec de bugfix: Claude escribe el análisis del bug y después el plan del arreglo de corrido, sin paradas, y deja el spec en **Build** listo para correr. Ninguno de los dos documentos lo aprobó nadie, así que leé el plan antes de **Run all**.
 
-En **Urgencia**, **Hotfix, en su propia rama** hace lo mismo y antes crea una rama `hotfix/<nombre-corto>` desde la rama elegida en **Trabajar en**, arriba del formulario — elegí `main` ahí primero; la línea debajo del botón te lo recuerda si estás en otra. Los cambios sin commitear te acompañan si aplican limpio; si no, git la rechaza — la línea debajo del botón muestra el nombre exacto antes de que aprietes **Arrancar hotfix**. Si git rechaza la rama, Home te dice por qué y la redacción sigue en la rama en la que estabas.
+En **Urgencia**, **Hotfix, en su propia rama** hace lo mismo y antes crea una rama `hotfix/<nombre-corto>` desde la rama base — elegí `main` en **Trabajar en**, arriba del formulario, o en la pregunta que Home hace antes de arrancar, donde **Hacer pull antes** también la pone al día; la línea debajo del botón te lo recuerda si estás en otra. Los cambios sin commitear te acompañan si aplican limpio; si no, git la rechaza — la línea debajo del botón muestra el nombre exacto antes de que aprietes **Arrancar hotfix**. Si git rechaza la rama, Home te dice por qué y la redacción sigue en la rama en la que estabas.
 
 ## Tip
 

@@ -33,13 +33,15 @@ import {
 import { draftTicket, type DraftedTicket } from '../../lib/ticketDraft';
 import { parseTasks, summarize } from '../../lib/tasks';
 import { extractTasksSection } from '../../../electron/shared/planTasks';
+import { specRepoState } from '../../../electron/shared/repos';
 import { useT } from '../../lib/i18n';
 import { isMod } from '../../lib/shortcut';
 import { cn } from '../../lib/cn';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { JobScene, prefersStill, type JobId } from './JobScenes';
 import { BranchPicker } from './BranchPicker';
-import { useGit } from '../../stores/git';
+import { StartGate, needsStartGate, type StartRequest } from './StartGate';
+import { gitTarget, useGit } from '../../stores/git';
 import { useTicketSearch, type TicketGroup } from '../views/TicketInbox';
 import type {
   SpecKind,
@@ -96,6 +98,9 @@ function Seg<T extends string | number>({
   );
 }
 
+/** Every form hands its start to the launcher, which asks for the base first. */
+type AskStart = (request: StartRequest) => void;
+
 interface Props {
   /** Home's ticket read — shared with the inbox so the trackers are asked once. */
   tickets: { groups: TicketGroup[]; loading: boolean; reload: () => void | Promise<void> };
@@ -121,6 +126,15 @@ export function JobLauncher({ tickets, onError }: Props) {
   const setJob = (j: JobId) => {
     localStorage.setItem(JOB_KEY, j);
     setJobState(j);
+    setGate(null);
+  };
+
+  // What was pressed, held until the base branch and the pull are answered.
+  const [gate, setGate] = useState<StartRequest | null>(null);
+  useEffect(() => setGate(null), [root]);
+  const askStart: AskStart = (request) => {
+    if (needsStartGate()) setGate(request);
+    else request.run();
   };
 
   const [providers, setProviders] = useState<TicketProviderConfig[]>([]);
@@ -276,13 +290,27 @@ export function JobLauncher({ tickets, onError }: Props) {
         )}
 
         <div className="min-w-0 p-6 flex flex-col gap-3.5 min-h-[440px]">
-          <BranchPicker onError={onError} />
-        <div ref={form} key={job} className="flex-1 min-h-0 flex flex-col gap-3.5">
+          {gate ? (
+            <StartGate
+              request={gate}
+              onCancel={() => setGate(null)}
+              onStart={() => {
+                setGate(null);
+                gate.run();
+              }}
+              onError={onError}
+            />
+          ) : (
+            <BranchPicker onError={onError} />
+          )}
+        {/* Hidden, not unmounted: going back finds the form as it was left. */}
+        <div ref={form} key={job} className={cn('flex-1 min-h-0 flex-col gap-3.5', gate ? 'hidden' : 'flex')}>
           {job === 'ticket' && (
-            <TicketForm root={root} providers={providers} reloadTickets={tickets.reload} onError={onError} />
+            <TicketForm askStart={askStart} root={root} providers={providers} reloadTickets={tickets.reload} onError={onError} />
           )}
           {job === 'plan' && (
             <PlanForm
+              askStart={askStart}
               root={root}
               groups={tickets.groups}
               loading={tickets.loading}
@@ -294,6 +322,7 @@ export function JobLauncher({ tickets, onError }: Props) {
           )}
           {job === 'run' && (
             <RunForm
+              askStart={askStart}
               root={root}
               specs={specs}
               groups={tickets.groups}
@@ -303,7 +332,7 @@ export function JobLauncher({ tickets, onError }: Props) {
               onError={onError}
             />
           )}
-          {job === 'hotfix' && <HotfixForm onError={onError} />}
+          {job === 'hotfix' && <HotfixForm askStart={askStart} onError={onError} />}
         </div>
         </div>
       </div>
@@ -325,11 +354,13 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // ───────────────────────────── 01 · Create a ticket ─────────────────────────────
 
 function TicketForm({
+  askStart,
   root,
   providers,
   reloadTickets,
   onError,
 }: {
+  askStart: AskStart;
   root: string;
   providers: TicketProviderConfig[];
   reloadTickets: () => void | Promise<void>;
@@ -371,9 +402,13 @@ function TicketForm({
     };
   }, [draft, provider, root]);
 
-  const write = async () => {
+  const write = () => {
     const text = brief.trim();
     if (!text || drafting) return;
+    askStart({ label: t('Draft the ticket', 'Redactar ticket'), run: () => void draftNow(text) });
+  };
+
+  const draftNow = async (text: string) => {
     const run = draftTicket(text, root);
     setDrafting(run.requestId);
     try {
@@ -462,12 +497,17 @@ function TicketForm({
         <button
           className={cn(primary, 'mt-auto')}
           disabled={planning}
-          onClick={() => {
-            setPlanning(true);
-            void makePlanFromTicket(filed.ticket)
-              .catch((e) => onError(`${filed.ticket.key}: ${message(e)}`))
-              .finally(() => setPlanning(false));
-          }}
+          onClick={() =>
+            askStart({
+              label: t(`Make the plan for ${filed.ticket.key}`, `Hacer el plan de ${filed.ticket.key}`),
+              run: () => {
+                setPlanning(true);
+                void makePlanFromTicket(filed.ticket)
+                  .catch((e) => onError(`${filed.ticket.key}: ${message(e)}`))
+                  .finally(() => setPlanning(false));
+              },
+            })
+          }
         >
           {planning && <Loader2 size={15} className="animate-spin" />}
           {t(`Make the plan for ${filed.ticket.key}`, `Hacer el plan de ${filed.ticket.key}`)}
@@ -567,7 +607,7 @@ function TicketForm({
           value={brief}
           onChange={(e) => setBrief(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && isMod(e.nativeEvent)) void write();
+            if (e.key === 'Enter' && isMod(e.nativeEvent)) write();
           }}
           placeholder={t(
             'Buyers want to export their orders to CSV from “My orders”, filtered by date.',
@@ -593,7 +633,7 @@ function TicketForm({
           />
         </div>
       )}
-      <button className={cn(primary, 'mt-auto')} disabled={!brief.trim() || !!drafting} onClick={() => void write()}>
+      <button className={cn(primary, 'mt-auto')} disabled={!brief.trim() || !!drafting} onClick={() => write()}>
         {drafting && <Loader2 size={15} className="animate-spin" />}
         {drafting ? t('Claude is writing…', 'Claude está escribiendo…') : t('Draft the ticket', 'Redactar ticket')}
       </button>
@@ -616,6 +656,7 @@ function TicketForm({
 // ───────────────────────────── 02 · Make a plan ─────────────────────────────
 
 function PlanForm({
+  askStart,
   root,
   groups,
   loading,
@@ -624,6 +665,7 @@ function PlanForm({
   handoff,
   onError,
 }: {
+  askStart: AskStart;
   root: string;
   groups: TicketGroup[];
   loading: boolean;
@@ -673,8 +715,11 @@ function PlanForm({
   const kind: SpecKind = kindOverride ?? specKindFromText(text);
   const hasText = Boolean(text.trim());
 
-  const guard = async (what: string, fn: () => Promise<unknown>, clear = true) => {
+  const guard = (what: string, name: string, fn: () => Promise<unknown>, clear = true) => {
     if (busy) return;
+    askStart({ label: name, run: () => void guarded(what, fn, clear) });
+  };
+  const guarded = async (what: string, fn: () => Promise<unknown>, clear: boolean) => {
     setBusy(what);
     try {
       await fn();
@@ -689,8 +734,11 @@ function PlanForm({
     }
   };
   /** A drafting chain runs for minutes: release the form once the spec exists. */
-  const launch = (what: string, fn: () => Promise<unknown>) => {
+  const launch = (what: string, name: string, fn: () => Promise<unknown>) => {
     if (busy) return;
+    askStart({ label: name, run: () => launched(what, fn) });
+  };
+  const launched = (what: string, fn: () => Promise<unknown>) => {
     setBusy(what);
     void fn().catch((e) => onError(message(e)));
     setTimeout(() => setBusy(null), 1200);
@@ -778,7 +826,7 @@ function PlanForm({
           <button
             className={cn(primary, 'mt-auto')}
             disabled={!chosen || !!busy}
-            onClick={() => chosen && launch('plan', () => makePlanFromTicket(chosen.tk))}
+            onClick={() => chosen && launch('plan', t(`Make the plan for ${chosen.tk.key}`, `Hacer el plan de ${chosen.tk.key}`), () => makePlanFromTicket(chosen.tk))}
           >
             {busy === 'plan' && <Loader2 size={15} className="animate-spin" />}
             {chosen
@@ -793,7 +841,7 @@ function PlanForm({
                 'Creates the spec from the ticket and opens it. Nothing runs until you ask for a draft.',
                 'Crea el spec desde el ticket y lo abre. No corre nada hasta que pidas un borrador.'
               )}
-              onClick={() => chosen && void guard('open', () => planSpecFromTicket(chosen.tk), false)}
+              onClick={() => chosen && guard('open', t('Open without drafting', 'Abrir sin redactar'), () => planSpecFromTicket(chosen.tk), false)}
             >
               {t('Open without drafting', 'Abrir sin redactar')}
             </button>
@@ -811,7 +859,7 @@ function PlanForm({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && isMod(e.nativeEvent)) {
                   e.preventDefault();
-                  if (hasText) launch('plan', () => makePlan(text.trim(), kind));
+                  if (hasText) launch('plan', t('Make the plan', 'Hacer el plan'), () => makePlan(text.trim(), kind));
                 }
               }}
               aria-label={t('The requirement', 'El requerimiento')}
@@ -873,7 +921,7 @@ function PlanForm({
               `Claude writes the requirements and then the plan, and stops for your approval of the plan  (${MOD_KEY}Enter)`,
               `Claude escribe los requirements y después el plan, y frena a esperar tu aprobación del plan  (${MOD_KEY}Enter)`
             )}
-            onClick={() => launch('plan', () => makePlan(text.trim(), kind))}
+            onClick={() => launch('plan', t('Make the plan', 'Hacer el plan'), () => makePlan(text.trim(), kind))}
           >
             {busy === 'plan' ? <Loader2 size={15} className="animate-spin" /> : <ArrowUpRight size={15} />}
             {t('Make the plan', 'Hacer el plan')}
@@ -887,7 +935,7 @@ function PlanForm({
                 'Crea el spec y Claude escribe solo el primer documento; después espera tu aprobación'
               )}
               onClick={() =>
-                void guard('draft', async () => {
+                guard('draft', t('Create and draft', 'Crear y redactar'), async () => {
                   const brief = text.trim();
                   const spec = await planSpec(brief, kind);
                   const { meta, files } = await window.octo.specs.read(root, spec.id);
@@ -906,7 +954,7 @@ function PlanForm({
                 'Requirements and plan in one go with no stops, landing on Build',
                 'Requirements y plan de corrido, sin paradas, hasta Build'
               )}
-              onClick={() => launch('quick', () => quickPlanSpec(text.trim(), kind))}
+              onClick={() => launch('quick', t('Quick plan', 'Plan rápido'), () => quickPlanSpec(text.trim(), kind))}
             >
               {t('Quick plan', 'Plan rápido')}
             </button>
@@ -917,7 +965,7 @@ function PlanForm({
                 'Creates the spec and opens it empty. Claude does not run until you ask for a draft.',
                 'Crea el spec y lo abre vacío. Claude no corre hasta que pidas un borrador.'
               )}
-              onClick={() => void guard('create', () => planSpec(text.trim(), kind))}
+              onClick={() => guard('create', t('Create spec', 'Crear spec'), () => planSpec(text.trim(), kind))}
             >
               {t('Create spec', 'Crear spec')}
             </button>
@@ -1043,6 +1091,7 @@ function usePlanProbes(root: string, items: TicketSummary[], enabled: boolean) {
 }
 
 function RunForm({
+  askStart,
   root,
   specs,
   groups,
@@ -1051,6 +1100,7 @@ function RunForm({
   goPlan,
   onError,
 }: {
+  askStart: AskStart;
   root: string;
   specs: SpecMeta[];
   groups: TicketGroup[];
@@ -1134,8 +1184,11 @@ function RunForm({
   const plan = probe?.state === 'plan' ? probe : null;
   const unapproved = plan?.detail.planApproved === false;
 
-  const launch = (fn: () => Promise<unknown>) => {
+  const launch = (name: string, fn: () => Promise<unknown>) => {
     if (busy) return;
+    askStart({ label: name, run: () => launched(fn) });
+  };
+  const launched = (fn: () => Promise<unknown>) => {
     setBusy(true);
     void fn()
       .catch((e) => onError(message(e)))
@@ -1309,9 +1362,10 @@ function RunForm({
             disabled={!row || !probe || probe.state === 'failed' || busy}
             onClick={() => {
               if (!row || !probe) return;
-              if (!plan) launch(() => makePlanFromTicket(row.tk));
-              else if (unapproved) launch(() => reviewPlanFromTicket(row.tk));
-              else launch(() => runPlanFromTicket(row.tk));
+              const { key } = row.tk;
+              if (!plan) launch(t(`Make the plan for ${key}`, `Hacer el plan de ${key}`), () => makePlanFromTicket(row.tk));
+              else if (unapproved) launch(t(`Review the plan of ${key}`, `Revisar el plan de ${key}`), () => reviewPlanFromTicket(row.tk));
+              else launch(t(`Run ${key}`, `Ejecutar ${key}`), () => runPlanFromTicket(row.tk));
             }}
           >
             {busy ? <Loader2 size={15} className="animate-spin" /> : plan && !unapproved ? <Play size={15} /> : null}
@@ -1394,8 +1448,28 @@ function RunForm({
             disabled={!chosen}
             onClick={() => {
               if (!chosen) return;
-              if (left > 0) requestAutopilot(chosen.id);
-              openSpec(chosen.id, 'build');
+              // Nothing left to run: this only opens the board.
+              if (left <= 0) return openSpec(chosen.id, 'build');
+              const name = chosen.ticket?.key ?? chosen.name;
+              askStart({
+                label: t(`Run ${name}`, `Ejecutar ${name}`),
+                branch: specRepoState(chosen, gitTarget().repoId).branch,
+                run: () =>
+                  // Specs are files: on another branch this one may not exist.
+                  void window.octo.specs.read(root, chosen.id).then(
+                    () => {
+                      requestAutopilot(chosen.id);
+                      openSpec(chosen.id, 'build');
+                    },
+                    () =>
+                      onError(
+                        t(
+                          `${name} is not on this branch, so it was not run. Pick the branch its spec was written on.`,
+                          `${name} no está en esta rama, así que no se ejecutó. Elegí la rama donde se escribió su spec.`
+                        )
+                      )
+                  ),
+              });
             }}
           >
             <Play size={15} />
@@ -1417,7 +1491,7 @@ function RunForm({
 
 // ───────────────────────────── 04 · Bugfix / Hotfix ─────────────────────────────
 
-function HotfixForm({ onError }: { onError: (m: string) => void }) {
+function HotfixForm({ askStart, onError }: { askStart: AskStart; onError: (m: string) => void }) {
   const t = useT();
   const [text, setText] = useState('');
   const [hotfix, setHotfix] = useState(false);
@@ -1428,6 +1502,13 @@ function HotfixForm({ onError }: { onError: (m: string) => void }) {
   const go = () => {
     const brief = text.trim();
     if (!brief || busy) return;
+    askStart({
+      label: hotfix ? t('Start the hotfix', 'Arrancar hotfix') : t('Start the bugfix', 'Arrancar bugfix'),
+      run: () => startNow(brief),
+    });
+  };
+
+  const startNow = (brief: string) => {
     setBusy(true);
     void startFix(brief, {
       hotfix,

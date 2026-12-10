@@ -219,7 +219,9 @@ repository — outside one it returns an error instead of walking ignored folder
 untracked and binary files) and `mtime` (open diff and file tabs re-read on it — an edit that
 swaps one line for another leaves the counts unchanged), and the result carries `headAt` — HEAD's commit time, which the
 renderer uses to decide whether a run is still the author of a change.
-`status`, `listChanges`, `stage`, `unstage`, `stageAll`, `unstageAll`, `fetch`, `pull`, `push`,
+`status`, `listChanges`, `stage`, `unstage`, `stageAll`, `unstageAll`, `fetch`, `pull`,
+`pullFastForward(cwd)` (`git pull --ff-only`, async: updates the branch or changes nothing — Home's
+start gate), `push`,
 `listBranches`, `checkout`, `createBranch`, `commitPush`. Backed by `electron/git.ts`. All return
 `{ ok, error?, output, … }` result objects.
 

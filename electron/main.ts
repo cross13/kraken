@@ -33,6 +33,7 @@ import {
   gitListBranches,
   gitCheckoutBranch,
   gitPull,
+  gitPullFastForward,
   gitFetch,
   gitListChanges,
   gitFileDiff,
@@ -959,6 +960,7 @@ function registerIpc() {
   ipcMain.handle('git:status', (_e, cwd: string) => gitStatus(cwd));
   ipcMain.handle('git:fetch', (_e, cwd: string) => gitFetch(cwd));
   ipcMain.handle('git:pull', (_e, cwd: string) => gitPull(cwd));
+  ipcMain.handle('git:pull-fast-forward', (_e, cwd: string) => gitPullFastForward(cwd));
   ipcMain.handle('git:push', (_e, cwd: string) => gitPushCurrent(cwd));
   ipcMain.handle('git:list-changes', (_e, cwd: string) => gitListChanges(cwd));
   // One file against HEAD — the diff editor's source.

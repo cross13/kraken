@@ -69,7 +69,9 @@ export type Overlay =
   // The ticket itself, carried rather than looked up: the row the user clicked
   // already holds everything the header needs, so the panel opens filled in and
   // fills the rest as the read lands.
-  | { kind: 'ticket'; ticket: TicketSummary; provider?: TicketProviderConfig }
+  // `start`: opened by a row's Plan / Quick plan, so it lands on the question
+  // of where the work starts from instead of on the ticket.
+  | { kind: 'ticket'; ticket: TicketSummary; provider?: TicketProviderConfig; start?: 'plan' | 'quick' }
   | { kind: 'repo' }
   // A how-to from `guides/` — the same content the public site renders.
   | { kind: 'guide'; id: string };

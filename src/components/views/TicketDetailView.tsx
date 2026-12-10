@@ -16,6 +16,7 @@ import { Markdown } from '../Markdown';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { cn } from '../../lib/cn';
 import { useT, type Translate } from '../../lib/i18n';
+import { StartGate, needsStartGate } from '../home/StartGate';
 import { bridgeReady, staleBridge } from '../../lib/bridge';
 import { planSpecFromTicket, quickPlanSpecFromTicket } from '../../lib/specActions';
 import type {
@@ -41,9 +42,12 @@ import type {
 export function TicketDetailView({
   ticket,
   provider,
+  startWith,
 }: {
   ticket: TicketSummary;
   provider?: TicketProviderConfig;
+  /** a row's button was pressed: open on the start gate, not on the ticket */
+  startWith?: 'plan' | 'quick';
 }) {
   const tt = useT();
   const root = useWorkspace((s) => s.root);
@@ -57,6 +61,7 @@ export function TicketDetailView({
   const [creating, setCreating] = useState<null | 'plan' | 'quick'>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [gate, setGate] = useState<null | 'plan' | 'quick'>(startWith ?? null);
 
   // A spec may already cover this ticket, in which case the entry points are
   // the wrong offer entirely — you want the spec, not a second one.
@@ -122,6 +127,45 @@ export function TicketDetailView({
       setCreating(null);
     }
   };
+
+  const ask = (how: 'plan' | 'quick') => {
+    setStartError(null);
+    if (needsStartGate()) setGate(how);
+    else void start(how);
+  };
+
+  if (gate)
+    return (
+      <div className="h-full overflow-y-auto">
+        <div className="k-read px-7 py-6 flex flex-col gap-5">
+          <div className="flex items-center gap-2 min-w-0">
+            {provider && <TrackerMark provider={provider} size={13} className="shrink-0" />}
+            <span className="font-mono text-[11.5px] text-accent-text shrink-0">{t.key}</span>
+            <span className="text-[13px] text-dim truncate">{t.title}</span>
+          </div>
+          {startError && (
+            <p role="alert" className="m-0 text-[12px] text-bad">
+              {startError}
+            </p>
+          )}
+          <StartGate
+            request={{
+              label: gate === 'plan' ? 'Plan' : tt('Quick plan', 'Plan rápido'),
+              run: () => void start(gate),
+            }}
+            // From a row there is no ticket underneath to go back to.
+            onCancel={() => (startWith ? closeOverlay() : setGate(null))}
+            onStart={() => {
+              setGate(null);
+              // The pull may have brought this ticket's spec in: show it instead.
+              const covered = useWorkspace.getState().specs.some((s) => s.ticket?.key === ticket.key);
+              if (!covered) void start(gate);
+            }}
+            onError={setStartError}
+          />
+        </div>
+      </div>
+    );
 
   return (
     <div className="h-full flex flex-col min-h-0">
@@ -335,7 +379,7 @@ export function TicketDetailView({
           </span>
           <div className="flex-1" />
           <button
-            onClick={() => void start('plan')}
+            onClick={() => ask('plan')}
             disabled={creating !== null}
             title={tt('Creates the spec and stops at each approval', 'Crea el spec y para en cada aprobación')}
             className="flex items-center gap-1.5 h-8 px-3 border border-ink-800 text-[12px] font-semibold text-dim hover:border-accent/50 hover:text-accent-text transition disabled:opacity-50"
@@ -344,7 +388,7 @@ export function TicketDetailView({
             Plan
           </button>
           <button
-            onClick={() => void start('quick')}
+            onClick={() => ask('quick')}
             disabled={creating !== null}
             title={tt('Drafts requirements and plan with no stops', 'Redacta requirements y plan sin paradas')}
             className="flex items-center gap-1.5 h-8 px-3 bg-accent text-[12px] font-semibold text-accent-fg hover:opacity-90 transition disabled:opacity-50"

@@ -213,7 +213,9 @@ results arrive through `claude.onEvent(handler)`.
   **four jobs over a board**. `JobLauncher` (`components/home/`) is the one place work starts:
   four tabs — **Create a ticket · Make a plan · Run a plan · Bugfix / Hotfix** — over one block
   headed by the **branch picker** (`BranchPicker`: *Work on [branch ▾]* — checks out or creates a
-  branch in the active repository before any job starts),
+  branch in the active repository before any job starts); pressing any button that starts a job
+  first opens the **start gate** (`StartGate`) in the form's place — base branch + *Pull first*
+  (`git:pull-fast-forward`, every repository with an upstream; a failed pull starts nothing; a ticket's **Plan** / **Quick plan** ask it in the slide-over) —,
   showing that job alone, its **stage** (`JobScenes.tsx`: a GSAP timeline per job on the
   `--actbar*` tokens, none at all under reduced motion, dropped when the block is too narrow) and
   its **form** with exactly one filled button; the last job is kept in `octo.homeJob`. *Create a

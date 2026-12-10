@@ -471,6 +471,19 @@ export async function planSpecFromTicket(
   const root = ws.root;
   if (!root) return null;
 
+  // The lists offer only tickets without a spec, but the pull that runs before
+  // a start can bring one in: somebody else's spec for this very ticket.
+  const existing = ws.specs.find(
+    (s) => s.ticket?.key === ticket.key && s.ticket.provider === ticket.provider
+  );
+  if (existing)
+    throw new Error(
+      tr(
+        `${ticket.key} already has a spec: “${existing.name}”. It is on the board.`,
+        `${ticket.key} ya tiene un spec: «${existing.name}». Está en el tablero.`
+      )
+    );
+
   // Read the ticket itself, not just the row that was clicked: the description,
   // its validation criteria and any plan already written on it are the spec's
   // starting content, not context for a model to paraphrase.

@@ -29,6 +29,7 @@ import { hasBundledLibrary } from '../../lib/quickStart';
 import { TicketInbox, useTicketGroups, type TicketStart } from './TicketInbox';
 import { ConfirmButton } from '../ConfirmButton';
 import { JobLauncher } from '../home/JobLauncher';
+import { needsStartGate } from '../home/StartGate';
 import { OctoMark } from '../OctoMark';
 import { TrackerMark } from '../../lib/trackerBrand';
 import { cn } from '../../lib/cn';
@@ -337,6 +338,12 @@ export function HomeView() {
   /** A spec from a ticket row: the same two actions the ticket's detail view ends with. */
   const startFromTicket = async (ticket: TicketSummary, how: TicketStart) => {
     if (starting) return;
+    // The slide-over asks for the base branch and the pull, then starts.
+    if (needsStartGate()) {
+      const provider = tickets.groups.find((g) => g.provider.id === ticket.provider)?.provider;
+      useUi.getState().openOverlay({ kind: 'ticket', ticket, provider, start: how });
+      return;
+    }
     setStarting({ key: ticket.key, how });
     setCreateError(null);
     const clear = () => setStarting((cur) => (cur?.key === ticket.key ? null : cur));

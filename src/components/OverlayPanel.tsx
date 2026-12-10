@@ -90,7 +90,12 @@ export function OverlayPanel() {
             {overlay.kind === 'questions' && <QuestionsView specId={overlay.specId} />}
             {overlay.kind === 'hook' && <HookEditor hookId={overlay.hookId} />}
             {overlay.kind === 'ticket' && (
-              <TicketDetailView ticket={overlay.ticket} provider={overlay.provider} />
+              <TicketDetailView
+                key={`${overlay.ticket.provider}:${overlay.ticket.key}:${overlay.start ?? ''}`}
+                ticket={overlay.ticket}
+                provider={overlay.provider}
+                startWith={overlay.start}
+              />
             )}
             {overlay.kind === 'repo' && <SourceControlView variant="page" />}
           </div>

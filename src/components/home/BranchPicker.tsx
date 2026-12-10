@@ -16,7 +16,7 @@ type Branch = { name: string; current: boolean; upstream?: string };
  * refuses, nothing moves and the reason is shown). *New branch* cuts one from
  * where you are. The same branch the status bar shows — there is one HEAD.
  */
-export function BranchPicker({ onError }: { onError: (m: string) => void }) {
+export function BranchPicker({ onError, label }: { onError: (m: string) => void; label?: string }) {
   const t = useT();
   const isRepo = useGit((s) => s.isRepo);
   const ready = useGit((s) => s.ready);
@@ -49,13 +49,16 @@ export function BranchPicker({ onError }: { onError: (m: string) => void }) {
       if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      // Esc closes the list, not the panel the picker may be sitting in.
+      e.stopPropagation();
+      setOpen(false);
     };
     window.addEventListener('mousedown', down);
-    window.addEventListener('keydown', key);
+    window.addEventListener('keydown', key, true);
     return () => {
       window.removeEventListener('mousedown', down);
-      window.removeEventListener('keydown', key);
+      window.removeEventListener('keydown', key, true);
     };
   }, [open]);
 
@@ -109,7 +112,7 @@ export function BranchPicker({ onError }: { onError: (m: string) => void }) {
 
   return (
     <div className="flex flex-wrap items-center gap-2 pb-3.5 mb-0.5 border-b border-ink-800">
-      <span className="text-[12px] font-medium text-faint">{t('Work on', 'Trabajar en')}</span>
+      <span className="text-[12px] font-medium text-faint">{label ?? t('Work on', 'Trabajar en')}</span>
       <RepoSwitcher />
       {!isRepo ? (
         <span className="text-[12px] text-faint">

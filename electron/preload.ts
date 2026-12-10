@@ -461,6 +461,15 @@ const api = {
         output: string;
         branch?: string;
       }>,
+    /** Update the current branch or change nothing — what Home asks before a job. */
+    pullFastForward: (cwd: string) =>
+      ipcRenderer.invoke('git:pull-fast-forward', cwd) as Promise<{
+        ok: boolean;
+        error?: string;
+        output: string;
+        branch?: string;
+        commits?: number;
+      }>,
     push: (cwd: string) =>
       ipcRenderer.invoke('git:push', cwd) as Promise<{
         ok: boolean;
