@@ -1729,7 +1729,7 @@ async function advanceSpec(root: string, id: string) {
   if (next === 'plan' && !existsSync(path.join(specPath, 'plan.md'))) {
     await fs.writeFile(path.join(specPath, 'plan.md'), '', 'utf8');
   }
-  if (next === 'build' && !existsSync(path.join(specPath, 'tasks.md'))) {
+  if (next === 'build' && (await needsTasksDoc(specPath, meta.name))) {
     // Approving the plan derives tasks.md from its `## Tasks` section: the plan
     // is the intent, tasks.md is the live state the runner ticks. The template
     // is only a fallback for a spec advanced without a usable task list (the
@@ -1773,12 +1773,12 @@ async function setSpecPhase(root: string, id: string, phase: SpecPhase) {
   meta.path = specPath;
   // A phase can be reached by hand without passing its gate (the spec's
   // *Move to* menu), so the document that gate would have created is created
-  // here too — same rules as `advanceSpec`. Nothing existing is overwritten.
+  // here too — same rules as `advanceSpec`. Nothing written is overwritten.
   const reaches = (p: SpecPhase) => order.indexOf(phase) >= order.indexOf(p);
   if (reaches('plan') && !existsSync(path.join(specPath, 'plan.md'))) {
     await fs.writeFile(path.join(specPath, 'plan.md'), '', 'utf8');
   }
-  if (reaches('build') && !existsSync(path.join(specPath, 'tasks.md'))) {
+  if (reaches('build') && (await needsTasksDoc(specPath, meta.name))) {
     const planMd = await fs.readFile(path.join(specPath, 'plan.md'), 'utf8').catch(() => '');
     await fs.writeFile(
       path.join(specPath, 'tasks.md'),
@@ -1890,6 +1890,17 @@ async function resetData(root: string, opts: DataResetOptions): Promise<DataRese
   }
 
   return report;
+}
+
+/**
+ * Should entering Build write `tasks.md`? Yes when it is missing, and when it is
+ * still the untouched placeholder: a spec moved to Build before its plan had a
+ * `## Tasks` would otherwise keep the placeholder after the plan got one.
+ */
+async function needsTasksDoc(specPath: string, name: string): Promise<boolean> {
+  const tasksPath = path.join(specPath, 'tasks.md');
+  if (!existsSync(tasksPath)) return true;
+  return (await fs.readFile(tasksPath, 'utf8')).trim() === tasksTemplate(name).trim();
 }
 
 function tasksTemplate(name: string) {

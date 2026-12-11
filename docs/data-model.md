@@ -45,7 +45,9 @@ both. It is not a phase document: `readSpec` does not return it.
   two are allowed to diverge: **the plan is the intent, `tasks.md` is the state** the runner ticks.
   Nothing syncs backwards — the **Audit** action (`spec-doctor`) is what surfaces the drift.
   `tasksTemplate` remains only as the fallback for a spec advanced without a task list (hooks and
-  Quick Plan advance without passing through the gate).
+  Quick Plan advance without passing through the gate). A `tasks.md` that is
+  still that untouched template counts as missing (`needsTasksDoc` in main.ts): once the plan has
+  its `## Tasks`, entering Build replaces it. Any edited `tasks.md` is never overwritten.
 - **User stories** carry `US-n` ids by the same convention as the criteria's `AC-n`, and a
   criterion that names its story (`US-2`) links to it exactly instead of by wording — see
   [`renderer.md`](./renderer.md) → Review, the requirements side.

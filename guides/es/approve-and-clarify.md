@@ -24,6 +24,6 @@ El encabezado del spec tiene una sola fila de pasos — **Requirements · Clarif
 
 ## Por qué importa
 
-Aprobar el plan escribe `tasks.md` a partir de su sección `## Tasks`. Un plan sin esa sección no se puede aprobar, y la barra de aprobación lo dice ahí mismo; **Mejorar con Claude ▾ › Auto-revisión** agrega las waves. Una corrida del plan que se topa con una decisión sin cerrar escribe sus preguntas y se detiene en vez de adivinar: te lleva a **Clarify**, y una franja ahí dice *Claude se detuvo antes de planificar para hacer N preguntas*. Si una corrida termina sin escribir el plan y sin ninguna pregunta, la barra de aprobación lo dice, y **Redactar plan con Claude** redacta entonces sin frenar.
+Aprobar el plan escribe `tasks.md` a partir de su sección `## Tasks`. Un plan sin esa sección no se puede aprobar, y la barra de aprobación lo dice ahí mismo; **Generar tareas con Claude** ocupa ahí el lugar de Aprobar. Agrega la sección a partir de lo que dice el plan y deja el resto como está: es lo que necesitás para un plan escrito con otra herramienta y pegado acá. Una corrida del plan que se topa con una decisión sin cerrar escribe sus preguntas y se detiene en vez de adivinar: te lleva a **Clarify**, y una franja ahí dice *Claude se detuvo antes de planificar para hacer N preguntas*. Si una corrida termina sin escribir el plan y sin ninguna pregunta, la barra de aprobación lo dice, y **Redactar plan con Claude** redacta entonces sin frenar.
 
 **Siguiente:** Corré las tareas y hacé ship

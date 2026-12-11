@@ -101,6 +101,35 @@ ${editInstruction(targetPath)}`,
   return prompts[file];
 }
 
+/**
+ * The one run that turns a plan written elsewhere — another tool, a ticket, by
+ * hand — into one Build can execute. It replaces `draftPrompt` rather than
+ * riding on it as feedback: that prompt demands Octo's whole section list, which
+ * is an invitation to rewrite a plan somebody already agreed.
+ */
+function addTasksPrompt(meta: SpecMeta, specRel: string, repos: readonly WorkspaceRepo[]): string {
+  const targetPath = `${specRel}/plan.md`;
+  const reqPath = `${specRel}/${meta.kind === 'feature' ? 'requirements.md' : 'bugfix.md'}`;
+  const tasksRepos = multiRepoTasksRule(repos);
+  return `Add the task list to **plan.md** for "${meta.name}".
+
+This plan was written outside Octo and its content is already agreed. It only lacks the \`## Tasks\` section the Build stage executes. **Do not rewrite, reorder, reword or restructure anything else in it**, even where it does not follow the usual plan.md format — of that format, only the \`## Tasks\` rules apply to this run.
+
+1. Read \`${targetPath}\`, and \`${reqPath}\` if it has content. Look at the code the plan names when you need it to split or order the work.
+2. Write **one** \`## Tasks\` section that breaks the plan's own steps into tasks. Every task must come from something the plan already says; add no scope.
+   - If the plan already lists its steps or tasks in another shape (a numbered list, \`### Task 1\`, checkboxes without ids), keep that breakdown and its order, and keep finished items ticked as \`[x]\`.
+   - If a \`## Tasks\` heading already exists, convert that section in place — only the first one is read, so never add a second. Otherwise append the section at the end of the file.
+3. If there is no \`## Critical Decisions\` heading, add an empty one after the tasks.
+
+Group the tasks in dependency-ordered waves: \`### Wave 1\`, \`### Wave 2 (depends on T1)\`, … The wave headings must be **H3** — an H2 ends the section. Wave 1 has no dependencies, tasks in the same wave run in parallel and must touch disjoint files, and every task has exactly one observable outcome.
+
+Format each task line **exactly** as \`- [ ] T1: <description> — _outcome: ..._\` — a plain checkbox, then the bare id (T1, T2, …), then a colon. Do NOT wrap the id or checkbox in markdown bold/emphasis. Optionally name a specialized agent as \`- [ ] T1 @agent-name: <description>\`. Where \`${reqPath}\` numbers its criteria, cite the ones a task satisfies at the end of its line, e.g. \`(AC-3)\`.
+${tasksRepos ? `\n${tasksRepos}\n` : ''}
+Do not stop to ask: take the reasonable default for anything unclear and say so in your reply.
+
+${editInstruction(targetPath)}`;
+}
+
 function buildSystem(agentBody: string, meta: SpecMeta, files: Record<string, string>): string {
   const base = `You are the Octo SDD agent helping with a ${meta.kind} spec titled "${meta.name}". Current phase: ${meta.phase}. Be precise. Output GitHub-flavored markdown. Do not invent behaviors that are not stated or strongly implied — ask once for missing context, then commit to a draft.`;
   const context = [
@@ -164,6 +193,11 @@ export interface DraftOptions {
    * clarifying-question round so the draft always lands on disk.
    */
   noStops?: boolean;
+  /**
+   * Plan only: the plan exists but has no usable `## Tasks` (it came from
+   * another tool). Add that section and leave the rest of the document alone.
+   */
+  addTasks?: boolean;
 }
 
 /** What the critical self-review pass looks for, per document. */
@@ -212,7 +246,11 @@ export function draftSpecDoc(opts: DraftOptions): Promise<boolean> {
   // Revising, improving, or running hands-off never stops to ask: the document
   // has to come back changed.
   const noStops = Boolean(opts.noStops || opts.improve || opts.feedback);
-  const parts = [draftPrompt(meta, specRel, file, noStops, repos)];
+  const parts = [
+    opts.addTasks
+      ? addTasksPrompt(meta, specRel, repos)
+      : draftPrompt(meta, specRel, file, noStops, repos),
+  ];
   if (opts.brief) {
     parts.push(`The user described the work as:\n\n> ${opts.brief.split('\n').join('\n> ')}`);
   }
@@ -272,7 +310,9 @@ In your chat reply, list the improvements you made as short bullets (what + why)
     agent: routed.name,
     source: `spec:${file}`,
     kind: 'spec',
-    title: `${opts.improve ? tr('Improve', 'Mejorar') : opts.feedback ? tr('Revise', 'Revisar') : tr('Draft', 'Redactar')} ${file}.md · ${meta.name}`,
+    title: opts.addTasks
+      ? `${tr('Generate tasks', 'Generar tareas')} · ${meta.name}`
+      : `${opts.improve ? tr('Improve', 'Mejorar') : opts.feedback ? tr('Revise', 'Revisar') : tr('Draft', 'Redactar')} ${file}.md · ${meta.name}`,
     specId: meta.id,
     startedAt: Date.now(),
     status: 'running',
@@ -611,9 +651,6 @@ export async function makePlanFromTicket(ticket: TicketSummary): Promise<SpecMet
   return spec;
 }
 
-/** What the one Claude run in `runPlanFromTicket` is asked to do, and nothing more. */
-const ADD_TASKS_ONLY = `This plan was written on the ticket and is already agreed. Do NOT rewrite, reorder or reword any of it. Only append a \`## Tasks\` section (and an empty \`## Critical Decisions\` heading after it) that breaks the plan's own steps into dependency-ordered waves, in the exact task-line format. Every task must come from something the plan already says; add no scope.`;
-
 /**
  * Home's *Run a plan*, from a ticket: the plan is **read from the tracker**,
  * not drafted, and Build runs it.
@@ -657,7 +694,7 @@ export async function runPlanFromTicket(ticket: TicketSummary): Promise<SpecMeta
 
   if (extractTasksSection(files.plan) === null) {
     ({ meta, files } = await window.octo.specs.read(root, spec.id));
-    await draftSpecDoc({ meta, files, file: 'plan', feedback: ADD_TASKS_ONLY });
+    await draftSpecDoc({ meta, files, file: 'plan', addTasks: true });
     ({ meta, files } = await window.octo.specs.read(root, spec.id));
     if (extractTasksSection(files.plan ?? '') === null) {
       throw new Error(

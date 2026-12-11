@@ -25,6 +25,10 @@ Choose **Self-review**. Claude reads the document as a critical reviewer — unt
 
 Use it when you suspect something is off but can't name it. In Build the same idea is **More ▾ › Improve tasks with Claude**, which reviews `tasks.md`.
 
+## Generate tasks
+
+Shown only on a plan with no usable `## Tasks` section, typically one written with another tool. It adds that section from the plan's own steps and changes nothing else. The same action is the filled button in the gate bar; once it finishes, read the tasks and approve.
+
 ## Fix format (n)
 
 Shown only when the format check found something mechanical. It hands exactly those findings to Claude as a targeted revision.

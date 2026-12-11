@@ -22,4 +22,4 @@ Los mensajes de cada hallazgo están en inglés en los dos idiomas: son el mismo
 
 ## Por qué importa
 
-No cuesta nada. Cada hallazgo sale de los mismos parsers con los que el resto de la app lee tus documentos, calculado en la ventana — sin corrida, sin tokens, y no puede inventar una infracción. Un hallazgo bloquea el gate: un plan sin una sección `## Tasks` utilizable, porque aprobarlo dejaría Build vacío. La barra de aprobación muestra ese motivo en lugar de la línea de estado.
+No cuesta nada. Cada hallazgo sale de los mismos parsers con los que el resto de la app lee tus documentos, calculado en la ventana — sin corrida, sin tokens, y no puede inventar una infracción. Un hallazgo bloquea el gate: un plan sin una sección `## Tasks` utilizable, porque aprobarlo dejaría Build vacío. La barra de aprobación muestra ese motivo en lugar de la línea de estado y ofrece **Generar tareas con Claude** en vez de Aprobar.

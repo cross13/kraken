@@ -20,4 +20,4 @@ Octo parses spec documents, it doesn't just display them. A task id in bold is a
 
 ## Why it matters
 
-It costs nothing. Every finding comes from the same parsers the rest of the app reads your documents with, computed in the window — no run, no tokens, and it can't invent a violation. One finding blocks the gate: a plan with no usable `## Tasks` section, because approving it would leave Build empty. The gate bar states that reason in place of the status line.
+It costs nothing. Every finding comes from the same parsers the rest of the app reads your documents with, computed in the window — no run, no tokens, and it can't invent a violation. One finding blocks the gate: a plan with no usable `## Tasks` section, because approving it would leave Build empty. The gate bar states that reason in place of the status line and offers **Generate tasks with Claude** instead of Approve.

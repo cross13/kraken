@@ -24,6 +24,6 @@ The spec's header has one row of steps — **Requirements · Clarify · Plan · 
 
 ## Why it matters
 
-Approving the plan writes `tasks.md` from its `## Tasks` section. A plan without one cannot be approved, and the gate bar says so in place; **Improve with Claude ▾ › Self-review** adds the waves. A plan run that hits an unsettled decision writes its questions and stops instead of guessing: you are moved to **Clarify**, and a strip there says *Claude stopped before planning to ask N questions*. If a run ends without writing the plan and without a question, the gate bar says so, and **Draft plan with Claude** then drafts without stopping.
+Approving the plan writes `tasks.md` from its `## Tasks` section. A plan without one cannot be approved, and the gate bar says so in place; **Generate tasks with Claude** takes the place of Approve there. It adds the section from what the plan says and leaves the rest alone, which is what you need for a plan written with another tool and pasted in. A plan run that hits an unsettled decision writes its questions and stops instead of guessing: you are moved to **Clarify**, and a strip there says *Claude stopped before planning to ask N questions*. If a run ends without writing the plan and without a question, the gate bar says so, and **Draft plan with Claude** then drafts without stopping.
 
 **Next:** Run the tasks and ship

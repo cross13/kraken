@@ -25,6 +25,10 @@ Elegí **Auto-revisión**. Claude lee el documento como un revisor crítico — 
 
 Usalo cuando sospechás que algo no cierra pero no sabés nombrarlo. En Build la misma idea es **Más ▾ › Mejorar tareas con Claude**, que revisa `tasks.md`.
 
+## Generar tareas
+
+Aparece solo en un plan sin una sección `## Tasks` utilizable, típicamente uno escrito con otra herramienta. Agrega esa sección a partir de los pasos del propio plan y no cambia nada más. La misma acción es el botón lleno de la barra de aprobación; cuando termina, leé las tareas y aprobá.
+
 ## Arreglar formato (n)
 
 Aparece solo cuando el chequeo de formato encontró algo mecánico. Le pasa a Claude exactamente esos hallazgos como una revisión puntual.

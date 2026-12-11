@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   FileText,
+  ListChecks,
   Loader2,
   MoreHorizontal,
   PencilLine,
@@ -518,12 +519,14 @@ export function SpecFlow({ specId }: { specId: string }) {
 
   // The Plan gate is the one gate with a hard precondition: approving it derives
   // tasks.md from the plan's `## Tasks` section, so a plan without one would land
-  // the user in an empty Build stage.
+  // the user in an empty Build stage. A plan written with another tool usually
+  // lacks it, so the bar offers *Generate tasks* where Approve would be. Past the
+  // gate there is nothing to block: tasks.md is already Build's own copy.
   const gateBlocked =
-    docKey === 'plan' && !!files.plan?.trim() && extractTasksSection(files.plan) === null
+    docKey === 'plan' && phaseIdx === 1 && !!files.plan?.trim() && extractTasksSection(files.plan) === null
       ? t(
-          'This plan has no ## Tasks section yet — Approve would leave Build empty. Use Improve with Claude ▾ › Self-review to add the waves.',
-          'Este plan todavía no tiene una sección ## Tasks — Aprobar dejaría Build vacío. Usá Mejorar con Claude ▾ › Auto-revisión para agregar las waves.'
+          'This plan has no task list Build can run. Generate tasks with Claude adds a ## Tasks section from the plan and leaves the rest as it is.',
+          'Este plan no tiene una lista de tareas que Build pueda ejecutar. Generar tareas con Claude agrega una sección ## Tasks a partir del plan y deja el resto como está.'
         )
       : null;
 
@@ -764,8 +767,8 @@ export function SpecFlow({ specId }: { specId: string }) {
                       'tasks.md se deriva del plan tal como está ahora. No se aprueba nada por vos y no se dispara ningún hook.'
                     )
                   : t(
-                      'The plan has no ## Tasks section, so Build starts from a placeholder task list — replace it under Edit tasks.md or with New task.',
-                      'El plan no tiene una sección ## Tasks, así que Build arranca con una lista de ejemplo — reemplazala en Editar tasks.md o con Nueva tarea.'
+                      'The plan has no ## Tasks section, so Build starts from a placeholder task list. To get real ones, go to the Plan step first and use Generate tasks with Claude.',
+                      'El plan no tiene una sección ## Tasks, así que Build arranca con una lista de ejemplo. Para tener las reales, andá primero al paso Plan y usá Generar tareas con Claude.'
                     )
                 : t(
                     `${firstLabel} stays as it is, unapproved. No run is started and no hook fires.`,
@@ -1128,6 +1131,9 @@ function DocStage({
     void draftSpecDoc({ meta, files, file, brief: isFirst ? meta.brief : undefined, domainSkills, noStops });
   };
   const selfReview = () => void draftSpecDoc({ meta, files, file, improve: true, domainSkills });
+  // Only the plan's gate is ever blocked, and only for want of a task list.
+  const needsTasks = !!gate?.blocked && !stub;
+  const generateTasks = () => void draftSpecDoc({ meta, files, file, addTasks: true, domainSkills });
   const fixFormat = () =>
     void draftSpecDoc({ meta, files, file, feedback: fixInstructions(report), domainSkills });
 
@@ -1218,6 +1224,7 @@ function DocStage({
           onSelfReview={selfReview}
           onFeedback={() => setRevising(true)}
           onFixFormat={fixFormat}
+          onGenerateTasks={needsTasks ? generateTasks : null}
         />
         {gate && (
           <button
@@ -1377,7 +1384,7 @@ function DocStage({
           ) : (
             <>
               <div className="flex-1 min-w-0 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12px] leading-snug">
-                {gate?.blocked ? (
+                {gate?.blocked && !drafting ? (
                   <span className="text-warn/90 max-w-[72ch]">{gate.blocked}</span>
                 ) : note && empty ? (
                   <span className="text-dim">{note}</span>
@@ -1446,6 +1453,20 @@ function DocStage({
                   >
                     {drafting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
                     {draftLabel}
+                  </button>
+                ) : needsTasks ? (
+                  <button
+                    onClick={generateTasks}
+                    // The run reads plan.md from disk: wait for a paste to land.
+                    disabled={drafting || saving}
+                    title={t(
+                      'Starts one Claude run that adds the ## Tasks section to plan.md. Nothing is approved: you read the tasks and approve after.',
+                      'Inicia una corrida de Claude que agrega la sección ## Tasks a plan.md. No se aprueba nada: leés las tareas y aprobás después.'
+                    )}
+                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+                  >
+                    {drafting ? <Loader2 size={13} className="animate-spin" /> : <ListChecks size={13} />}
+                    {t('Generate tasks with Claude', 'Generar tareas con Claude')}
                   </button>
                 ) : gate.atGate ? (
                   <button
@@ -1525,6 +1546,7 @@ function ImproveMenu({
   onSelfReview,
   onFeedback,
   onFixFormat,
+  onGenerateTasks,
 }: {
   stub: boolean;
   drafting: boolean;
@@ -1538,6 +1560,8 @@ function ImproveMenu({
   onSelfReview: () => void;
   onFeedback: () => void;
   onFixFormat: () => void;
+  /** set only while the plan has no usable `## Tasks` */
+  onGenerateTasks: (() => void) | null;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -1579,6 +1603,17 @@ function ImproveMenu({
               />
             ) : (
               <>
+                {onGenerateTasks && (
+                  <MenuItem
+                    icon={<ListChecks size={13} />}
+                    label={t('Generate tasks', 'Generar tareas')}
+                    hint={t(
+                      'Adds the ## Tasks section Build runs, from what the plan says. Nothing else changes.',
+                      'Agrega la sección ## Tasks que ejecuta Build, a partir de lo que dice el plan. No cambia nada más.'
+                    )}
+                    onClick={pick(onGenerateTasks)}
+                  />
+                )}
                 <MenuItem
                   icon={<Wand2 size={13} />}
                   label={t('Self-review', 'Auto-revisión')}

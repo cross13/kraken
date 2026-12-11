@@ -278,7 +278,9 @@ results arrive through `claude.onEvent(handler)`.
   is the one menu for the Claude actions on a drafted doc — *Self-review*, *With my feedback…*,
   *Fix format (n)* — and on plan.md its footer carries the detected domain skills, which now ride
   on **every** plan run started from this screen, the first Draft included. Approving **Plan**
-  derives `tasks.md` from the plan's `## Tasks` section, and refuses when there isn't one. The
+  derives `tasks.md` from the plan's `## Tasks` section, and refuses when there isn't one — a plan
+  written with another tool gets **Generate tasks with Claude** in Approve's place
+  (`draftSpecDoc({addTasks})`: adds that section, changes nothing else). The
   plan itself follows the Cursor Plan Mode shape (diagram → affected files → changes **by area**
   with literal contracts → waves) and **clarifies before drafting**: approving Requirements lands
   on the **Clarify** step (`QuestionsView variant="stage"`) **only when there are open

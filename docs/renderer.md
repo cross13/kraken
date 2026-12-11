@@ -611,7 +611,7 @@ is kept in `localStorage['octo.homeJob']` (default `plan`).
   list says where the plan was read from (`TicketDetail.planSource`) and *Read the plan* opens
   the ticket overlay. The one filled button follows the probe: **Run KEY** → `runPlanFromTicket`
   (seed + link the spec, advance to Build, `requestAutopilot`; a plan with no `## Tasks` first
-  gets one `draftSpecDoc` run with a *tasks only* instruction, and the spec stops on Plan if that
+  gets one `draftSpecDoc({addTasks: true})` run, and the spec stops on Plan if that
   still yields none), **Review the plan of KEY** → `reviewPlanFromTicket` when the tracker says
   the plan is unapproved (lands on the plan's approval bar; nothing runs), **Make the plan for
   KEY** → `makePlanFromTicket` when there is none. A plan run from its ticket is linked with
@@ -788,9 +788,13 @@ as **one line** (`N format issues · show`). Right: exactly one filled button �
 Claude** while the document is empty, **Approve <stage> → <next>** once drafted, **Continue →**
 when the gate was already passed. **Approve advances the phase AND navigates** (`specs.advance` +
 `setSpecStage`). The **Plan gate has a hard precondition**: approving it derives `tasks.md` from
-the plan's `## Tasks` section, so a plan without one disables Approve and says why
-(`extractTasksSection` from `electron/shared/planTasks.ts`) rather than dropping the user into an
-empty Build. Whenever an orchestrator run with `source: 'spec:<file>'` is live for this spec,
+the plan's `## Tasks` section, so a plan without one cannot be approved (`extractTasksSection` from
+`electron/shared/planTasks.ts`) rather than dropping the user into an empty Build. That is the usual
+state of a plan **written with another tool** and pasted in, so the bar's filled button becomes
+**Generate tasks with Claude** (also the first entry of *Improve with Claude ▾*):
+`draftSpecDoc({addTasks: true})` runs `addTasksPrompt` *instead of* the drafting prompt — add or
+convert the one `## Tasks` section, change nothing else — and the user then reads and approves as
+usual. Past the gate it is not offered: `tasks.md` is already Build's own copy. Whenever an orchestrator run with `source: 'spec:<file>'` is live for this spec,
 **`DraftActivity`** shows it on the document itself — following a draft never requires the Runs
 panel. On an empty (or stub) document it takes the document's place (`variant="stage"`): the
 mascot, the phase in words (*Exploring your code* / *Writing plan.md* / *Running a command*, from
