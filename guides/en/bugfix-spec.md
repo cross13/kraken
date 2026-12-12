@@ -13,10 +13,10 @@ A bugfix spec runs the same three stages as a feature, but its first document is
 
 1. On **Home**, pick **Make a plan**, then **Write a requirement**, and describe the bug in the box. Octo picks the kind from the words you use: `bug`, `fix`, `crash`, `error`, `broken`, `regression`, `fail` (or `fails`, `failing`, `failed`), `doesn't work` and `not working` make it a bugfix. Anything else is a feature.
 2. Look at the `feature` / `bugfix` switch under the box before you press anything. If it guessed wrong, click the other option.
-3. Press **Create and draft**, in the text actions under the filled button. The spec opens on **Bug analysis** with `bugfix.md` as its first document, and the draft starts. **Create spec** opens the same spec empty instead; from there, **Draft bug analysis with Claude** starts the draft when you want it.
+3. Press **Create and draft**, in the text actions under the filled button. The spec opens on **Bug analysis** with `bugfix.md` as its first document, and the draft starts. **Create spec** opens the same spec empty instead; from there, **Draft with Claude** on the empty document starts the draft when you want it.
 4. Let the draft finish. The run goes to the bundled `bug-analyzer` agent when it is installed, carries the `sdd-bugfix` skill (reproduce, root cause, minimal fix) plus `spec-bugfix-format`, and writes five sections: Reproduction, Current Behavior, Expected Behavior, Unchanged Behavior and Environment.
 5. Read **Unchanged Behavior** closely. Those `WHEN … THEN … SHALL CONTINUE TO` lines are the regression guards, and `sdd-bugfix` tells the plan to make them explicit under `## Verification`.
-6. Press **Approve bug analysis**. From there it is the usual loop: Clarify, `plan.md`, Build.
+6. Press **Approve bug analysis**. From there it is the usual loop: Clarify, `plan.md`, Tasks, Build.
 
 ## The short path: Bugfix / Hotfix
 

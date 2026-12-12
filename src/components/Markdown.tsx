@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { renderMarkdown } from '../lib/markdown';
 import { useTheme } from '../stores/theme';
 import { cn } from '../lib/cn';
@@ -15,10 +15,12 @@ import { cn } from '../lib/cn';
  * Every markdown surface in the app renders through here, so a diagram works the
  * same in a spec document, the Assistant, a run transcript or a skill viewer.
  */
-export function Markdown({ source, className }: { source: string; className?: string }) {
+// Memoized: a streaming run re-renders its parent on every token, and parsing
+// an unchanged document again each time is what made long threads stutter.
+export const Markdown = memo(function Markdown({ source, className }: { source: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const theme = useTheme((s) => s.theme);
-  const html = renderMarkdown(source);
+  const html = useMemo(() => renderMarkdown(source), [source]);
 
   useEffect(() => {
     const root = ref.current;
@@ -63,7 +65,7 @@ export function Markdown({ source, className }: { source: string; className?: st
   return (
     <div ref={ref} className={cn('md', className)} dangerouslySetInnerHTML={{ __html: html }} />
   );
-}
+});
 
 let seq = 0;
 

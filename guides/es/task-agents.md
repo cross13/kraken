@@ -11,9 +11,9 @@ goto: spec:build
 
 Cada tarea corre como su propio agent. Podés nombrarlo en la línea de la tarea, o dejar que el routing elija por el texto de la tarea — y en los dos casos, verificar después qué corrió de verdad.
 
-1. Abrí el paso **Build** y pasá a **Editar tasks.md**, a la izquierda del encabezado.
+1. Abrí el paso **Tasks** (entre Plan y Build en la fila de pasos) y pasá a **Editar**.
 2. Poné el nombre del agent justo después del id de la tarea: `- [ ] T4 @frontend-expert: add the empty state to the export dialog`. Usá el `name` exacto de un agent de `.claude/agents/` (del workspace o de `~/.claude/agents/`).
-3. Volvé a **Tareas** y tocá **Start task**, **Ejecutar wave** o **Run all**. Un `@agent` por tarea le gana a cualquier otra regla.
+3. Abrí el paso **Build** y tocá **Start task**, **Ejecutar wave** o **Run all**. Un `@agent` por tarea le gana a cualquier otra regla.
 
 ## Si no fijás ninguno
 

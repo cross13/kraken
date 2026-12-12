@@ -11,9 +11,9 @@ goto: spec:build
 
 Every task runs as its own agent. You can name that agent on the task line, or let routing pick from the task's text — and either way, check afterwards what really ran.
 
-1. Open the **Build** step and switch to **Edit tasks.md** at the left of the header.
+1. Open the **Tasks** step (between Plan and Build in the step row) and switch to **Edit**.
 2. Put the agent's name right after the task id: `- [ ] T4 @frontend-expert: add the empty state to the export dialog`. Use the exact `name` of an agent in `.claude/agents/` (workspace or `~/.claude/agents/`).
-3. Switch back to **Tasks** and press **Start task**, **Run wave** or **Run all**. A per-task `@agent` beats every other rule.
+3. Open the **Build** step and press **Start task**, **Run wave** or **Run all**. A per-task `@agent` beats every other rule.
 
 ## When you don't pin one
 

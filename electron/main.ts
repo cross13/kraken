@@ -111,6 +111,9 @@ import type {
   FleetSnapshot,
   SkillMeta,
   SpecMeta,
+  SpecFlowPatch,
+  SpecVersionedFile,
+  SpecDocVersion,
   SpecKind,
   SpecPhase,
   SteeringFile,
@@ -135,6 +138,7 @@ import type {
   PrReviewComment,
 } from './shared/types.js';
 import { tasksDocFromPlan } from './shared/planTasks.js';
+import { tasksBasis } from './shared/docBasis.js';
 import { emptyReport, seedDefaultFile, type SeedLedger } from './seedDefaults.js';
 import { McpAuthRequired, McpError, mcpCallTool, mcpListTools } from './mcpClient.js';
 import { JIRA_TOOLS, JIRA_TRANSITIONS_TOOL } from './shared/jira.js';
@@ -576,6 +580,24 @@ function registerIpc() {
     setSpecPhase(root, id, phase)
   );
   ipcMain.handle('specs:delete', (_e, root: string, id: string) => removeSpec(root, id));
+  // The spec flow's own bookkeeping: the Tasks gate and what each document was
+  // written from. Only these two keys — nothing else in spec.json is writable here.
+  ipcMain.handle('specs:set-flow', (_e, root: string, id: string, patch: SpecFlowPatch) =>
+    setSpecFlow(root, id, patch)
+  );
+  ipcMain.handle(
+    'specs:snapshot',
+    (_e, root: string, id: string, file: SpecVersionedFile, label: string) =>
+      snapshotSpecDoc(root, id, file, label)
+  );
+  ipcMain.handle('specs:versions', (_e, root: string, id: string, file: SpecVersionedFile) =>
+    listSpecDocVersions(root, id, file)
+  );
+  ipcMain.handle(
+    'specs:restore-version',
+    (_e, root: string, id: string, file: SpecVersionedFile, name: string) =>
+      restoreSpecDocVersion(root, id, file, name)
+  );
   // The code review lives beside the spec but is not a phase document: it is
   // written here, not through `writeSpecFile`, so saving one never fires the
   // file-save-in-app hooks and never shows up as a phase file.
@@ -1474,23 +1496,24 @@ async function listTree(root: string): Promise<DirEntry[]> {
 }
 
 async function readDir(dir: string, depth: number): Promise<DirEntry[]> {
-  const items = await fs.readdir(dir, { withFileTypes: true });
-  const out: DirEntry[] = [];
-  for (const item of items) {
-    if (item.name.startsWith('.') && item.name !== '.octo' && item.name !== '.claude') continue;
-    if (item.name === 'node_modules' || item.name === 'out') continue;
-    const p = path.join(dir, item.name);
-    if (item.isDirectory()) {
-      out.push({
-        name: item.name,
-        path: p,
-        type: 'dir',
-        children: depth < 3 ? await readDir(p, depth + 1) : [],
-      });
-    } else {
-      out.push({ name: item.name, path: p, type: 'file' });
-    }
-  }
+  const items = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  // Sibling directories are read concurrently: one at a time, a repository with
+  // a few thousand folders took seconds, and every refresh waited on it.
+  const out: DirEntry[] = await Promise.all(
+    items
+      .filter(
+        (item) =>
+          !(item.name.startsWith('.') && item.name !== '.octo' && item.name !== '.claude') &&
+          item.name !== 'node_modules' &&
+          item.name !== 'out'
+      )
+      .map(async (item): Promise<DirEntry> => {
+        const p = path.join(dir, item.name);
+        return item.isDirectory()
+          ? { name: item.name, path: p, type: 'dir', children: depth < 3 ? await readDir(p, depth + 1) : [] }
+          : { name: item.name, path: p, type: 'file' };
+      })
+  );
   return out.sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
     return a.name.localeCompare(b.name);
@@ -1676,6 +1699,95 @@ function patchSpecRepo(
 const reviewFile = (repoId?: string | null) =>
   repoId && repoId !== IMPLICIT_REPO_ID ? `review-${repoId}.md` : 'review.md';
 
+// ---------------------------------------------------------------------------
+// The spec flow's bookkeeping and the document version history.
+
+const VERSIONED: readonly SpecVersionedFile[] = ['requirements', 'bugfix', 'plan', 'tasks'];
+/** Per document; the oldest go first. */
+const VERSION_CAP = 30;
+
+function setSpecFlow(root: string, id: string, patch: SpecFlowPatch): SpecMeta | null {
+  const meta = readSpecMeta(root, id);
+  if (!meta) return null;
+  const next: Partial<SpecMeta> = {};
+  if ('tasksApprovedAt' in patch) next.tasksApprovedAt = patch.tasksApprovedAt ?? undefined;
+  if (patch.docBasis) next.docBasis = { ...meta.docBasis, ...patch.docBasis };
+  return patchSpecMeta(root, id, next);
+}
+
+function versionsDir(root: string, id: string, file: SpecVersionedFile): string {
+  if (!VERSIONED.includes(file)) throw new Error(`Not a versioned spec document: ${file}`);
+  return path.join(root, '.octo', 'specs', id, 'versions', file);
+}
+
+async function readVersionIndex(dir: string): Promise<SpecDocVersion[]> {
+  try {
+    const list = JSON.parse(await fs.readFile(path.join(dir, 'index.json'), 'utf8'));
+    return Array.isArray(list) ? (list as SpecDocVersion[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Save the document as it is now, before something replaces it. Nothing is
+ * saved for an empty document, or for one identical to the newest version.
+ */
+async function snapshotSpecDoc(
+  root: string,
+  id: string,
+  file: SpecVersionedFile,
+  label: string
+): Promise<SpecDocVersion | null> {
+  const dir = versionsDir(root, id, file);
+  const src = path.join(root, '.octo', 'specs', id, `${file}.md`);
+  if (!existsSync(src)) return null;
+  const content = await fs.readFile(src, 'utf8');
+  if (!content.trim()) return null;
+  await ensureDir(dir);
+  const index = await readVersionIndex(dir);
+  const newest = index[0];
+  if (newest && existsSync(path.join(dir, newest.name))) {
+    const prev = await fs.readFile(path.join(dir, newest.name), 'utf8');
+    if (prev === content) return newest;
+  }
+  const at = new Date();
+  const name = `${at.toISOString().replace(/[:.]/g, '-')}.md`;
+  await fs.writeFile(path.join(dir, name), content, 'utf8');
+  const entry: SpecDocVersion = { name, file, label: label.slice(0, 200), at: at.toISOString(), size: content.length };
+  const kept = [entry, ...index];
+  for (const old of kept.slice(VERSION_CAP)) {
+    await fs.rm(path.join(dir, old.name), { force: true }).catch(() => undefined);
+  }
+  await fs.writeFile(path.join(dir, 'index.json'), JSON.stringify(kept.slice(0, VERSION_CAP), null, 2), 'utf8');
+  return entry;
+}
+
+async function listSpecDocVersions(
+  root: string,
+  id: string,
+  file: SpecVersionedFile
+): Promise<SpecDocVersion[]> {
+  const dir = versionsDir(root, id, file);
+  return (await readVersionIndex(dir)).filter((v) => existsSync(path.join(dir, v.name)));
+}
+
+/** Put a saved version back — after saving what it replaces, so a restore is undoable too. */
+async function restoreSpecDocVersion(
+  root: string,
+  id: string,
+  file: SpecVersionedFile,
+  name: string
+): Promise<SpecMeta> {
+  if (!/^[\w-]+\.md$/.test(name)) throw new Error('Bad version name.');
+  const dir = versionsDir(root, id, file);
+  const entry = (await readVersionIndex(dir)).find((v) => v.name === name);
+  if (!entry) throw new Error('That version no longer exists.');
+  const content = await fs.readFile(path.join(dir, name), 'utf8');
+  await snapshotSpecDoc(root, id, file, `Before restoring the version of ${entry.at.slice(0, 16).replace('T', ' ')}`);
+  return writeSpecFile(root, id, file, content);
+}
+
 async function readSpec(root: string, id: string) {
   const specPath = path.join(root, '.octo', 'specs', id);
   await migrateSpecDir(specPath);
@@ -1741,7 +1853,10 @@ async function advanceSpec(root: string, id: string) {
       tasksDocFromPlan(meta.name, planMd) ?? tasksTemplate(meta.name),
       'utf8'
     );
+    meta.docBasis = { ...meta.docBasis, tasks: tasksBasis(planMd) };
   }
+  // A plan approved (again) has a task list nobody has read yet.
+  if (next === 'build') delete meta.tasksApprovedAt;
   await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
   try {
     upsertSpec(root, meta);
@@ -1785,6 +1900,7 @@ async function setSpecPhase(root: string, id: string, phase: SpecPhase) {
       tasksDocFromPlan(meta.name, planMd) ?? tasksTemplate(meta.name),
       'utf8'
     );
+    meta.docBasis = { ...meta.docBasis, tasks: tasksBasis(planMd) };
   }
   await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
   try {

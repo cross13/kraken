@@ -14,7 +14,7 @@ Un spec que llegó a **done** no queda congelado. Cuando el código se aleja de 
 ## Reabrir Build
 
 1. Abrí el spec. Los pasos anteriores se pueden abrir desde la fila de pasos en cualquier momento; su barra de aprobación muestra **Continuar** en vez de Aprobar, porque ese gate ya se pasó, y las ediciones se guardan como siempre.
-2. Decidí qué tiene que hacer Build. Agregá líneas de tareas, o destildá las que hay que rehacer, en **Editar tasks.md** dentro del paso Build. Podés hacerlo antes o después de reabrir: un spec reabierto con todas las tareas todavía tildadas se queda en Build y ofrece **Todo completo — abrir Ship** en vez de avanzar solo.
+2. Decidí qué tiene que hacer Build. Agregá líneas de tareas, o destildá las que hay que rehacer, en **Editar** dentro del paso **Tasks**. Podés hacerlo antes o después de reabrir: un spec reabierto con todas las tareas todavía tildadas se queda en Build y ofrece **Todo completo — abrir Ship** en vez de avanzar solo.
 3. Abrí el menú **Más acciones** (`⋯`, en el extremo derecho del encabezado del spec) y, en **Mover este spec a**, elegí **Build**. El spec vuelve a Build y caés en el tablero de tareas. **Reabrir Build** en Ship hace lo mismo.
 4. Corré las tareas. Cuando termina la última, el spec avanza a done otra vez y abre **Ship**. El `summary.md` anterior se conserva; regeneralo ahí para cubrir el trabajo nuevo.
 

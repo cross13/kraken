@@ -14,7 +14,7 @@ A spec that reached **done** is not frozen. When the code drifts from it, or a f
 ## Reopen Build
 
 1. Open the spec. Earlier steps stay reachable from the step row at any time; their gate bar shows **Continue** instead of Approve, because that gate is already passed, and edits save as usual.
-2. Decide what Build should do. Add task lines, or untick the ones to redo, under **Edit tasks.md** in the Build step. You can do it before or after reopening: a reopened spec with every task still ticked stays in Build and offers **All complete — open Ship** instead of advancing on its own.
+2. Decide what Build should do. Add task lines, or untick the ones to redo, in **Edit** on the **Tasks** step. You can do it before or after reopening: a reopened spec with every task still ticked stays in Build and offers **All complete — open Ship** instead of advancing on its own.
 3. Open the **More actions** menu (`⋯`, at the right end of the spec's header) and, under **Move this spec to**, choose **Build**. The spec goes back to Build and you land on the task board. **Reopen Build** in Ship does the same.
 4. Run the tasks. When the last one completes, the spec advances to done again and opens **Ship**. The old `summary.md` is kept; regenerate it there to cover the new work.
 

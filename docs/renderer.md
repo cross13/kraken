@@ -131,10 +131,14 @@ current screen before anything is typed.
 ### `workspace.ts` — `useWorkspace`
 The loaded project. Holds `root`, `tree` (file `DirEntry[]`), and the lists `specs`, `skills`,
 `agents`, `steering`, `hooks`. Actions: `openWorkspace`, `pickWorkspace`, `restoreLast`,
-`refreshAll`, `createSpec`, `deleteSpec`, `seedDefaults` (resolves with the merged `SeedReport`
+`refreshAll`, `refreshSpecs`, `createSpec`, `deleteSpec`, `seedDefaults` (resolves with the merged `SeedReport`
 of the four `*:create-default` handlers — seeding upgrades untouched defaults, and the Library
 strip prints `seedSummary(report)` after every press). This is the entry point — most views read
-from here and call `refreshAll()` after a mutation.
+from here and call `refreshAll()` after a mutation. **`refreshSpecs()` re-reads only the spec
+list** — use it for a phase change (approve, *Move this spec to*, reopen, the drafting chains in
+`specActions.ts`): `refreshAll` walks the file tree and re-reads every agent, skill, steering doc
+and hook, which on a large repository costs seconds, and nothing the user just pressed should wait
+on it. `createSpec`/`deleteSpec` await `refreshSpecs` and let `refreshAll` follow in the background.
 
 It also holds the workspace's **repositories**: `repos` (`WorkspaceRepo[]`, one implicit entry in a
 single-repo workspace), `repoTrees` (the tree of each repository that lives outside the folder),
@@ -746,8 +750,30 @@ more**: header → toolbar (documents only) → the document or the stage → ga
 five rows of navigation (editor doc tabs, a view toolbar, a breadcrumb + phase chips, stage
 sub-tabs, Review's filters), two of which were the same three-way switch.
 
+**Where Claude is working** (`lib/specActivity.ts`). One rule across the shell: **what moves is
+Claude working; still orange waits on you.** `stepOfRun` reads the step a live run is on from what
+every run already carries (`source` `spec:<file>` → that document's step, `open-questions` →
+Clarify, task/refine/polish runs → Build, `summary:completion` / `review` → Ship), and
+`useSpecActivity` / `useWorkingSpecs` summarize the orchestrator's live runs per spec. The signal
+then appears in four places, all with words beside the motion and all still under
+`prefers-reduced-motion` (`.k-work-*` in `styles.css`):
+
+- **Activity bar** — the Spec button gets a light running down its left edge (`.k-work-rail`, in
+  place of the selection mark — which is white, `--actbar-ink-strong`, so the bar's only orange is
+  what waits on you), a dot orbiting its icon (`.k-work-orbit`) and the step's name under
+  its label; **Runs** gets the rail and orbit while anything runs. When nothing runs on the open
+  spec but something on it waits on you, the Spec button carries a still orange dot — `SpecFlow`
+  publishes that as `ui.specWaiting` (*approve Requirements*, *N open questions*, *approve the
+  Plan*, *approve the Tasks*) and clears it on unmount.
+- **Step row** — a step with a live run shows three bouncing dots in place of its number and a
+  sweep under it (`.k-work-under`); the step that waits on you, a still orange dot.
+- **The "elsewhere" strip** — when the run is on a step other than the one on screen: *Claude is
+  working on Plan — drafting · 0:42. You can keep working here.* with **See Plan**.
+- **Specs side view** — the row of a spec with a live run has a shimmer crossing it
+  (`.k-work-row`), the dots beside its name and a second line: *Plan · drafting · 0:42*.
+
 **Header.** Spec name + kind on the left; on the right **one ordered step row** —
-**Requirements · Clarify · Plan · Build · Ship** (a bugfix keeps its own first label) — and the
+**Requirements · Clarify · Plan · Tasks · Build · Ship** (a bugfix keeps its own first label) — and the
 `⋯` menu. A finished step shows ✓ and is clickable, the current one is filled, a step not reached
 yet is disabled with a tooltip saying what unlocks it; Ship shows ✓ once `meta.prUrl` is set.
 `Step` is **local to `SpecFlow`**, derived from `ui.specStage` plus its own `planTab` / `buildTab`
@@ -757,41 +783,106 @@ result is seen), *Find open decisions*, **Move this spec to** (Requirements · P
 it is reachable on Clarify, Build and Ship, where there is no toolbar.
 
 **Toolbar** — rendered only while a document is on screen (`docKey`): the view switch, **Read**,
-save status, **Improve with Claude ▾** and the briefing-aside toggle.
+save status and the briefing-aside toggle. The Claude actions are **not** in it: they are the
+panel beside the document (below).
 
 - **Views are `edit | review`** (`DocView`). *Source* and *Cards* are gone as modes: Source was a
   read-only Edit, and Cards and Zen were both "rendered reading". **Read** opens Zen (⌘⇧Z).
   The non-edit view is the Review implementation where one exists (`SpecReview` for the plan,
   `RequirementsReview` for requirements/bugfix); for a document with nothing to review yet (a
-  requirements file with no `SHALL`) it is the section-card rendering, labelled **Preview**.
-  `tasks.md` is always Edit.
+  requirements file with no `SHALL`) — and always for `tasks.md` — it is the section-card
+  rendering, labelled **Preview**.
 - **The default follows the content** (`defaultViewFor`): Review when the document has content,
   Edit when it is empty — and it is **re-resolved when this spec's draft run finishes**, so a
   document that opened empty in Edit is not left showing raw markdown after Claude writes it.
-  ⌘E toggles Edit ↔ Review (⌘⇧E is the Explorer, hence no shift).
-- **Improve with Claude ▾** is the one place for the Claude actions on a drafted document:
-  *Self-review* (`draftSpecDoc({improve: true})` — a critical pass over the per-doc checklist in
-  `IMPROVE_FOCUS`, refining the file in place), *With my feedback…* (the inline feedback box →
-  `draftSpecDoc({feedback})`) and *Fix format (n)* (only while the format check has mechanical
-  findings). The menu's footer carries the detected domain skills as toggleable chips (plan only).
-  **Behaviour change:** those skills now ride on *every* plan run started from this screen,
-  including the first Draft — before, only the separate "Redraft with these skills" button, which
-  sent the same self-review, carried them.
+  ⌘E toggles Edit ↔ Review (⌘⇧E is the Explorer, hence no shift). **⌘↵ presses the gate
+  bar's one filled button** (Generate tasks / Approve / Continue — never a draft) — from anywhere
+  on the spec screen except a text field outside the document (the document's own editor counts;
+  the panel's prompt box has its own ⌘↵), and never while Read is open (Zen has its own Approve).
+
+**Claude in this step** (`views/ClaudePanel.tsx`) — a 300px column at the right of every document
+step and of Clarify, replacing the old *Improve with Claude ▾* menu. **Every Claude action is a
+separate, always-visible option**: one row each (title, one line on what it does, its own
+button), each **one run** that neither approves anything nor starts another run after it. An
+action that does not apply right now stays in its row, disabled, with the reason in place of its
+description — a button that comes and goes is one the user cannot learn where to find. On a
+document (`DocStage` builds the list):
+
+- **Draft** while the document is empty/stub, **Regenerate** once it has content
+  (`draftSpecDoc({fresh: true})` — rewrite from the sources; in `tasks.md` ticked tasks keep their
+  tick).
+- **Update from <source>** — `feedback` asking to change only what the source (the brief/ticket,
+  the requirements, the plan's `## Tasks`) changed.
+- **Self-review** (`improve: true`, the per-doc `IMPROVE_FOCUS` checklist).
+- **Fix format (n)** — `fixInstructions(report)` as feedback; disabled when nothing is fixable.
+- On the plan, **Generate tasks** (`addTasks`); on requirements and plan, **Find open decisions**.
+- A **prompt box** (`STEP_PROMPT_ID`): *Draft with this prompt* (`instructions` — follows the user's
+  text while writing the first draft) when the document is empty, *Optimize with this prompt*
+  (`feedback` — change only what is asked) when it has content. ⌘↵ inside it sends.
+- **If this step changes** — what editing it does to the later steps (they show as out of date;
+  nothing is rewritten by itself).
+- **Versions** — `specs:versions`: every `draftSpecDoc` run snapshots the document *before* it
+  writes (`specs:snapshot`, labelled by `versionLabelFor`), and **Restore** (`specs:restore-version`)
+  puts one back after saving the current text as a version. See
+  [`data-model.md`](./data-model.md) → *Document versions*.
+- **While a run writes this document** (and for 10 s after it ends) the panel's top is
+  **`RunVisual`** (`views/RunVisual.tsx`): three pictures, each drawn from the run itself, never
+  decoration. **Mochi** (`OctoMark detail="simple"`) in the colony's states — `work` scanning while
+  it reads or writes, `think` while its newest output is thinking, `done` / `fail` / `sleep` after —
+  beside the phase in words and the current tool call, with elapsed time and **Stop**. The
+  **constellation**: one dot per file the run touched, in order (`useRunFeed` tool steps — hollow
+  = read, square = search, filled = write, the document itself pinned bottom-right), joined by the
+  path it took; the newest pops and rings (`.k-cn-new`) and the last leg runs like a fuse. A file
+  keeps its place for the whole run (seeded by its name, nudged off its neighbours). The
+  **minimap**: the document's sections as bars, re-read from disk (`specs:read`) each time a write
+  step targets this file, dark where the run changed them against the text it started from, the
+  last-touched one pulsing (`.k-mm-cur`). All motion stops under `prefers-reduced-motion`.
+- The footer carries the skills every run here injects: the base ones, plus on the plan the
+  **detected domain skills** as chips that can be clicked off. Those ride on *every* plan run
+  started from this screen, the first Draft included.
 
 **Empty document.** `EmptyDocCard` (`SpecDocument.tsx`) sits above the empty editor with the
-user's brief (`meta.brief`) and one sentence on what Draft will do, so the screen is not just a
-blank editor. The first stage's draft passes `meta.brief` so the text typed on Home grounds it.
+user's brief (`meta.brief`) and **three separate options** — *Draft with Claude* (one run, from
+the sources), *Draft with a prompt* (focuses the panel's prompt box) and *Write it yourself*
+(focuses the editor). Nothing starts by itself. The first stage's draft passes `meta.brief` so
+the text typed on Home grounds it.
 
-**Gate bar** — one row (the flow has **two gates**, Requirements and Plan; Build is work, not a
-decision). Left: what waits on the user, the reason when Approve is blocked, and the format check
-as **one line** (`N format issues · show`). Right: exactly one filled button — **Draft … with
-Claude** while the document is empty, **Approve <stage> → <next>** once drafted, **Continue →**
-when the gate was already passed. **Approve advances the phase AND navigates** (`specs.advance` +
-`setSpecStage`). The **Plan gate has a hard precondition**: approving it derives `tasks.md` from
+**Out of date** (`electron/shared/docBasis.ts`). When a run writes `plan.md` or `tasks.md`
+(`recordBasis` in `draftSpecDoc`, and main when it derives `tasks.md` at the Plan gate) the hash
+of its source is stored in `SpecMeta.docBasis` — `planBasis(requirements)` for the plan,
+`tasksBasis(plan)` (the task lines of its `## Tasks`, ticks and emphasis stripped) for the tasks.
+`SpecFlow` compares it with the source as it is now: the plan is stale when the requirements
+changed since; tasks are stale when the plan's task lines changed **and** `tasks.md` no longer
+matches them (`tasksMatchPlan` — so a task added or cancelled from Build, which edits both, is not
+flagged). A spec with no recorded basis is never flagged. A stale step gets a still orange dot in
+the step row and a strip above the document with three equal options — **Regenerate**, **Update
+only what changed**, **Keep as it is** (`specs:set-flow` with the current basis). Nothing is
+rewritten by itself.
+
+**Gate bar** — one row (the flow has **three gates**: Requirements, Plan and Tasks; Build is work,
+not a decision). Left: what waits on the user, the reason when Approve is blocked, and the format
+check as **one line** (`N format issues · show`). Then **← <previous step>** (on Plan and Tasks).
+Right: exactly one filled button — **Approve <stage> → <next>** once drafted, **Continue →**
+when the gate was already passed, none while the document is empty (the ways to write it are the
+card's and the panel's options). **Approving only approves**: it never starts a run — it used to
+draft the next document too, so one click did two things and the second could not be declined.
+**Approve advances the phase AND navigates** (`specs.advance` + `setSpecStage`; the Plan gate
+lands on **Tasks**, not Build) — it first writes any keystrokes the 400 ms autosave is still holding
+(`writePending`, so what is approved and what the next draft reads is what is on screen), then
+reads the spec and navigates **without awaiting the workspace refresh** (`refreshSpecs` runs
+behind). The step it opens shows a **transition strip** — *<Step> approved · No run was started*
+with **Undo approval** (`specs:set-phase` back exactly one gate, or `tasksApprovedAt` cleared) and
+×. **The Tasks gate** is `tasksApprovedAt` (`specs:set-flow`): the Tasks step shows `tasks.md`
+(Edit | Preview) and *Approve tasks → Build* while the spec is in `build`, nothing is ticked and it
+is unset. It is advisory — Build is not locked on it, because Home's *Run a plan* and Quick plan go
+straight to the board; a ticked task counts as approval. Reloads nobody waits on — a run finishing, the store's phase moving, a task ticking — go
+through `reloadSoon` (coalesced, 120 ms), runs the orchestrator knows belong to *another* spec
+are ignored, only the newest read is applied (`loadSeq`), and a read that changes nothing
+re-renders nothing (`sameFiles`). The **Plan gate has a hard precondition**: approving it derives `tasks.md` from
 the plan's `## Tasks` section, so a plan without one cannot be approved (`extractTasksSection` from
 `electron/shared/planTasks.ts`) rather than dropping the user into an empty Build. That is the usual
 state of a plan **written with another tool** and pasted in, so the bar's filled button becomes
-**Generate tasks with Claude** (also the first entry of *Improve with Claude ▾*):
+**Generate tasks with Claude** (also a row of the Claude panel):
 `draftSpecDoc({addTasks: true})` runs `addTasksPrompt` *instead of* the drafting prompt — add or
 convert the one `## Tasks` section, change nothing else — and the user then reads and approves as
 usual. Past the gate it is not offered: `tasks.md` is already Build's own copy. Whenever an orchestrator run with `source: 'spec:<file>'` is live for this spec,
@@ -810,12 +901,9 @@ shows it from the first step; `toolHeadline` / `proseLine` there are shared with
 cards. A failed draft is a strip above the document (*See the run* / *Open Settings*).
 
 **Clarify is a step, and it is skipped when there is nothing to ask.** Approving Requirements goes
-to Clarify only when there are open questions; with none it goes to Plan **and starts the plan
-draft** (`Gate.drafts` — the button reads *Approve requirements → draft the plan* and its tooltip
-names the run, so the run is never a surprise; nothing is started when `plan.md` already has
-content). An empty Plan step reached any other way still offers **Draft plan with Claude**
-(filled) and **Find open decisions first** (secondary — runs the question finder and moves to
-Clarify). Clarify stays reachable from the step row once Requirements
+to Clarify only when there are open questions; with none it goes to Plan — **without drafting it**:
+the empty Plan offers its options (the card, the panel) like any empty document.
+Clarify stays reachable from the step row once Requirements
 is approved. The plan run itself still **clarifies before drafting** (Cursor's Plan Mode
 behaviour): when a decision would materially change the plan and `## Resolved Decisions` does not
 cover it, the run writes 1–4 questions into the requirement file's `## Open Questions` and stops
@@ -876,8 +964,7 @@ tokens (`--actbar*`) like Home's stage, take the same props, and scroll inside t
   they are empty after a remount until the next line arrives. The transcript of record is the
   inspector's.
 
-- **Header**: a `Tasks | Edit tasks.md` switch (passed in by `SpecFlow` as `headerExtra` — the raw
-  file is a view of Build, not a sub-tab row), the progress line (`7/12 tasks · wave 2/4` + bar),
+- **Header**: the progress line(`7/12 tasks · wave 2/4` + bar) — the raw file is the **Tasks** step now, not a switch here —
   and **Run all** (autopilot) as the only filled button. **More ▾** holds *Run next task*,
   *Improve tasks with Claude* and the *Parallel agents* stepper; *Run wave* is a quiet text button
   on each wave's column heading. Stop / Unblock appear while they apply.
@@ -1125,7 +1212,7 @@ carry all of them (de-duplicated by name):
 | `routeSkill(specKind)` | the stage-and-gate framing for the whole spec (`sdd-feature` / `sdd-bugfix`) | spec drafting, task runs |
 | `routeFormatSkill(file)` | the literal document shape Octo's parsers expect (`spec-{requirements,bugfix,plan,tasks}-format`) | spec drafting, and task runs as `tasks` — a task edits `tasks.md` and `plan.md`'s Critical Decisions |
 | `bestSkillByText(taskText)` | a confident domain match, if any | task runs only |
-| `matchingSkills(text)` | **every** domain match above the threshold, ranked | every plan run started from the spec screen (chips in the *Improve with Claude* menu) |
+| `matchingSkills(text)` | **every** domain match above the threshold, ranked | every plan run started from the spec screen (chips at the foot of the Claude panel) |
 
 `matchingSkills` exists because drafting a plan is a different question from running a task: a
 feature can be a frontend *and* a database change at once, and the plan has to be right about
@@ -1133,7 +1220,7 @@ both, whereas `bestSkillByText` answers "which single skill fits". Same scoring 
 a skill that would win a task is exactly one that shows up here; the bundled SDD and format skills
 are excluded, since listing them as a "detected match" would misrepresent why they are injected.
 
-**The *Improve with Claude ▾* menu's footer** (in `SpecFlow`, plan document only) shows the
+**The Claude panel's footer** (in `SpecFlow`, plan document) shows the
 detected skills *before* the run, and every plan run from that screen — the first Draft included —
 carries them — a plan written with a skill you did not expect is worse
 than one written without it. Detection is substring-based and will occasionally offer a skill that
@@ -1364,7 +1451,7 @@ affected-files table, duplicate task ids) versus the ones needing judgement (a c
 isn't EARS, untestable wording, an orphan story, a dependency on a task nobody defines).
 
 `SpecFlow` shows it as **one line in the gate bar** (`N format issues · show`, expanding to the
-list) — it used to be a second coloured strip with its own button. *Improve with Claude ▾ › Fix
+list) — it used to be a second coloured strip with its own button. The Claude panel's *Fix
 format (n)* feeds `fixInstructions(report)` — the concrete list — into a normal
 `draftSpecDoc({ feedback })` revision. Finding messages stay English in both languages, because
 that same text is what is sent to Claude.
@@ -1611,11 +1698,11 @@ draft**. `QuestionsView` renders in two variants —
 
 - **`variant="stage"`** — the **Clarify step** of the spec's step row. Approving the Requirements
   gate lands here **only when there are open questions**; with none it goes straight to Plan. One
-  footer button says what it does — **Apply N decisions and draft the plan** (or *…and open the
-  plan* when `plan.md` already exists; with **no questions at all** and no plan it is *Draft the
-  plan*, so an empty Clarify is not a dead end; *Go to Plan* otherwise) — which writes the
-  decisions and, if `plan.md` is empty, starts the plan draft (with `noStops`, since the user just
-  had their round). *Find open decisions* appears once: in the empty state, or as *Find more* in
+  footer button says what it does — **Apply N decisions → Plan** (with **no questions at all**,
+  *Continue → Plan*) — which writes the decisions and opens Plan **without drafting it**; the plan's
+  draft is an option on that step, and it will not stop to ask again (`planAsked`). Beside it sits
+  the Claude panel with *Find open decisions again* and an *Ask with a prompt* box, which passes
+  the text to `surfaceQuestions(…, focus)`. *Find open decisions* appears once: in the empty state, or as *Find more* in
   the header when questions exist. The five-buttons-for-three-actions empty stop is gone.
 - **`variant="overlay"`** — the slide-over (`kind: 'questions'`), reachable from the spec's `⋯`
   while Requirements is not approved yet (the Clarify step unlocks on approval).

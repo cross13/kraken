@@ -272,7 +272,7 @@ function Feed({ steps, max }: { steps: FeedStep[]; max: number }) {
 }
 
 /** The phase a person would name: exploring, writing, running something. */
-function phaseOf(t: Translate, current: FeedStep | null, fileName: string, started: boolean): string {
+export function phaseOf(t: Translate, current: FeedStep | null, fileName: string, started: boolean): string {
   if (!current) return started ? t('Thinking', 'Pensando') : t('Starting', 'Arrancando');
   switch (current.verb) {
     case 'read':
@@ -311,7 +311,7 @@ function useModelLabel(model: string | null | undefined): string {
   return available.find((m) => m.id === id)?.label ?? id;
 }
 
-function useTick(ms: number): number {
+export function useTick(ms: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const h = window.setInterval(() => setNow(Date.now()), ms);
@@ -320,7 +320,7 @@ function useTick(ms: number): number {
   return now;
 }
 
-function clock(ms: number): string {
+export function clock(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 }

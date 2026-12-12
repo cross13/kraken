@@ -13,10 +13,10 @@ Un spec de bugfix recorre las mismas tres etapas que una feature, pero su primer
 
 1. En **Home**, elegí **Hacer un plan**, después **Escribir un requerimiento**, y describí el bug en el cuadro. Octo decide el tipo por las palabras que usás: `bug`, `fix`, `crash`, `error`, `broken`, `regression`, `fail` (o `fails`, `failing`, `failed`), `doesn't work` y `not working` lo vuelven bugfix. Cualquier otra cosa es una feature.
 2. Mirá el selector `feature` / `bugfix` debajo del cuadro antes de apretar nada. Si adivinó mal, hacé clic en la otra opción.
-3. Apretá **Crear y redactar**, en las acciones de texto que están debajo del botón relleno. El spec se abre en **Bug analysis** con `bugfix.md` como primer documento, y arranca el borrador. **Crear spec** abre el mismo spec vacío; desde ahí, **Draft bug analysis with Claude** arranca el borrador cuando quieras.
+3. Apretá **Crear y redactar**, en las acciones de texto que están debajo del botón relleno. El spec se abre en **Bug analysis** con `bugfix.md` como primer documento, y arranca el borrador. **Crear spec** abre el mismo spec vacío; desde ahí, **Redactar con Claude** en el documento vacío arranca el borrador cuando quieras.
 4. Dejá que termine el borrador. El run va al agente `bug-analyzer` si lo tenés instalado, lleva la skill `sdd-bugfix` (reproducir, causa raíz, fix mínimo) más `spec-bugfix-format`, y escribe cinco secciones: Reproduction, Current Behavior, Expected Behavior, Unchanged Behavior y Environment.
 5. Leé con atención **Unchanged Behavior**. Esas líneas `WHEN … THEN … SHALL CONTINUE TO` son las guardas de regresión, y `sdd-bugfix` le pide al plan que las haga explícitas en `## Verification`.
-6. Apretá **Approve bug analysis**. De ahí en más es el loop de siempre: Clarify, `plan.md`, Build.
+6. Apretá **Approve bug analysis**. De ahí en más es el loop de siempre: Clarify, `plan.md`, Tasks, Build.
 
 ## El camino corto: Bugfix / Hotfix
 

@@ -329,6 +329,14 @@ interface UiStore {
   toggleSpecAside: () => void;
 
   /**
+   * What the open spec waits on you for, when nothing runs on it — set by
+   * `SpecFlow`, read by the activity bar's Spec button (a still orange dot).
+   * Null when nothing waits.
+   */
+  specWaiting: string | null;
+  setSpecWaiting: (what: string | null) => void;
+
+  /**
    * **Quick Start** — the guided first hour. A full-window mode rather than a
    * fifth surface: the four are singletons you live in, and this is one you
    * finish and leave. Auto-opens once on a brand-new install (see `App.tsx`).
@@ -527,6 +535,9 @@ export const useUi = create<UiStore>((set, get) => ({
       saveBool('octo.specAside', next);
       return { specAsideOpen: next };
     }),
+
+  specWaiting: null,
+  setSpecWaiting: (what) => set((s) => (s.specWaiting === what ? s : { specWaiting: what })),
 
   zenOpen: false,
   setZen: (b) => set({ zenOpen: b }),

@@ -39,6 +39,9 @@ import type {
   SpecKind,
   SpecMeta,
   SpecPhase,
+  SpecFlowPatch,
+  SpecVersionedFile,
+  SpecDocVersion,
   SteeringFile,
   SteeringWriteInput,
   HookConfig,
@@ -105,6 +108,18 @@ const api = {
       ipcRenderer.invoke('specs:advance', root, id) as Promise<SpecMeta>,
     setPhase: (root: string, id: string, phase: SpecPhase) =>
       ipcRenderer.invoke('specs:set-phase', root, id, phase) as Promise<SpecMeta>,
+    /** The Tasks gate and the documents' bases — the only spec.json keys the flow writes. */
+    setFlow: (root: string, id: string, patch: SpecFlowPatch) =>
+      ipcRenderer.invoke('specs:set-flow', root, id, patch) as Promise<SpecMeta | null>,
+    /** Save a document as it is, before a run replaces it. Null when there was nothing to save. */
+    snapshot: (root: string, id: string, file: SpecVersionedFile, label: string) =>
+      ipcRenderer.invoke('specs:snapshot', root, id, file, label) as Promise<SpecDocVersion | null>,
+    /** A document's saved versions, newest first. */
+    versions: (root: string, id: string, file: SpecVersionedFile) =>
+      ipcRenderer.invoke('specs:versions', root, id, file) as Promise<SpecDocVersion[]>,
+    /** Put a saved version back (the current text is saved first). */
+    restoreVersion: (root: string, id: string, file: SpecVersionedFile, name: string) =>
+      ipcRenderer.invoke('specs:restore-version', root, id, file, name) as Promise<SpecMeta>,
     delete: (root: string, id: string) =>
       ipcRenderer.invoke('specs:delete', root, id) as Promise<void>,
     /** `review.md` beside the spec, or null when the branch was never reviewed. */

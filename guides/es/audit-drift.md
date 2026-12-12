@@ -21,7 +21,7 @@ Los specs y el código se separan: una tarea hace un poco más de lo que decía,
    - una recomendación de qué paso reabrir, si hace falta, y qué cambiar.
 
    Con el agent `spec-doctor` incluido también compara `plan.md` contra `tasks.md`, verifica las `## Critical Decisions` del plan contra las secciones de arriba, y lista las afirmaciones de Unchanged Behavior sin test de regresión. Los bloqueantes y los detalles vienen por separado.
-5. Actuá en consecuencia. Corregí un documento a mano o con **Mejorar con Claude ▾ › Con mi feedback…**; si el código necesita más trabajo, agregá las tareas en **Editar tasks.md** dentro de Build — y si el spec ya está terminado, usá **Reabrir Build** desde el mismo menú `⋯`.
+5. Actuá en consecuencia. Corregí un documento a mano o con el cuadro de prompt de su panel de Claude (**Optimizar con este prompt**); si el código necesita más trabajo, agregá las tareas en **Editar** del paso **Tasks**, o con **Nueva tarea** en Build — y si el spec ya está terminado, usá **Reabrir Build** desde el mismo menú `⋯`.
 
 ## Para saber
 

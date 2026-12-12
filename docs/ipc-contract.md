@@ -64,6 +64,16 @@ review never fires `file-save-in-app` hooks.
 `advance` walks `requirements → plan → build → done` and fires the spec hooks; `setPhase` sets any
 phase by hand, back or forward — it creates `plan.md` / `tasks.md` when the phase reached needs
 one that is missing (same rules as `advance`), records the event and fires **no** hook.
+`setFlow(root, id, patch: SpecFlowPatch)` writes the two pieces of flow state that are not a phase
+— `tasksApprovedAt` (the Tasks gate; `null` clears it, *Undo approval*) and `docBasis` (merged
+key by key) — and nothing else; it returns the new `SpecMeta`, or `null` for a missing spec.
+`snapshot(root, id, file, label)` saves a document's current text as a version (skipped when empty
+or identical to the newest), `versions(root, id, file)` lists them newest first as
+`SpecDocVersion[]`, and `restoreVersion(root, id, file, name)` puts one back — after snapshotting
+the current text — through `writeSpecFile`, so file-save hooks see it like any other save. `file`
+is `SpecVersionedFile` (`requirements | bugfix | plan | tasks`); `name` must be a bare `*.md` name.
+`advance` also records `docBasis.tasks` when it derives `tasks.md`, and clears `tasksApprovedAt`
+when it enters `build`.
 `create`'s optional `brief` is the text typed on Home (or the ticket's content): it is stored on `SpecMeta` and quoted at
 the top of the seeded first document — creating a spec never starts a Claude run.
 `delete` permanently removes the on-disk spec folder **and** cascades every mirrored DB row

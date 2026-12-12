@@ -21,7 +21,7 @@ Specs and code drift: a task does a little more than it said, a criterion never 
    - a recommendation of which step to reopen, if any, and what to change.
 
    With the bundled `spec-doctor` agent it also compares `plan.md` against `tasks.md`, checks the plan's `## Critical Decisions` against the sections above them, and lists Unchanged Behavior statements with no regression test. Blockers and nits come separately.
-5. Act on it. Fix a document by hand or with **Improve with Claude ▾ › With my feedback…**; if the code needs more work, add the tasks under **Edit tasks.md** in Build — and if the spec is already done, use **Reopen Build** from the same `⋯` menu.
+5. Act on it. Fix a document by hand or with the prompt box in its Claude panel (**Optimize with this prompt**); if the code needs more work, add the tasks in the **Tasks** step's **Edit**, or with **New task** in Build — and if the spec is already done, use **Reopen Build** from the same `⋯` menu.
 
 ## Good to know
 

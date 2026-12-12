@@ -441,32 +441,22 @@ export function QuestionsView({
         <div className="flex-1" />
         {stage ? (
           n > 0 ? (
-            // The one way forward, named for what it does: it writes the
-            // answers and — while there is no plan — starts the run that drafts it.
+            // The one way forward, named for what it does: it writes the answers
+            // and opens the plan. Drafting the plan is a separate option there.
             <button
               onClick={() => void apply(onDone)}
               disabled={applying}
-              title={
-                planEmpty
-                  ? t(
-                      'Writes the answers into the requirements, then starts one Claude run that drafts plan.md',
-                      'Escribe las respuestas en los requirements y después inicia una corrida de Claude que redacta plan.md'
-                    )
-                  : t(
-                      'Writes the answers into the requirements and opens the plan. No run is started — the plan already exists.',
-                      'Escribe las respuestas en los requirements y abre el plan. No inicia ninguna corrida — el plan ya existe.'
-                    )
-              }
+              title={t(
+                'Writes the answers into the requirements and opens the Plan step. No run is started.',
+                'Escribe las respuestas en los requirements y abre el paso Plan. No inicia ninguna corrida.'
+              )}
               className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-40"
             >
               {applying ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-              {planEmpty
-                ? n === 1
-                  ? t('Apply 1 decision and draft the plan', 'Aplicar 1 decisión y redactar el plan')
-                  : t(`Apply ${n} decisions and draft the plan`, `Aplicar ${n} decisiones y redactar el plan`)
-                : n === 1
-                  ? t('Apply 1 decision and open the plan', 'Aplicar 1 decisión y abrir el plan')
-                  : t(`Apply ${n} decisions and open the plan`, `Aplicar ${n} decisiones y abrir el plan`)}
+              {n === 1
+                ? t('Apply 1 decision', 'Aplicar 1 decisión')
+                : t(`Apply ${n} decisions`, `Aplicar ${n} decisiones`)}{' '}
+              <ArrowRight size={12} /> Plan
             </button>
           ) : questions.length === 0 && planEmpty ? (
             // Nothing to answer is not a dead end: the step's one way forward
@@ -474,12 +464,12 @@ export function QuestionsView({
             <button
               onClick={onDone}
               title={t(
-                'Starts one Claude run that drafts plan.md. It will not stop to ask.',
-                'Inicia una corrida de Claude que redacta plan.md. No va a frenar a preguntar.'
+                'Opens the Plan step. Drafting it is a separate option there.',
+                'Abre el paso Plan. Redactarlo es una opción aparte ahí.'
               )}
               className="flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition"
             >
-              <Sparkles size={13} /> {t('Draft the plan', 'Redactar el plan')}
+              {t('Continue', 'Continuar')} <ArrowRight size={12} /> Plan
             </button>
           ) : (
             <button

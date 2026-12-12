@@ -28,4 +28,4 @@ En un panel angosto las stories se apilan arriba de los criterios en vez de ir a
 
 ## Por qué importa
 
-La cobertura solo es *confirmada* cuando el plan escribe el id — `AC-3` en una sección o en la línea de una tarea. Sin eso, Review empareja por vocabulario compartido, que es una suposición y puede fallar. Si el plan no cita nada, **Mejorar con Claude ▾ › Auto-revisión** agrega las citas `AC-n` que faltan en las secciones y tareas que ya los cumplen.
+La cobertura solo es *confirmada* cuando el plan escribe el id — `AC-3` en una sección o en la línea de una tarea. Sin eso, Review empareja por vocabulario compartido, que es una suposición y puede fallar. Si el plan no cita nada, **Auto-revisión** en el panel de Claude agrega las citas `AC-n` que faltan en las secciones y tareas que ya los cumplen.

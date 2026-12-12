@@ -253,10 +253,10 @@ results arrive through `claude.onEvent(handler)`.
   library-upgrade and install-defaults notices are one-line strips; the second keys off
   `hasBundledLibrary` (Octo's format skills by name, not "any agent"). **Spec** (`SpecFlow`) is
   one continuous guided flow in four rows: a **header** with the spec name and one ordered **step
-  row — Requirements · Clarify · Plan · Build · Ship** (done = ✓ and clickable, current filled,
+  row — Requirements · Clarify · Plan · Tasks · Build · Ship** (done = ✓ and clickable, current filled,
   unreached dimmed with the reason — it still opens, onto a screen offering *Move the spec to … now*) plus the `⋯` menu, whose **Move this spec to** puts the spec in any phase by hand (back reopens, forward skips the gates; no document rewritten, no run, no hook — `specs:set-phase`); Ship opens from Build onward; a **toolbar** only while a document is on
-  screen — **Edit | Review**, **Read**, *Improve with Claude ▾*, the aside toggle; the document;
-  and the **gate bar**. Review is the default once a document has content (re-resolved when its
+  screen — **Edit | Review**, **Read**, the aside toggle; the document beside **Claude in this
+  step**; and the **gate bar**. Review is the default once a document has content (re-resolved when its
   draft finishes), Edit when it is empty; ⌘E toggles, double-click edits. Review on plan.md puts
   the acceptance criteria beside the plan, selecting one lights the sections, tasks and files
   that satisfy it — `SpecReview` + `lib/specTrace.ts`, which reads `AC-n` citations and falls back
@@ -273,22 +273,39 @@ results arrive through `claude.onEvent(handler)`.
   reason it picked it, the skills that get injected and what each contributes, and the real
   mechanics of the step — the same `explainRoute` the Routing playground runs, shown where the
   decision actually lands. The **gate bar** is one row: what waits on you, the reason Approve is
-  blocked, the format check as one line, and exactly one filled button (*Draft … with Claude* /
-  *Approve* / *Continue*); *Approve* advances the phase **and navigates**. **Improve with Claude ▾**
-  is the one menu for the Claude actions on a drafted doc — *Self-review*, *With my feedback…*,
-  *Fix format (n)* — and on plan.md its footer carries the detected domain skills, which now ride
-  on **every** plan run started from this screen, the first Draft included. Approving **Plan**
-  derives `tasks.md` from the plan's `## Tasks` section, and refuses when there isn't one — a plan
+  blocked, the format check as one line, *← previous step*, and exactly one filled button
+  (*Approve* / *Continue*, never a draft); **approving only approves** — it advances the phase
+  **and navigates** but never starts a run, and the step it opens says so in a strip with **Undo
+  approval**. **Claude in this step** (`views/ClaudePanel.tsx`, a column beside every document and
+  Clarify) holds **every Claude action as a separate, always-visible option** — Draft/Regenerate,
+  Update from <source>, Self-review, Fix format, (plan) Generate tasks, Find open decisions — each
+  one run that approves nothing and chains nothing, disabled with its reason rather than hidden;
+  a prompt box (*Draft with this prompt* / *Optimize with this prompt*); what changing the step
+  does downstream; and **Versions** (every run snapshots the doc first into
+  `.octo/specs/<id>/versions/<file>/`, `specs:{snapshot,versions,restore-version}`). Its footer
+  carries the detected domain skills, which ride on **every** plan run from this screen. An empty
+  document offers three separate options (Draft with Claude / with a prompt / by hand). A later
+  document whose source changed since it was written (`SpecMeta.docBasis`,
+  `electron/shared/docBasis.ts`) is **out of date**: a still orange dot in the step row and three
+  equal options — Regenerate / Update only what changed / Keep — nothing rewritten by itself.
+  **Where Claude is working** is one rule across the shell (`lib/specActivity.ts`, `.k-work-*`):
+  what moves is Claude working, still orange waits on you — a light down the activity bar's Spec /
+  Runs button with an orbit round the icon, three dots + a sweep on the step being worked, a
+  *Claude is working on Plan* strip when it is another step than the one on screen, a shimmer on
+  the spec's row in the Specs side view; `ui.specWaiting` (set by `SpecFlow`) puts the still dot
+  on the Spec button. While a run writes the document on screen, the top of the Claude panel is
+  `RunVisual`: Mochi saying what it does now, a constellation of the files it touched in order,
+  and a minimap of the document's sections re-read on each write.
+  Approving **Plan** opens **Tasks** (`tasks.md` as a document, gate *Approve tasks → Build* =
+  `SpecMeta.tasksApprovedAt` via `specs:set-flow`, advisory) and derives `tasks.md` from the plan's `## Tasks` section, and refuses when there isn't one — a plan
   written with another tool gets **Generate tasks with Claude** in Approve's place
   (`draftSpecDoc({addTasks})`: adds that section, changes nothing else). The
   plan itself follows the Cursor Plan Mode shape (diagram → affected files → changes **by area**
   with literal contracts → waves) and **clarifies before drafting**: approving Requirements lands
   on the **Clarify** step (`QuestionsView variant="stage"`) **only when there are open
-  questions** — with none it goes to Plan **and starts the plan draft** (the button says
-  *→ draft the plan*); an empty Plan reached any other way offers *Draft plan with Claude* and
-  *Find open decisions first*. On Clarify every question is a card with **pre-loaded options** as
+  questions** — with none it goes to Plan, **undrafted**. On Clarify every question is a card with **pre-loaded options** as
   one-click chips (1–9 from the keyboard), *Other…* for free text and *Ask Claude* to pick one;
-  *Apply N decisions and draft the plan* writes `## Resolved Decisions` and drafts. A Plan run
+  *Apply N decisions → Plan* writes `## Resolved Decisions` and opens Plan without drafting. A Plan run
   that hits an unsettled decision writes its questions into `## Open Questions` and stops instead
   of guessing (once only; Revise/Improve/Quick Plan pass `noStops`), which moves the spec to
   Clarify under a strip saying why. **Build** renders tasks as a **board sorted by state**
@@ -299,8 +316,7 @@ results arrive through `claude.onEvent(handler)`.
   (`components/build/TaskFlow.tsx`: one column per wave, one block per task, one wire per
   dependency, moving with Home's stage vocabulary on real state changes); *Back to the board* or
   Esc closes it. **Run all** = autopilot is the one filled
-  button, *More ▾* holds Run next / Improve tasks / parallel agents, and a `Tasks | Edit tasks.md`
-  switch reaches the raw file. A card shows the **last line of what its run is doing** and one
+  button, *More ▾* holds Run next / Improve tasks / parallel agents; the raw file is the Tasks step. A card shows the **last line of what its run is doing** and one
   action (Start task / **Stop** / **Retry**); the side panel (`TaskFocus`) follows the running
   task and reads it in full, with Refine and the inspector. **Ship** (`ShipView`) is the
   last step and the automatic payoff: the spec auto-advances to `done` when the last task

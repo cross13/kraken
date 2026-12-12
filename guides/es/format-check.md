@@ -15,7 +15,7 @@ Octo parsea los documentos del spec, no solo los muestra. Un id de tarea en negr
 2. Tocá **mostrar** para abrir la lista arriba de la barra. Cada hallazgo lleva una etiqueta (pasá el mouse para ver qué significa):
    - **arreglable** — hay exactamente una respuesta correcta. Un criterio sin id `AC-n`, una story sin `US-n`, una línea de tarea como `- [ ] **T1**: …`, un plan sin `## Tasks` o sin el encabezado `## Critical Decisions`, una ruta de archivo en una tabla fuera de backticks, un plan que no cita ningún `AC-n`.
    - **criterio** — lo tenés que decidir vos. Un criterio que no está en forma EARS, palabras no verificables como "rápido" o "intuitivo", una story que nada prueba, un criterio que no responde a ninguna story, una tarea que depende de un id que ninguna tarea define.
-3. Abrí **Mejorar con Claude ▾** en la barra de herramientas y elegí **Arreglar formato (n)** para pasarle la lista a Claude como una revisión puntual. Lo arreglable va como instrucciones para aplicar en el lugar; lo de criterio también va, marcado como que necesita juicio. La entrada solo aparece cuando al menos un hallazgo es arreglable.
+3. Tocá **Arreglar formato (n)** en el panel de Claude, a la derecha del documento, para pasarle la lista a Claude como una revisión puntual. Lo arreglable va como instrucciones para aplicar en el lugar; lo de criterio también va, marcado como que necesita juicio. Cuando ningún hallazgo es arreglable el botón queda deshabilitado y dice por qué.
 4. O arreglalo vos en **Editar** (`⌘E`). La cuenta se actualiza mientras escribís.
 
 Los mensajes de cada hallazgo están en inglés en los dos idiomas: son el mismo texto que se le pasa a Claude.

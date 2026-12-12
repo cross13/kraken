@@ -86,7 +86,9 @@ export function surfaceQuestions(
   meta: SpecMeta,
   files: Record<string, string>,
   file: string,
-  root: string
+  root: string,
+  /** what the user wants asked about — Clarify's *Ask with a prompt* */
+  focus?: string
 ): Promise<number> {
   return new Promise<number>((resolve) => {
     const md = files[file] ?? '';
@@ -131,7 +133,10 @@ export function surfaceQuestions(
     });
 
     const label = file === 'bugfix' ? 'bug analysis' : 'requirements';
-    const userText = `${label} document for the spec "${meta.name}":\n\n${md || '(empty)'}\n\nList the open decisions, with options:`;
+    const ask = focus?.trim()
+      ? `\n\nThe user wants these looked into specifically:\n\n> ${focus.trim().split('\n').join('\n> ')}\n`
+      : '';
+    const userText = `${label} document for the spec "${meta.name}":\n\n${md || '(empty)'}${ask}\n\nList the open decisions, with options:`;
 
     window.octo.claude.stream({
       requestId,

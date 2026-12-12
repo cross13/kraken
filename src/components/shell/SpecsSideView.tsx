@@ -6,6 +6,8 @@ import { useOrchestrator } from '../../stores/orchestrator';
 import { SidebarHeader, SidebarButton, SidebarEmpty } from '../SidebarShell';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
+import { STEP_LABEL, sinceClock, useActivityVerb, useWorkingSpecs } from '../../lib/specActivity';
+import { useTick } from '../views/DraftActivity';
 import type { SpecMeta } from '../../../electron/shared/types';
 
 const PHASES: { phase: SpecMeta['phase']; label: string }[] = [
@@ -31,6 +33,9 @@ export function SpecsSideView() {
   const focusComposer = useUi((s) => s.focusComposer);
   const runs = useOrchestrator((s) => s.runs);
   const [doneOpen, setDoneOpen] = useState(false);
+  const working = useWorkingSpecs();
+  const verb = useActivityVerb();
+  const now = useTick(1000);
 
   const runningSpecs = new Set(
     Object.values(runs)
@@ -39,26 +44,45 @@ export function SpecsSideView() {
   );
   const done = specs.filter((s) => s.phase === 'done');
 
+  // A spec Claude is working on moves: a shimmer crosses its row, three dots
+  // stand beside its name and a second line says which step and for how long.
   const row = (s: SpecMeta) => {
-    const running = runningSpecs.has(s.id);
+    const live = working.get(s.id);
     return (
       <button
         key={s.id}
         onClick={() => openSpec(s.id, stageForPhase(s.phase))}
-        title={s.id}
+        title={
+          live
+            ? t(
+                `Claude is working on ${live.step ? STEP_LABEL[live.step] : 'this spec'}`,
+                `Claude está trabajando en ${live.step ? STEP_LABEL[live.step] : 'este spec'}`
+              )
+            : s.id
+        }
         className={cn(
-          'w-full flex items-center gap-2 text-left text-[12.5px] rounded-md px-2 py-1.5 transition',
+          'w-full flex flex-col text-left text-[12.5px] rounded-md px-2 py-1.5 transition',
+          live && 'k-work-row',
           onSpec && activeSpecId === s.id
             ? 'bg-ink-50/[0.07] text-ink-50 font-medium'
             : 'text-ink-200 hover:bg-ink-50/[0.04]'
         )}
       >
-        <span className="flex-1 truncate">{s.name || s.id}</span>
-        {running && (
-          <span
-            title={t('A run is in flight', 'Hay un run en curso')}
-            className="w-[7px] h-[7px] rounded-full bg-accent animate-pulse-dot shrink-0"
-          />
+        <span className="w-full flex items-center gap-2">
+          <span className="flex-1 truncate">{s.name || s.id}</span>
+          {live && (
+            <span className="k-work-dots text-ink-50 shrink-0" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+        </span>
+        {live && (
+          <span className="text-[10.5px] font-mono text-ink-100 truncate">
+            {live.step ? `${STEP_LABEL[live.step]} · ` : ''}
+            {verb(live.step, live.count)} · {sinceClock(live.since, now)}
+          </span>
         )}
       </button>
     );

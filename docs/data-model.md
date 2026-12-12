@@ -22,6 +22,7 @@ A spec is a **directory** under the workspace at `.octo/specs/<id>/`:
   summary.md       # the Ship completion summary (CompletionSummary)
   review.md        # the last code review of the spec's branch (Ship › Code review)
   review-<repo>.md # the same, one per repository in a multi-repo workspace
+  versions/<file>/ # earlier versions of requirements|bugfix|plan|tasks (see Document versions)
 ```
 
 `review.md` is a header comment (`<!-- octo:review target=… head=<sha> at=… -->`), a `## Summary`
@@ -64,6 +65,25 @@ workflow state written back by Ship and the Repository panel: `branch`, `committ
 `lastCommitHash`, `lastCommitPushed`, `prNumber`, `prUrl`, `prState`. And `review?:
 SpecReviewStamp` (`{at, sha, counts}`) — enough for Ship and the PR composer to show the tally and
 whether HEAD has moved since.
+
+Two pieces of **flow state** live on `SpecMeta` too, both written through `specs:set-flow`:
+
+- `tasksApprovedAt?: string` — the Tasks gate (ISO time). Cleared by `advanceSpec` on entering
+  `build`, so every pass through the Plan gate asks again; advisory (Build does not lock on it).
+- `docBasis?: { plan?: string; tasks?: string }` — FNV-1a hashes (`electron/shared/docBasis.ts`)
+  of what each later document was last written from: `planBasis(requirements)` and
+  `tasksBasis(plan)` (the plan's `## Tasks` lines, ticks and emphasis stripped). A mismatch with
+  the source as it is now marks the document **out of date**; nothing is rewritten because of it.
+  Missing ⇒ never flagged.
+
+### Document versions
+
+`.octo/specs/<id>/versions/<file>/` keeps earlier versions of one document: `<ISO-time>.md` files
+plus an `index.json` (`[{name, label, at, size}]`, newest first, **capped at 30** — older files are
+deleted). Every `draftSpecDoc` run snapshots the document *before* it writes, labelled with what
+was about to happen (*Before regenerating*, *Before: «the user's prompt»*…); a restore snapshots
+the current text first, so restoring is itself undoable. Empty text and text identical to the
+newest version are not stored. Not read by `readSpec` and not mirrored in the DB.
 
 ### The workspace manifest
 

@@ -44,6 +44,53 @@ export interface SpecMeta {
    * state of the implicit single repo; read either through `specRepoState`.
    */
   repos?: Record<string, SpecRepoState>;
+  /**
+   * When the Tasks step was approved — the gate between reading the derived
+   * `tasks.md` and running it. Cleared whenever the plan is approved again.
+   * Advisory: Build is never locked on it (Home's *Run a plan* goes straight in).
+   */
+  tasksApprovedAt?: string;
+  /** What each later document was written from — see `SpecDocBasis`. */
+  docBasis?: SpecDocBasis;
+}
+
+/**
+ * A fingerprint of the document a later one was written from, recorded when
+ * that later document is drafted (or kept as it is). A mismatch with the source
+ * as it is now is how a step learns it is **out of date** — it is offered
+ * Regenerate / Update only what changed / Keep, and never rewritten by itself.
+ * Hashes come from `electron/shared/docBasis.ts`.
+ */
+export interface SpecDocBasis {
+  /** `planBasis(requirements or bugfix)` when plan.md was written */
+  plan?: string;
+  /** `tasksBasis(plan.md)` when tasks.md was written */
+  tasks?: string;
+}
+
+/** What `specs:set-flow` may change. `null` clears the Tasks approval. */
+export interface SpecFlowPatch {
+  tasksApprovedAt?: string | null;
+  docBasis?: SpecDocBasis;
+}
+
+/** The documents that keep a version history. */
+export type SpecVersionedFile = 'requirements' | 'bugfix' | 'plan' | 'tasks';
+
+/**
+ * One saved state of a spec document: what it was **before** a Claude run (or a
+ * restore) replaced it. Stored in `.octo/specs/<id>/versions/<file>/`.
+ */
+export interface SpecDocVersion {
+  /** the file name inside that folder — what `restoreVersion` takes */
+  name: string;
+  file: SpecVersionedFile;
+  /** what was about to happen, e.g. "Before self-review" */
+  label: string;
+  /** ISO timestamp */
+  at: string;
+  /** characters, to tell an empty-ish version from a real one */
+  size: number;
 }
 
 /** What a spec knows about its work in one repository. */

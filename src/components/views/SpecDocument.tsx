@@ -8,24 +8,60 @@ import { useT } from '../../lib/i18n';
 /**
  * What stands above the editor of a document nothing has been written in yet.
  *
- * Specs start empty, so this card carries the first impression: it shows the
+ * Specs start empty, and approving the step before does **not** draft this one:
+ * the card lays out the three ways to write it as separate options — Claude
+ * from the sources, Claude from your own prompt, or by hand — next to the
  * material a draft would be written from (the brief typed on Home, or the
- * ticket) and names the one button that spends a run — instead of leaving the
- * screen at a bare "Start writing…".
+ * ticket), instead of leaving the screen at a bare "Start writing…".
  */
 export function EmptyDocCard({
   source,
-  draftLabel,
+  fileName,
   from,
+  onDraft,
+  onPrompt,
+  onHand,
+  disabled,
 }: {
   /** what a draft would be grounded in, when the spec carries it */
   source?: { label: string; text: string } | null;
-  /** the gate bar's primary button, named so the two can be matched by eye */
-  draftLabel: string;
+  fileName: string;
   /** what the draft is written from when there is no `source` to show */
   from?: string;
+  onDraft: () => void;
+  /** focus the step's prompt box */
+  onPrompt: () => void;
+  /** focus the editor */
+  onHand: () => void;
+  /** set while Claude is writing — the options wait */
+  disabled?: boolean;
 }) {
   const t = useT();
+  const options = [
+    {
+      key: 'draft',
+      title: t('Draft with Claude', 'Redactar con Claude'),
+      desc: from
+        ? t(`One run writes ${fileName} ${from}.`, `Una corrida escribe ${fileName} ${from}.`)
+        : t(`One run writes ${fileName} from what you asked for.`, `Una corrida escribe ${fileName} a partir de lo que pediste.`),
+      button: t('Draft', 'Redactar'),
+      run: onDraft,
+    },
+    {
+      key: 'prompt',
+      title: t('Draft with a prompt', 'Redactar con un prompt'),
+      desc: t('Say what you want in the box on the right; its button starts the run.', 'Escribí qué querés en el cuadro de la derecha; su botón inicia la corrida.'),
+      button: t('Write the prompt', 'Escribir el prompt'),
+      run: onPrompt,
+    },
+    {
+      key: 'hand',
+      title: t('Write it yourself', 'Escribirlo a mano'),
+      desc: t('The editor below. Claude does not take part.', 'El editor de abajo. Claude no interviene.'),
+      button: t('Write', 'Escribir'),
+      run: onHand,
+    },
+  ];
   return (
     <div className="shrink-0 px-6 pt-4">
       <div className="rounded-xl bg-card ring-1 ring-inset ring-ink-50/[0.06] p-4 flex items-start gap-3">
@@ -34,22 +70,37 @@ export function EmptyDocCard({
         </div>
         <div className="min-w-0 flex-1">
           <h3 className="text-[13px] font-semibold text-ink-50 mb-0.5">
-            {t('Ready to draft', 'Listo para redactar')}
+            {t(`${fileName} is empty`, `${fileName} está vacío`)}
           </h3>
           <p className="text-[12.5px] text-dim leading-relaxed">
-            {t('This document is empty.', 'Este documento está vacío.')}{' '}
-            <b className="text-ink-100">{draftLabel}</b>{' '}
-            {source
-              ? t(
-                  'at the bottom starts one Claude run that writes it from the text below. Or just type it yourself underneath.',
-                  'abajo inicia una corrida de Claude que lo escribe a partir del texto de acá abajo. O escribilo vos directamente debajo.'
-                )
-              : `${t('at the bottom starts one Claude run that writes it', 'abajo inicia una corrida de Claude que lo escribe')}${
-                  from ? ` ${from}` : ''
-                }. ${t('Or just type it yourself underneath.', 'O escribilo vos directamente debajo.')}`}
+            {t(
+              'Nothing was started for you. Pick how to write it — each option is separate.',
+              'No se inició nada por vos. Elegí cómo escribirlo — cada opción es independiente.'
+            )}
           </p>
+          <ul className="mt-2.5 flex flex-col gap-1.5">
+            {options.map((o) => (
+              <li
+                key={o.key}
+                className="flex items-center gap-3 rounded-lg ring-1 ring-inset ring-ink-50/[0.06] px-3 py-2"
+              >
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[12.5px] font-medium text-ink-50">{o.title}</span>
+                  <span className="block text-[11.5px] text-faint leading-snug">{o.desc}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={o.run}
+                  disabled={disabled}
+                  className="shrink-0 text-[11.5px] px-2.5 py-1.5 rounded-md bg-elev text-ink-100 hover:bg-line transition disabled:opacity-40"
+                >
+                  {o.button}
+                </button>
+              </li>
+            ))}
+          </ul>
           {source && (
-            <div className="mt-2.5">
+            <div className="mt-3">
               <div className="text-[10px] uppercase tracking-[0.07em] text-ink-500 font-semibold mb-1">
                 {source.label}
               </div>

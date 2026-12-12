@@ -15,6 +15,7 @@ import {
 } from './agentRouter';
 import { resolveAgent, resolveSkill } from './verifyLibrary';
 import { extractTasksSection } from '../../electron/shared/planTasks';
+import { planBasis, tasksBasis } from '../../electron/shared/docBasis';
 import { multiRepoPlanRule, multiRepoTasksRule } from './repos';
 import type { WorkspaceRepo } from '../../electron/shared/types';
 import type { SkillMeta, SpecKind, SpecMeta, TicketSummary } from '../../electron/shared/types';
@@ -198,6 +199,48 @@ export interface DraftOptions {
    * another tool). Add that section and leave the rest of the document alone.
    */
   addTasks?: boolean;
+  /**
+   * Regenerate: write the document again from its sources rather than refine
+   * the one there. The current text is saved to the version history first (as
+   * before every run), so this loses nothing.
+   */
+  fresh?: boolean;
+  /**
+   * The user's own instructions for a first draft — *Draft with a prompt*. Not
+   * `feedback`, which tells Claude it is revising a document that exists.
+   */
+  instructions?: string;
+  /** The version-history label; derived from the other options when omitted. */
+  versionLabel?: string;
+}
+
+/** What the version saved before a run is called — "the state before …". */
+function versionLabelFor(opts: DraftOptions): string {
+  if (opts.versionLabel) return opts.versionLabel;
+  if (opts.addTasks) return tr('Before generating tasks', 'Antes de generar tareas');
+  if (opts.fresh) return tr('Before regenerating', 'Antes de regenerar');
+  if (opts.improve) return tr('Before self-review', 'Antes de la auto-revisión');
+  if (opts.feedback) {
+    const f = opts.feedback.trim().split('\n')[0];
+    return `${tr('Before', 'Antes de')}: «${f.length > 60 ? f.slice(0, 60) + '…' : f}»`;
+  }
+  return tr('Before drafting', 'Antes de redactar');
+}
+
+/**
+ * Record what a document was just written from, so a later change to its
+ * source shows the step as out of date. Only for a document that came back with
+ * content: a run that stopped to ask wrote nothing to be based on anything.
+ */
+async function recordBasis(root: string, meta: SpecMeta, file: SpecDocFile): Promise<void> {
+  if (file !== 'plan' && file !== 'tasks') return;
+  const { files } = await window.octo.specs.read(root, meta.id);
+  if (!files[file]?.trim()) return;
+  const basis =
+    file === 'plan'
+      ? { plan: planBasis(files[firstStageFile(meta.kind)] ?? '') }
+      : { tasks: tasksBasis(files.plan ?? '') };
+  await window.octo.specs.setFlow(root, meta.id, { docBasis: basis });
 }
 
 /** What the critical self-review pass looks for, per document. */
@@ -243,9 +286,9 @@ export function draftSpecDoc(opts: DraftOptions): Promise<boolean> {
   const { agents, skills, root, repos } = useWorkspace.getState();
   const specRel = meta.path.replace(root ? root + '/' : '', '');
 
-  // Revising, improving, or running hands-off never stops to ask: the document
-  // has to come back changed.
-  const noStops = Boolean(opts.noStops || opts.improve || opts.feedback);
+  // Revising, improving, regenerating or running hands-off never stops to ask:
+  // the document has to come back changed.
+  const noStops = Boolean(opts.noStops || opts.improve || opts.feedback || opts.fresh);
   const parts = [
     opts.addTasks
       ? addTasksPrompt(meta, specRel, repos)
@@ -253,6 +296,18 @@ export function draftSpecDoc(opts: DraftOptions): Promise<boolean> {
   ];
   if (opts.brief) {
     parts.push(`The user described the work as:\n\n> ${opts.brief.split('\n').join('\n> ')}`);
+  }
+  if (opts.fresh) {
+    parts.push(
+      `**Regenerate this document from its sources.** Write \`${specRel}/${file}.md\` again as if it did not exist: do not keep the current wording or structure for its own sake (it has been saved to the version history).${
+        file === 'tasks' ? ' Keep the ticked state of any task that is already done.' : ''
+      }`
+    );
+  }
+  if (opts.instructions) {
+    parts.push(
+      `The user gave these instructions for this draft:\n\n> ${opts.instructions.split('\n').join('\n> ')}\n\nFollow them.`
+    );
   }
   if (opts.feedback) {
     parts.push(
@@ -329,8 +384,14 @@ In your chat reply, list the improvements you made as short bullets (what + why)
       if (ev.type === 'done') {
         chat.finish(assistantId);
         off();
-        useOrchestrator.getState().finishRun(requestId, 'done');
-        resolve(true);
+        // The basis is written before the run is reported finished, so the
+        // flow's reload on that report already sees the step as up to date.
+        const settle = () => {
+          useOrchestrator.getState().finishRun(requestId, 'done');
+          resolve(true);
+        };
+        if (root) void recordBasis(root, meta, file).catch(() => undefined).finally(settle);
+        else settle();
       }
       if (ev.type === 'error') {
         chat.fail(assistantId, ev.error ?? 'Unknown error');
@@ -347,7 +408,13 @@ In your chat reply, list the improvements you made as short bullets (what + why)
       .filter(Boolean)
       .join('\n\n---\n\n');
 
-    window.octo.claude.stream({
+    // Every run starts from a saved version: whatever it does to the document,
+    // the text it found is one *Restore* away. The run waits for the save, so
+    // the version can never be the run's own half-written output.
+    const save: Promise<unknown> = root
+      ? window.octo.specs.snapshot(root, meta.id, file, versionLabelFor(opts)).catch(() => null)
+      : Promise.resolve(null);
+    void save.then(() => window.octo.claude.stream({
       requestId,
       system,
       messages: [{ role: 'user', content: userText }],
@@ -361,7 +428,7 @@ In your chat reply, list the improvements you made as short bullets (what + why)
       routeReason: routed.reason,
       agentScope: resolveAgent(routed.name, agents).scope ?? null,
       model: stepModel,
-    });
+    }));
   });
 }
 
@@ -554,7 +621,7 @@ export async function planSpecFromTicket(
   }
 
   await window.octo.tickets.link({ root, specId: spec.id, ticket }).catch(() => null);
-  await ws.refreshAll();
+  await ws.refreshSpecs();
   if (!opts.stay) useUi.getState().openSpec(spec.id, 'define');
   return spec;
 }
@@ -598,12 +665,12 @@ async function runQuickPlan(
     if (!ok) break;
     if (stopAtPlan && file === 'plan') {
       useUi.getState().openSpec(spec.id, 'plan');
-      await ws.refreshAll();
+      await ws.refreshSpecs();
       break;
     }
     const updated = await window.octo.specs.advance(root, spec.id);
     useUi.getState().openSpec(spec.id, stageForPhase(updated.phase));
-    await ws.refreshAll();
+    await ws.refreshSpecs();
   }
 }
 
@@ -689,7 +756,7 @@ export async function runPlanFromTicket(ticket: TicketSummary): Promise<SpecMeta
   // Onto the Plan step: the plan exists, and that is where its gate lives if
   // the task list cannot be derived.
   if (meta.phase === 'requirements') await window.octo.specs.advance(root, spec.id);
-  await ws.refreshAll();
+  await ws.refreshSpecs();
   ui.openSpec(spec.id, 'plan');
 
   if (extractTasksSection(files.plan) === null) {
@@ -710,7 +777,7 @@ export async function runPlanFromTicket(ticket: TicketSummary): Promise<SpecMeta
   await window.octo.tickets
     .link({ root, specId: spec.id, ticket, applied: ['plan-approved'] })
     .catch(() => null);
-  await ws.refreshAll();
+  await ws.refreshSpecs();
   ui.requestAutopilot(spec.id);
   ui.openSpec(spec.id, 'build');
   return spec;
@@ -730,7 +797,7 @@ export async function reviewPlanFromTicket(ticket: TicketSummary): Promise<SpecM
   const { meta, files } = await window.octo.specs.read(root, spec.id);
   const hasPlan = Boolean(files.plan?.trim());
   if (hasPlan && meta.phase === 'requirements') await window.octo.specs.advance(root, spec.id);
-  await ws.refreshAll();
+  await ws.refreshSpecs();
   useUi.getState().openSpec(spec.id, hasPlan ? 'plan' : 'define');
   return spec;
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, RotateCcw, AlertTriangle, ChevronRight, Link2, Eye, Zap, Search, X } from 'lucide-react';
 import { useWorkspace } from '../../stores/workspace';
-import { useUi } from '../../stores/ui';
+import { useUi, stageForPhase } from '../../stores/ui';
 import { cn } from '../../lib/cn';
 import { tr, useT } from '../../lib/i18n';
 import { TrackerMark } from '../../lib/trackerBrand';
@@ -507,7 +507,7 @@ export function TicketInbox({ groups, loading, stale, error, reload, onStart, st
                       className="flex border-b border-ink-850 hover:bg-raised transition"
                     >
                       <button
-                        onClick={() => openSpec(spec.id)}
+                        onClick={() => openSpec(spec.id, stageForPhase(spec.phase))}
                         title={t(
                           `${ticket.key} already has a spec — open ${spec.name}`,
                           `${ticket.key} ya tiene spec — abrir ${spec.name}`

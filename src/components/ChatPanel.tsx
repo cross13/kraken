@@ -1,5 +1,5 @@
 import { CheckpointControl } from './CheckpointControl';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Sparkles,
@@ -300,7 +300,9 @@ export function ChatPanel() {
   );
 }
 
-function Message({
+// Memoized: `appendDelta` replaces only the message being streamed, so every
+// other message keeps its props and skips re-rendering on each token.
+const Message = memo(function Message({
   role,
   content,
   segments,
@@ -360,7 +362,7 @@ function Message({
       {runId && <CheckpointControl runId={runId} live={streaming} className="mt-3" />}
     </div>
   );
-}
+});
 
 /** Renders one channel-tagged segment of an assistant message. */
 function SegmentView({ seg }: { seg: MessageSegment }) {

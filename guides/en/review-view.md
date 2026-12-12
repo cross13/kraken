@@ -28,4 +28,4 @@ In a narrow pane the stories stack above the criteria instead of sitting beside 
 
 ## Why it matters
 
-Coverage is only *confirmed* when the plan writes the id — `AC-3` in a section or on a task line. Without it, Review matches on shared vocabulary, which is a guess and can be wrong. If the plan cites nothing, **Improve with Claude ▾ › Self-review** adds the missing `AC-n` citations to the sections and tasks that already satisfy them.
+Coverage is only *confirmed* when the plan writes the id — `AC-3` in a section or on a task line. Without it, Review matches on shared vocabulary, which is a guess and can be wrong. If the plan cites nothing, **Self-review** in the Claude panel adds the missing `AC-n` citations to the sections and tasks that already satisfy them.

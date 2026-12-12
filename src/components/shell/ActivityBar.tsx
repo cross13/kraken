@@ -20,6 +20,7 @@ import {
   type Surface,
 } from '../../stores/ui';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { STEP_LABEL, useSpecActivity } from '../../lib/specActivity';
 import { useChangeCount } from '../../stores/git';
 import { OctoMark } from '../OctoMark';
 import { cn } from '../../lib/cn';
@@ -73,6 +74,10 @@ export function ActivityBar() {
   );
 
   const runsOn = panelOpen && panelTab === 'runs';
+  // The open spec, live: what moves is Claude working on it; a still orange
+  // dot is something on it waiting for you.
+  const specActivity = useSpecActivity(activeSpecId ?? null);
+  const specWaiting = useUi((s) => s.specWaiting);
 
   return (
     <nav
@@ -114,13 +119,24 @@ export function ActivityBar() {
       {SURFACES.map(({ surface: id, Icon }) => {
         if (id === 'spec' && !activeSpecId) return null;
         const name = t(...SURFACE_LABEL[id]);
+        const working = id === 'spec' && specActivity.count > 0;
+        const workStep = specActivity.step ? STEP_LABEL[specActivity.step] : null;
         return (
           <BarButton
             key={id}
             name={name}
+            working={working ? (workStep ?? true) : undefined}
+            waiting={id === 'spec' && !working && !!specWaiting}
             title={
               id === 'spec'
-                ? t('Back to the spec you have open', 'Volver al spec que tenés abierto')
+                ? working
+                  ? t(
+                      `Claude is working on ${workStep ?? 'this spec'} — back to the spec`,
+                      `Claude está trabajando en ${workStep ?? 'este spec'} — volver al spec`
+                    )
+                  : specWaiting
+                    ? t(`Waits on you: ${specWaiting} — back to the spec`, `Te espera: ${specWaiting} — volver al spec`)
+                    : t('Back to the spec you have open', 'Volver al spec que tenés abierto')
                 : id === 'learn'
                   ? t('Learn — what do you want to work on?', 'Learn — ¿en qué querés trabajar?')
                   : name
@@ -149,6 +165,7 @@ export function ActivityBar() {
         }
         pressed={runsOn}
         count={running}
+        working={running > 0 ? true : undefined}
         onClick={() => (runsOn ? togglePanel() : openPanel('runs'))}
       >
         <Network size={18} />
@@ -173,6 +190,8 @@ function BarButton({
   pressed,
   count,
   onClick,
+  working,
+  waiting,
 }: {
   children: React.ReactNode;
   name: string;
@@ -183,6 +202,10 @@ function BarButton({
   pressed?: boolean;
   count: number;
   onClick: () => void;
+  /** Claude is working on what this button opens; a string names the step */
+  working?: string | true;
+  /** something there waits on you — a still orange dot */
+  waiting?: boolean;
 }) {
   const active = current || pressed;
   return (
@@ -192,17 +215,35 @@ function BarButton({
       aria-current={current ? 'page' : undefined}
       aria-pressed={pressed === undefined ? undefined : pressed}
       className={cn(
-        'relative w-[60px] h-[46px] shrink-0 flex flex-col items-center justify-center gap-1 rounded-lg transition',
+        'relative w-[60px] min-h-[46px] py-1 shrink-0 flex flex-col items-center justify-center gap-1 rounded-lg transition',
         active
           ? 'text-[rgb(var(--actbar-ink-strong))] bg-[rgb(var(--actbar-ink-strong)/0.10)]'
           : 'text-[rgb(var(--actbar-ink))] hover:text-[rgb(var(--actbar-ink-strong))] hover:bg-[rgb(var(--actbar-ink-strong)/0.06)]'
       )}
     >
-      {active && (
-        <span className="absolute -left-1 top-[14px] w-[3px] h-[18px] rounded-r-sm bg-[rgb(var(--actbar-mark))]" />
+      {working ? (
+        <span className="k-work-rail" aria-hidden="true" />
+      ) : (
+        active && (
+          <span className="absolute -left-1 top-[14px] w-[3px] h-[18px] rounded-r-sm bg-[rgb(var(--actbar-ink-strong))]" />
+        )
       )}
-      {children}
+      <span className="relative grid place-items-center">
+        {working && <span className="k-work-orbit" aria-hidden="true" />}
+        {children}
+        {waiting && (
+          <span
+            aria-hidden="true"
+            className="absolute -top-1 -right-1.5 w-2 h-2 rounded-full bg-[rgb(var(--actbar-mark))] ring-2 ring-[rgb(var(--actbar))]"
+          />
+        )}
+      </span>
       <span className="max-w-full px-0.5 truncate text-[10px] leading-none">{name}</span>
+      {typeof working === 'string' && (
+        <span className="max-w-full px-0.5 truncate text-[9px] leading-none font-mono text-[rgb(var(--actbar-ink)/0.8)]">
+          {working}
+        </span>
+      )}
       {count > 0 && (
         <span className="absolute top-0.5 right-1.5 min-w-[16px] h-4 px-1 grid place-items-center rounded-full bg-[rgb(var(--actbar-ink-strong))] text-[rgb(var(--actbar))] text-[10px] font-bold leading-none tabular-nums">
           {count > 99 ? '99+' : count}

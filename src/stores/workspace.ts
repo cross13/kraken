@@ -49,6 +49,13 @@ interface WorkspaceStore {
   pickWorkspace: () => Promise<void>;
   restoreLast: () => Promise<void>;
   refreshAll: () => Promise<void>;
+  /**
+   * Re-read only the spec list. A phase change (approve, move, reopen) changes
+   * nothing else, and `refreshAll` walks the file tree and re-reads every agent,
+   * skill, steering doc and hook — seconds on a large repository, spent while
+   * the user waits on the button they just pressed.
+   */
+  refreshSpecs: () => Promise<void>;
   createSpec: (name: string, kind: SpecKind, brief?: string) => Promise<SpecMeta>;
   deleteSpec: (id: string) => Promise<void>;
   /** Install/upgrade the bundled library; resolves with what changed. */
@@ -150,6 +157,14 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     });
   },
 
+  refreshSpecs: async () => {
+    const root = get().root;
+    if (!root) return;
+    const specs = await window.octo.specs.list(root);
+    // A workspace switched while the read was in flight keeps its own list.
+    if (get().root === root) set({ specs });
+  },
+
   addRepo: async (path, id, role) => {
     const root = get().root;
     if (!root) return noRepos;
@@ -177,7 +192,10 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   createSpec: async (name, kind, brief) => {
     const root = get().root!;
     const spec = await window.octo.specs.create(root, name, kind, brief);
-    await get().refreshAll();
+    // The caller opens the spec next: wait for the list it is read from, not for
+    // the file tree, which follows behind.
+    await get().refreshSpecs();
+    void get().refreshAll();
     return spec;
   },
 
@@ -185,7 +203,8 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     const root = get().root;
     if (!root) return;
     await window.octo.specs.delete(root, id);
-    await get().refreshAll();
+    await get().refreshSpecs();
+    void get().refreshAll();
   },
 
   seedDefaults: async () => {

@@ -2,6 +2,8 @@ import { isMultiRepo } from '../../../electron/shared/repos';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   BookOpen,
   PanelRight,
@@ -11,7 +13,7 @@ import {
   ListChecks,
   Loader2,
   MoreHorizontal,
-  PencilLine,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
@@ -34,7 +36,8 @@ import { SpecReview } from './SpecReview';
 import { RequirementsReview } from './RequirementsReview';
 import { ZenReader } from './ZenReader';
 import { StageBriefing } from './StageBriefing';
-import { DraftActivity } from './DraftActivity';
+import { DraftActivity, useTick } from './DraftActivity';
+import { STEP_LABEL, sinceClock, useActivityVerb, useSpecActivity } from '../../lib/specActivity';
 import { ShipView } from './ShipView';
 import { MarkdownEditor } from '../MarkdownEditor';
 import { OctoMark } from '../OctoMark';
@@ -54,6 +57,9 @@ import { surfaceQuestions } from '../../lib/specQuestions';
 import { QuestionsView } from './QuestionsView';
 import type { SkillMeta, SpecMeta, SpecPhase } from '../../../electron/shared/types';
 import { extractTasksSection } from '../../../electron/shared/planTasks';
+import { planBasis, tasksBasis, tasksMatchPlan } from '../../../electron/shared/docBasis';
+import { ClaudePanel, STEP_PROMPT_ID, type PanelAction } from './ClaudePanel';
+import { RunVisual } from './RunVisual';
 
 const PHASE_ORDER: SpecPhase[] = ['requirements', 'plan', 'build', 'done'];
 
@@ -74,7 +80,7 @@ const DOC_FILE_NAMES: Record<SpecDocFile, string> = {
  * Clarify and Ship are local refinements of `plan` and `build`, so
  * `openSpec(id, stage)` keeps working for every caller.
  */
-type Step = 'requirements' | 'clarify' | 'plan' | 'build' | 'ship';
+type Step = 'requirements' | 'clarify' | 'plan' | 'tasks' | 'build' | 'ship';
 
 /**
  * How a document is shown: hand-editing the markdown, or reviewing it.
@@ -112,7 +118,7 @@ function specOnScreen(): boolean {
 export function SpecFlow({ specId }: { specId: string }) {
   const t = useT();
   const root = useWorkspace((s) => s.root)!;
-  const refreshAll = useWorkspace((s) => s.refreshAll);
+  const refreshSpecs = useWorkspace((s) => s.refreshSpecs);
   const deleteSpec = useWorkspace((s) => s.deleteSpec);
   const stage = useUi((s) => s.specStage);
   const setStage = useUi((s) => s.setSpecStage);
@@ -134,8 +140,12 @@ export function SpecFlow({ specId }: { specId: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [surfacing, setSurfacing] = useState(false);
   const [surfaceNote, setSurfaceNote] = useState<string | null>(null);
-  // Build's three faces: the task board, tasks.md by hand, and Ship.
+  // The build phase's three steps: Tasks (tasks.md, read before anything runs —
+  // `doc`), Build (the board — `tasks`) and Ship.
   const [buildTab, setBuildTab] = useState<'tasks' | 'doc' | 'ship'>('tasks');
+  // The gate just passed, so the step it opened can say so and offer the way
+  // back. Approving never starts a run: this strip is how the user learns that.
+  const [justApproved, setJustApproved] = useState<{ from: Step; to: Step } | null>(null);
   // Plan's two: the Clarify step and the plan document.
   const [planTab, setPlanTab] = useState<'clarify' | 'doc'>('doc');
   // Set when a plan run came back with questions instead of a plan, so the jump
@@ -147,12 +157,57 @@ export function SpecFlow({ specId }: { specId: string }) {
 
   const debounceRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
+  /** The keystrokes the 400 ms autosave has not written yet. */
+  const pendingRef = useRef<{ file: SpecDocFile; value: string } | null>(null);
 
+  // Reads race: a task finishing, a draft finishing and a phase change can each
+  // ask for one within a few ms, and an older answer landing last used to put
+  // the screen back a step. Only the newest read is applied — and only when it
+  // differs, so a reload that changes nothing re-renders nothing (the board, the
+  // review and the format check all hang off `files`).
+  const loadSeq = useRef(0);
   const load = async () => {
+    const seq = ++loadSeq.current;
     const res = await window.octo.specs.read(root, specId);
-    setMeta(res.meta);
-    setFiles(res.files);
+    if (seq === loadSeq.current) {
+      setMeta((prev) => (prev && JSON.stringify(prev) === JSON.stringify(res.meta) ? prev : res.meta));
+      setFiles((prev) => (sameFiles(prev, res.files) ? prev : res.files));
+    }
     return res;
+  };
+
+  // The reloads nobody waits on (a run finished somewhere, the store's phase
+  // moved) are collapsed into one: a wave of four tasks used to read the spec
+  // eight times in a burst, re-rendering the whole flow each time.
+  const reloadTimer = useRef<number | null>(null);
+  const reloadSoon = () => {
+    if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current);
+    reloadTimer.current = window.setTimeout(() => {
+      reloadTimer.current = null;
+      if (!dirtyRef.current) void load();
+    }, 120);
+  };
+  useEffect(
+    () => () => {
+      if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current);
+    },
+    []
+  );
+
+  /** Write what the autosave is still holding — before anything reads the file from disk. */
+  const writePending = async () => {
+    const p = pendingRef.current;
+    if (!p) return;
+    pendingRef.current = null;
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const updated = await window.octo.specs.writeFile(root, specId, p.file, p.value);
+    setMeta(updated);
+    setSaving(false);
+    setSavedAt(Date.now());
+    if (!pendingRef.current) dirtyRef.current = false;
   };
 
   useEffect(() => {
@@ -165,18 +220,23 @@ export function SpecFlow({ specId }: { specId: string }) {
   // its old phase and showed "Build is locked" over a spec already in Build.
   const storePhase = useWorkspace((s) => s.specs.find((x) => x.id === specId)?.phase);
   useEffect(() => {
-    if (storePhase && !dirtyRef.current) void load();
+    if (storePhase) reloadSoon();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storePhase]);
 
   // Agents edit spec files from anywhere (Home drafts, hooks, the Assistant).
-  // Reload from disk whenever any Claude run finishes, unless the user has
-  // unsaved local edits. Reloading is all this does — it never navigates.
+  // Reload from disk when a Claude run finishes, unless the user has unsaved
+  // local edits. Reloading is all this does — it never navigates. A run the
+  // registry knows belongs to *another* spec cannot have touched this one, so it
+  // is not a reason to re-read; hook runs (started by main) are not in the
+  // registry and still count.
   useEffect(() => {
     const off = window.octo.claude.onEvent((ev) => {
       if (ev.type !== 'done' && ev.type !== 'error') return;
-      if (dirtyRef.current) return;
-      void load();
+      const o = useOrchestrator.getState();
+      const run = o.runs[ev.requestId] ?? o.log.find((r) => r.requestId === ev.requestId);
+      if (run?.specId && run.specId !== specId) return;
+      reloadSoon();
     });
     return () => {
       off();
@@ -187,6 +247,34 @@ export function SpecFlow({ specId }: { specId: string }) {
   const openQuestionCount = useMemo(() => openQuestionsIn(reqMd), [reqMd]);
   const openCountRef = useRef(0);
   openCountRef.current = openQuestionCount;
+
+  // Where Claude is working on this spec right now — the step row, the
+  // "elsewhere" strip and the activity bar all read the same live runs.
+  const activity = useSpecActivity(specId);
+  const activityVerb = useActivityVerb();
+  const nowTick = useTick(1000);
+
+  // What this spec waits on you for, when nothing runs on it: the activity
+  // bar's Spec button shows it as a still orange dot.
+  const setSpecWaiting = useUi((s) => s.setSpecWaiting);
+  const waitingFor: string | null = !meta || activity.count > 0
+    ? null
+    : meta.phase === 'requirements' && !isStubDoc(reqMd)
+      ? t(`approve ${firstStageFile(meta.kind) === 'bugfix' ? 'the bug analysis' : 'Requirements'}`, `aprobar ${firstStageFile(meta.kind) === 'bugfix' ? 'el análisis del bug' : 'Requirements'}`)
+      : meta.phase === 'plan' && openQuestionCount > 0
+        ? t(`${openQuestionCount} open questions`, `${openQuestionCount} preguntas abiertas`)
+        : meta.phase === 'plan' && !isStubDoc(files.plan ?? '')
+          ? t('approve the Plan', 'aprobar el Plan')
+          : meta.phase === 'build' &&
+              !meta.tasksApprovedAt &&
+              !isStubDoc(files.tasks ?? '') &&
+              !/^\s*-\s*\[[xX]\]/m.test(files.tasks ?? '')
+            ? t('approve the Tasks', 'aprobar las Tasks')
+            : null;
+  useEffect(() => {
+    setSpecWaiting(waitingFor);
+  }, [waitingFor, setSpecWaiting]);
+  useEffect(() => () => setSpecWaiting(null), [setSpecWaiting]);
 
   // How many questions were open when this spec's plan run started — the
   // baseline that tells "the run asked something" from "questions were already
@@ -269,12 +357,9 @@ export function SpecFlow({ specId }: { specId: string }) {
           ? 'tasks'
           : null;
   const docContent = docKey ? (files[docKey] ?? '') : '';
-  // tasks.md has no Review of its own — the task board is its review — so in
-  // Build the choice is the board or the raw file, never a view of the file.
-  const view: DocView =
-    docKey === 'tasks' || !docContent.trim()
-      ? 'edit'
-      : ((docKey && views[docKey]) ?? defaultViewFor(docContent));
+  const view: DocView = !docContent.trim()
+    ? 'edit'
+    : ((docKey && views[docKey]) ?? defaultViewFor(docContent));
   const setView = (v: DocView) => {
     if (docKey) setViews((prev) => ({ ...prev, [docKey]: v }));
   };
@@ -294,7 +379,7 @@ export function SpecFlow({ specId }: { specId: string }) {
 
   // ⌘E toggles Edit ↔ Review. (⌘⇧E is the Explorer, hence no shift.)
   useEffect(() => {
-    if (!docKey || docKey === 'tasks') return;
+    if (!docKey) return;
     const onKey = (e: KeyboardEvent) => {
       if (!isMod(e) || e.shiftKey || e.key.toLowerCase() !== 'e') return;
       // This component stays mounted behind Home and behind an editor tab;
@@ -352,7 +437,9 @@ export function SpecFlow({ specId }: { specId: string }) {
         : // Ship opens before the last task too: it says what is still open.
           phaseIdx >= 2 && buildTab === 'ship'
           ? 'ship'
-          : 'build';
+          : buildTab === 'doc'
+            ? 'tasks'
+            : 'build';
 
   const goStep = (s: Step) => {
     if (s === 'requirements') setStage('define');
@@ -362,8 +449,11 @@ export function SpecFlow({ specId }: { specId: string }) {
     } else if (s === 'plan') {
       setPlanTab('doc');
       setStage('plan');
+    } else if (s === 'tasks') {
+      setBuildTab('doc');
+      setStage('build');
     } else if (s === 'build') {
-      setBuildTab((b) => (b === 'ship' ? 'tasks' : b));
+      setBuildTab('tasks');
       setStage('build');
     } else {
       setBuildTab('ship');
@@ -372,6 +462,31 @@ export function SpecFlow({ specId }: { specId: string }) {
   };
 
   const approveFirst = t(`Approve ${firstLabel} to unlock this step`, `Aprobá ${firstLabel} para habilitar este paso`);
+  const reqFile = firstStageFile(meta.kind);
+  // The Tasks gate. Advisory: a spec that reached Build another way (Home's
+  // *Run a plan*, a task already ticked) has its list read by definition.
+  const tasksApproved =
+    !!meta.tasksApprovedAt || phaseIdx >= 3 || /^\s*-\s*\[[xX]\]/m.test(files.tasks ?? '');
+  // A later document is out of date when its source changed after it was
+  // written. Only a recorded basis counts — nothing is guessed for a spec that
+  // has none — and nothing is ever rewritten because of it.
+  const planStale =
+    !!meta.docBasis?.plan &&
+    !isStubDoc(files.plan ?? '') &&
+    planBasis(files[reqFile] ?? '') !== meta.docBasis.plan;
+  const tasksStale =
+    !!meta.docBasis?.tasks &&
+    !isStubDoc(files.tasks ?? '') &&
+    tasksBasis(files.plan ?? '') !== meta.docBasis.tasks &&
+    !tasksMatchPlan(files.plan ?? '', files.tasks ?? '');
+  /** *Keep as it is*: this document stays, and its source as it is now becomes its basis. */
+  const keepStale = async (file: 'plan' | 'tasks') => {
+    const updated = await window.octo.specs.setFlow(root, specId, {
+      docBasis:
+        file === 'plan' ? { plan: planBasis(files[reqFile] ?? '') } : { tasks: tasksBasis(files.plan ?? '') },
+    });
+    if (updated) setMeta(updated);
+  };
   const steps: StepItem[] = [
     { key: 'requirements', label: firstLabel, done: phaseIdx > 0, reachable: true },
     {
@@ -388,7 +503,19 @@ export function SpecFlow({ specId }: { specId: string }) {
         'Clarify — las decisiones que cambiarían el plan, respondidas antes de redactarlo'
       ),
     },
-    { key: 'plan', label: 'Plan', done: phaseIdx >= 2, reachable: phaseIdx >= 1, locked: approveFirst },
+    { key: 'plan', label: 'Plan', done: phaseIdx >= 2, reachable: phaseIdx >= 1, locked: approveFirst, stale: planStale },
+    {
+      key: 'tasks',
+      label: 'Tasks',
+      done: tasksApproved,
+      reachable: phaseIdx >= 2,
+      locked: t('Approve the Plan to unlock Tasks', 'Aprobá el Plan para habilitar Tasks'),
+      stale: tasksStale,
+      hint: t(
+        'Tasks — the task list derived from the plan, read before anything runs',
+        'Tasks — la lista de tareas derivada del plan, leída antes de correr nada'
+      ),
+    },
     {
       key: 'build',
       label: 'Build',
@@ -405,50 +532,100 @@ export function SpecFlow({ specId }: { specId: string }) {
     },
   ];
 
+  // The live signal on the step row: what moves is Claude working on that step;
+  // a still orange dot on the step that waits on you.
+  const waitingStep: Step | null = !waitingFor
+    ? null
+    : meta.phase === 'requirements'
+      ? 'requirements'
+      : meta.phase === 'plan'
+        ? openQuestionCount > 0
+          ? 'clarify'
+          : 'plan'
+        : 'tasks';
+  for (const s of steps) {
+    s.working = activity.steps.has(s.key);
+    s.waiting = s.key === waitingStep;
+  }
+
   const onChange = (v: string) => {
     if (!docKey) return;
     const file = docKey;
     setFiles((prev) => ({ ...prev, [file]: v }));
     dirtyRef.current = true;
+    pendingRef.current = { file, value: v };
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     setSaving(true);
-    debounceRef.current = window.setTimeout(async () => {
-      const updated = await window.octo.specs.writeFile(root, specId, file, v);
-      setMeta(updated);
-      setSaving(false);
-      setSavedAt(Date.now());
+    debounceRef.current = window.setTimeout(() => {
       debounceRef.current = null;
-      dirtyRef.current = false;
+      void writePending();
     }, 400);
   };
 
+  // The gate moves the spec, then the screen moves with it — **without** waiting
+  // for the rest of the app to catch up. It used to await `refreshAll` (the
+  // whole file tree, every agent, skill and hook re-read from disk) before
+  // navigating, so on a real repository Approve sat spinning for seconds and
+  // read as a hang. Only the spec list changes here; it refreshes behind.
   const approve = async () => {
     const from = stage;
+    // An edit typed in the last 400 ms is part of what is being approved, and
+    // the next draft reads this document from disk.
+    await writePending();
     const updated = await window.octo.specs.advance(root, specId);
     setMeta(updated);
     const res = await load();
-    await refreshAll();
+    void refreshSpecs();
+    // Approving only approves. It used to start the next document's draft as
+    // well, so one click did two things and the second could not be declined;
+    // drafting is now its own option on the step it opens.
     if (from === 'define') {
-      // Clarify is a stop only when there is something to answer. With no open
-      // question it was a forced empty screen between the user and the plan.
+      // Clarify is a stop only when there is something to answer.
       const pending = openQuestionsIn(res.files[firstStageFile(updated.kind)] ?? '');
-      goStep(pending > 0 ? 'clarify' : 'plan');
-      // With nothing to answer the plan is the only next thing, so approving
-      // starts it: an empty Plan step waiting for a second click read as a hang.
-      // The run may still ask once — that lands on Clarify, as it always did.
-      if (pending === 0 && isStubDoc(res.files.plan ?? '')) {
-        void draftSpecDoc({ meta: res.meta, files: res.files, file: 'plan', noStops: planAsked });
-      }
+      const to: Step = pending > 0 ? 'clarify' : 'plan';
+      goStep(to);
+      setJustApproved({ from: 'requirements', to });
     } else if (from === 'plan') {
-      goStep('build');
+      goStep('tasks');
+      setJustApproved({ from: 'plan', to: 'tasks' });
     }
+  };
+
+  /** The Tasks gate: the list was read; Build can run it. */
+  const approveTasks = async () => {
+    await writePending();
+    const updated = await window.octo.specs.setFlow(root, specId, {
+      tasksApprovedAt: new Date().toISOString(),
+    });
+    if (updated) setMeta(updated);
+    goStep('build');
+    setJustApproved({ from: 'tasks', to: 'build' });
+  };
+
+  /** The transition strip's *Undo approval*: the spec goes back exactly one gate. */
+  const undoApproval = async () => {
+    const ja = justApproved;
+    if (!ja) return;
+    setJustApproved(null);
+    if (ja.from === 'tasks') {
+      const updated = await window.octo.specs.setFlow(root, specId, { tasksApprovedAt: null });
+      if (updated) setMeta(updated);
+      goStep('tasks');
+      return;
+    }
+    const phase: SpecPhase = ja.from === 'requirements' ? 'requirements' : 'plan';
+    const updated = await window.octo.specs.setPhase(root, specId, phase);
+    setMeta(updated);
+    await load();
+    void refreshSpecs();
+    goStep(ja.from);
   };
 
   const reopenTasks = async () => {
     const updated = await window.octo.specs.setPhase(root, specId, 'build');
     setMeta(updated);
     await load();
-    await refreshAll();
+    void refreshSpecs();
     setBuildTab('tasks');
     setStage('build');
   };
@@ -460,10 +637,11 @@ export function SpecFlow({ specId }: { specId: string }) {
    */
   const moveTo = async (phase: SpecPhase) => {
     if (phase === meta.phase) return;
+    await writePending();
     const updated = await window.octo.specs.setPhase(root, specId, phase);
     setMeta(updated);
     await load();
-    await refreshAll();
+    void refreshSpecs();
     if (phase === 'requirements') goStep('requirements');
     else if (phase === 'plan') goStep('plan');
     else if (phase === 'build') {
@@ -475,13 +653,13 @@ export function SpecFlow({ specId }: { specId: string }) {
   // Ask Claude which decisions are still open, then take the user to where they
   // are answered: the Clarify step, or the slide-over while Requirements is
   // still being written (Clarify unlocks with its approval).
-  const findQuestions = async () => {
+  const findQuestions = async (focus?: string) => {
     if (surfacing) return;
     setSurfacing(true);
     setSurfaceNote(null);
     let added = 0;
     try {
-      added = await surfaceQuestions(meta, files, firstStageFile(meta.kind), root);
+      added = await surfaceQuestions(meta, files, firstStageFile(meta.kind), root, focus);
     } finally {
       setSurfacing(false);
     }
@@ -500,16 +678,15 @@ export function SpecFlow({ specId }: { specId: string }) {
     }
   };
 
-  /** Clarify → plan: decisions are written, so draft the plan if it's a stub. */
+  /**
+   * Clarify → Plan: the decisions are written; the plan is drafted only when
+   * the user picks that on the Plan step. Its draft will not stop to ask again.
+   */
   const clarifyDone = async () => {
-    const res = await load();
+    await load();
     setClarifyNote(null);
+    setPlanAsked(true);
     goStep('plan');
-    if (isStubDoc(res.files.plan ?? '')) {
-      // They just answered everything — the drafting prompt must not open a
-      // second, invisible round of questions.
-      void draftSpecDoc({ meta: res.meta, files: res.files, file: 'plan', noStops: true });
-    }
   };
 
   const removeSpec = async () => {
@@ -531,52 +708,64 @@ export function SpecFlow({ specId }: { specId: string }) {
       : null;
 
   // Where each gate leads, and whether it has already been passed.
-  const gate: Gate | null =
-    docKey === 'tasks' || !docKey
-      ? null
-      : stage === 'define'
+  const gate: Gate | null = !docKey
+    ? null
+    : stage === 'define'
+      ? {
+          label: firstLabel,
+          next: openQuestionCount > 0 ? 'Clarify' : 'Plan',
+          atGate: phaseIdx === 0,
+          blocked: null,
+          onApprove: approve,
+          onContinue: () => goStep(openQuestionCount > 0 && phaseIdx === 1 ? 'clarify' : 'plan'),
+        }
+      : docKey === 'plan'
         ? {
-            label: firstLabel,
-            next: openQuestionCount > 0 ? 'Clarify' : 'Plan',
-            drafts: openQuestionCount === 0 && isStubDoc(files.plan ?? ''),
-            atGate: phaseIdx === 0,
-            blocked: null,
-            onApprove: approve,
-            onContinue: () => goStep(openQuestionCount > 0 && phaseIdx === 1 ? 'clarify' : 'plan'),
-          }
-        : {
             label: 'Plan',
-            next: 'Build',
+            next: 'Tasks',
             atGate: phaseIdx === 1,
             blocked: gateBlocked,
             onApprove: approve,
+            onContinue: () => goStep('tasks'),
+            back: { label: 'Clarify', go: () => goStep('clarify') },
+          }
+        : {
+            label: 'Tasks',
+            next: 'Build',
+            atGate: phaseIdx === 2 && !tasksApproved,
+            blocked: null,
+            onApprove: approveTasks,
             onContinue: () => goStep('build'),
+            back: { label: 'Plan', go: () => goStep('plan') },
           };
 
-  // Build's own switch — the board, or the file behind it. It rides in the
-  // header the board already has, and in the document toolbar on the other side,
-  // so it never costs a row of its own.
-  const buildToggle = (
-    <Segmented
-      value={buildTab === 'doc' ? 'doc' : 'tasks'}
-      onChange={(v) => setBuildTab(v)}
-      items={[
-        {
-          key: 'tasks',
-          label: t('Tasks', 'Tareas'),
-          title: t('The task board — run the tasks', 'El tablero de tareas — ejecutá las tareas'),
-        },
-        {
-          key: 'doc',
-          label: t('Edit tasks.md', 'Editar tasks.md'),
-          title: t(
-            'The file behind the board — edit the task lines by hand',
-            'El archivo detrás del tablero — editá las líneas de tareas a mano'
-          ),
-        },
-      ]}
-    />
-  );
+  // The step after this document, by name, for "if this changes".
+  const impact =
+    docKey === reqFile
+      ? !isStubDoc(files.plan ?? '')
+        ? t(
+            'Plan will show as out of date (and Tasks, once the plan changes). Nothing later is rewritten by itself.',
+            'Plan se va a mostrar desactualizado (y Tasks, cuando cambie el plan). Nada de lo que sigue se reescribe solo.'
+          )
+        : t('Nothing later is written yet.', 'Todavía no hay nada escrito después de este paso.')
+      : docKey === 'plan'
+        ? !isStubDoc(files.tasks ?? '')
+          ? t(
+              'Tasks will show as out of date when the plan\'s ## Tasks changes. Nothing is rewritten by itself.',
+              'Tasks se va a mostrar desactualizado cuando cambie el ## Tasks del plan. Nada se reescribe solo.'
+            )
+          : t('Tasks are derived from this plan when you approve it.', 'Las tareas se derivan de este plan cuando lo aprobás.')
+        : t(
+            'Build runs what this list says. A task already done keeps its tick.',
+            'Build corre lo que dice esta lista. Una tarea ya hecha conserva su tilde.'
+          );
+
+  const stale =
+    docKey === 'plan' && planStale
+      ? { from: DOC_FILE_NAMES[reqFile], onKeep: () => void keepStale('plan') }
+      : docKey === 'tasks' && tasksStale
+        ? { from: 'plan.md', onKeep: () => void keepStale('tasks') }
+        : null;
 
   const stageReached = (stage === 'define' ? 0 : stage === 'plan' ? 1 : 2) <= phaseIdx;
 
@@ -595,13 +784,56 @@ export function SpecFlow({ specId }: { specId: string }) {
       onRead={() => setZen(true)}
       saving={saving}
       savedAt={savedAt}
-      lead={docKey === 'tasks' ? buildToggle : null}
-      onFindQuestions={docKey === 'plan' ? () => void findQuestions() : undefined}
+      onFindQuestions={docKey === 'plan' || docKey === reqFile ? () => void findQuestions() : undefined}
       surfacing={surfacing}
       note={surfaceNote}
       noStops={docKey === 'plan' && planAsked}
+      stale={stale}
+      impact={impact}
+      onReload={() => void load()}
     />
   ) : null;
+
+  // What just happened at a gate, on the step it opened — with the way back.
+  const transition =
+    justApproved && justApproved.to === step ? (
+      <div
+        role="status"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2 bg-ink-900 border-b border-ink-50/[0.05] text-[12px] shrink-0"
+      >
+        <Check size={13} className="text-ok shrink-0" />
+        <span className="font-semibold text-ink-50">
+          {justApproved.from === 'requirements' ? firstLabel : justApproved.from === 'plan' ? 'Plan' : 'Tasks'}{' '}
+          {t('approved', 'aprobado')}
+        </span>
+        <span className="text-dim flex-1 min-w-[20ch]">
+          {justApproved.to === 'build'
+            ? t(
+                'Nothing runs until you press Run all or start a task.',
+                'No corre nada hasta que aprietes Run all o empieces una tarea.'
+              )
+            : t(
+                'No run was started. Pick what to do with this step on the right.',
+                'No se inició ninguna corrida. Elegí qué hacer con este paso a la derecha.'
+              )}
+        </span>
+        <button
+          type="button"
+          onClick={() => void undoApproval()}
+          className="shrink-0 text-[11.5px] px-2.5 py-1 rounded-md bg-elev text-ink-100 hover:bg-line transition"
+        >
+          {t('Undo approval', 'Deshacer aprobación')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setJustApproved(null)}
+          aria-label={t('Dismiss', 'Descartar')}
+          className="shrink-0 text-dim hover:text-ink-100"
+        >
+          <X size={13} />
+        </button>
+      </div>
+    ) : null;
 
   return (
     <div className="h-full flex flex-col bg-ink-950">
@@ -749,11 +981,41 @@ export function SpecFlow({ specId }: { specId: string }) {
         </div>
       </div>
 
+      {transition}
+
+      {/* Claude is working on another step than the one on screen: say where,
+          and offer the way there — the user can keep reading here. */}
+      {activity.count > 0 && activity.step && activity.step !== step && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 px-5 py-1.5 bg-ink-900 border-b border-ink-50/[0.05] text-[12px] shrink-0"
+        >
+          <span className="k-work-dots text-ink-50" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="flex-1 min-w-0 truncate text-ink-100">
+            {t(
+              `Claude is working on ${STEP_LABEL[activity.step]} — ${activityVerb(activity.step, activity.count)} · ${sinceClock(activity.since, nowTick)}. You can keep working here.`,
+              `Claude está trabajando en ${STEP_LABEL[activity.step]} — ${activityVerb(activity.step, activity.count)} · ${sinceClock(activity.since, nowTick)}. Podés seguir trabajando acá.`
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => goStep(activity.step as Step)}
+            className="shrink-0 text-[11.5px] px-2.5 py-1 rounded-md bg-elev text-ink-100 hover:bg-line transition"
+          >
+            {t(`See ${STEP_LABEL[activity.step]}`, `Ver ${STEP_LABEL[activity.step]}`)}
+          </button>
+        </div>
+      )}
+
       {/* Step body */}
       <div className="flex-1 min-h-0 flex flex-col">
         {!stageReached ? (
           <LockedStage
-            label={stage === 'build' ? 'Build' : 'Plan'}
+            label={step === 'tasks' ? 'Tasks' : stage === 'build' ? 'Build' : 'Plan'}
             hint={
               phaseIdx === 0
                 ? approveFirst
@@ -780,19 +1042,14 @@ export function SpecFlow({ specId }: { specId: string }) {
         ) : step === 'ship' ? (
           <ShipView meta={meta} onReopen={reopenTasks} />
         ) : step === 'build' ? (
-          buildTab === 'doc' ? (
-            docStage
-          ) : (
-            <TaskRunner
-              meta={meta}
-              tasksMd={files.tasks ?? ''}
-              planMd={files.plan ?? ''}
-              requirementsMd={files.requirements ?? files.bugfix ?? ''}
-              onReload={load}
-              onShip={() => setBuildTab('ship')}
-              headerExtra={buildToggle}
-            />
-          )
+          <TaskRunner
+            meta={meta}
+            tasksMd={files.tasks ?? ''}
+            planMd={files.plan ?? ''}
+            requirementsMd={files.requirements ?? files.bugfix ?? ''}
+            onReload={reloadSoon}
+            onShip={() => setBuildTab('ship')}
+          />
         ) : step === 'clarify' ? (
           <>
             {clarifyNote !== null && (
@@ -818,12 +1075,46 @@ export function SpecFlow({ specId }: { specId: string }) {
                 </button>
               </div>
             )}
-            <div className="flex-1 min-h-0">
-              <QuestionsView
-                specId={meta.id}
-                variant="stage"
-                onSkip={() => goStep('plan')}
-                onDone={() => void clarifyDone()}
+            <div className="flex-1 min-h-0 flex">
+              <div className="flex-1 min-w-0">
+                <QuestionsView
+                  specId={meta.id}
+                  variant="stage"
+                  onSkip={() => goStep('plan')}
+                  onDone={() => void clarifyDone()}
+                />
+              </div>
+              <ClaudePanel
+                heading={t('Claude in Clarify', 'Claude en Clarify')}
+                actions={[
+                  {
+                    key: 'find',
+                    title: t('Find open decisions again', 'Buscar decisiones abiertas de nuevo'),
+                    desc: t(
+                      'Reads the requirements again and adds any decision still open. Answered ones stay.',
+                      'Vuelve a leer los requirements y agrega las decisiones que sigan abiertas. Las respondidas quedan.'
+                    ),
+                    button: t('Find', 'Buscar'),
+                    icon: surfacing ? <Loader2 size={13} className="animate-spin" /> : <HelpCircle size={13} />,
+                    run: () => void findQuestions(),
+                    disabled: surfacing ? t('Claude is looking…', 'Claude está buscando…') : null,
+                  },
+                ]}
+                prompt={{
+                  title: t('Ask with a prompt', 'Preguntar con un prompt'),
+                  desc: t(
+                    'Say what else should be decided before the plan; Claude adds those questions.',
+                    'Decí qué más hay que decidir antes del plan; Claude agrega esas preguntas.'
+                  ),
+                  button: t('Add questions', 'Agregar preguntas'),
+                  placeholder: t('e.g. "Ask about time zones too"', 'ej. «Preguntá también por el huso horario»'),
+                  onSubmit: (text) => void findQuestions(text),
+                  disabled: surfacing ? t('Claude is looking…', 'Claude está buscando…') : null,
+                }}
+                impact={t(
+                  'Answers are written into the requirements as Resolved Decisions — an existing plan then shows as out of date.',
+                  'Las respuestas se escriben en los requirements como Resolved Decisions — un plan que ya exista pasa a mostrarse desactualizado.'
+                )}
               />
             </div>
           </>
@@ -876,6 +1167,13 @@ export function SpecFlow({ specId }: { specId: string }) {
 
 // ---------------------------------------------------------------------------
 
+/** Same documents, same text — a reload that would change nothing on screen. */
+function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => a[k] === b[k]);
+}
+
 interface StepItem {
   key: Step;
   label: string;
@@ -885,6 +1183,12 @@ interface StepItem {
   locked?: string;
   /** a count that waits on the user (open questions) */
   badge?: number;
+  /** its source changed after it was written — it waits on the user to decide */
+  stale?: boolean;
+  /** Claude is working on this step right now */
+  working?: boolean;
+  /** the step the spec waits on you at */
+  waiting?: boolean;
   /** what the step is, for a name that does not explain itself */
   hint?: string;
 }
@@ -909,7 +1213,9 @@ function StepRow({
     <nav aria-label={t('Spec steps', 'Pasos del spec')} className="flex items-center gap-1 min-w-0">
       {steps.map((s, i) => {
         const viewing = s.key === current;
-        const title = s.reachable
+        const title = s.working
+          ? t(`Claude is working on ${s.label}`, `Claude está trabajando en ${s.label}`)
+          : s.reachable
           ? (s.hint ?? `${t('Open', 'Abrir')} ${s.label}`)
           : `${s.locked} — ${t('open it to move the spec here anyway', 'abrilo para mover el spec acá igual')}`;
         return (
@@ -920,7 +1226,7 @@ function StepRow({
               aria-current={viewing ? 'step' : undefined}
               onClick={() => onNavigate(s.key)}
               className={cn(
-                'flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-lg transition',
+                'relative flex items-center gap-1.5 pl-1.5 pr-2.5 py-1.5 rounded-lg transition',
                 viewing
                   ? 'bg-elev text-ink-50 ring-1 ring-ink-50/[0.08]'
                   : s.reachable
@@ -938,9 +1244,40 @@ function StepRow({
                       : 'bg-ink-50/[0.07] text-faint'
                 )}
               >
-                {s.done ? <Check size={11} /> : i + 1}
+                {s.working ? (
+                  <span className="k-work-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                ) : s.done ? (
+                  <Check size={11} />
+                ) : (
+                  i + 1
+                )}
               </span>
               <span className="text-[12.5px] font-medium whitespace-nowrap">{s.label}</span>
+              {s.working && (
+                <>
+                  <span className="sr-only">{t('— Claude is working here', '— Claude está trabajando acá')}</span>
+                  <span className="k-work-under" aria-hidden="true" />
+                </>
+              )}
+              {s.waiting && !s.working && !s.badge && (
+                <span
+                  title={t('Waits on you', 'Te espera')}
+                  className="w-[7px] h-[7px] rounded-full bg-agent shrink-0"
+                />
+              )}
+              {s.stale && s.reachable && (
+                <span
+                  title={t(
+                    'Out of date: what it was written from has changed. Open it to decide.',
+                    'Desactualizado: cambió aquello de lo que se escribió. Abrilo para decidir.'
+                  )}
+                  className="w-[7px] h-[7px] rounded-full bg-agent shrink-0"
+                />
+              )}
               {!!s.badge && (
                 <span
                   title={
@@ -1000,21 +1337,23 @@ interface Gate {
   label: string;
   /** the step approving it opens */
   next: string;
-  /** approving also starts the run that drafts the next document */
-  drafts?: boolean;
   /** true while this is the document the spec is waiting on */
   atGate: boolean;
   /** why it can't be approved yet, or null */
   blocked: string | null;
   onApprove: () => Promise<void>;
   onContinue: () => void;
+  /** the step before, offered as the bar's way back */
+  back?: { label: string; go: () => void };
 }
 
 /**
- * One document of the spec: its toolbar, the document, and the gate bar.
+ * One spec document: its toolbar, the document beside **Claude in this step**
+ * (every Claude action as its own always-visible option), and the gate bar.
  *
- * `gate` is null for `tasks.md`, which is edited from Build and has no gate of
- * its own — the task board is where that document is acted on.
+ * Approving only approves, and no Claude action approves: the two are never one
+ * click. A document whose source changed since it was written says so above it,
+ * with three equal options — none of which happens by itself.
  */
 function DocStage({
   meta,
@@ -1030,11 +1369,13 @@ function DocStage({
   onRead,
   saving,
   savedAt,
-  lead,
   onFindQuestions,
   surfacing,
   note,
   noStops,
+  stale,
+  impact,
+  onReload,
 }: {
   meta: SpecMeta;
   files: Record<string, string>;
@@ -1050,24 +1391,27 @@ function DocStage({
   onRead: () => void;
   saving: boolean;
   savedAt: number | null;
-  /** replaces the view switch (Build's Tasks | Edit tasks.md) */
-  lead?: React.ReactNode;
-  /** plan only: run the question finder before drafting */
+  /** requirements and plan: run the question finder */
   onFindQuestions?: () => void;
   surfacing: boolean;
   /** a one-line result to show in the status line (e.g. "no open decision found") */
   note: string | null;
   /** the asking round is already spent: this draft must write the document */
   noStops: boolean;
+  /** the source changed after this document was written */
+  stale: { from: string; onKeep: () => void } | null;
+  /** what changing this document does to the later steps */
+  impact: string;
+  /** re-read the spec (after restoring a version) */
+  onReload: () => void;
 }) {
   const t = useT();
-  const [revising, setRevising] = useState(false);
-  const [feedback, setFeedback] = useState('');
   const [approving, setApproving] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
+  const root = useWorkspace((s) => s.root);
 
   // The run drafting this file, no matter where it was started (Home composer,
-  // Quick Plan, the gate bar) — and the last one that *failed*. A failed draft
+  // Quick Plan, this screen) — and the last one that *failed*. A failed draft
   // used to be reported only in the Assistant, which is usually closed: the
   // banner vanished and the document simply never changed.
   const draftRun = useOrchestrator(
@@ -1085,6 +1429,17 @@ function DocStage({
     void window.octo.claude.cancel(draftRun.requestId);
     useOrchestrator.getState().finishRun(draftRun.requestId, 'cancelled');
   };
+  // The last run on this document once it has ended — the panel's picture
+  // holds its finished state for a few seconds (RunVisual folds it away).
+  const lastDraft = useOrchestrator(
+    (s) => s.log.find((r) => r.specId === meta.id && r.source === `spec:${file}`) ?? null
+  );
+  // The document as it was when the current run started: the minimap marks
+  // what the run changed against it.
+  const baselineRef = useRef<{ id: string; text: string } | null>(null);
+  if (draftRun && baselineRef.current?.id !== draftRun.requestId) {
+    baselineRef.current = { id: draftRun.requestId, text: content };
+  }
   const draftError = useOrchestrator((s) => {
     const last = s.log.find((r) => r.specId === meta.id && r.source === `spec:${file}`);
     return last && last.status === 'error' ? last : null;
@@ -1094,11 +1449,13 @@ function DocStage({
   const openLibrary = useUi((s) => s.openLibrary);
 
   // "Has content" isn't "has been written": specs created before Octo stopped
-  // writing templates still carry placeholders. A stub gets Draft as its action.
+  // writing templates still carry placeholders. A stub is drafted, not revised.
   const stub = isStubDoc(content);
   const empty = !content.trim();
   const fileName = DOC_FILE_NAMES[file];
   const stepLabel = (gate?.label ?? 'tasks').toLowerCase();
+  const isFirst = file === firstStageFile(meta.kind);
+  const reqName = DOC_FILE_NAMES[firstStageFile(meta.kind)];
 
   // What a draft of this document carries: the two base skills every spec run
   // injects, plus — on the plan, the document whose quality turns on domain
@@ -1125,25 +1482,196 @@ function DocStage({
   const findings = stub ? [] : report.findings;
   const fixable = stub ? 0 : report.fixable;
 
-  const draft = () => {
-    // The composer text that created this spec grounds the very first draft.
-    const isFirst = file === firstStageFile(meta.kind);
-    void draftSpecDoc({ meta, files, file, brief: isFirst ? meta.brief : undefined, domainSkills, noStops });
-  };
+  // ---- The Claude actions: each one run, each its own button -------------
+  // The composer text that created this spec grounds every draft of the first document.
+  const brief = isFirst ? meta.brief : undefined;
+  const draft = () => void draftSpecDoc({ meta, files, file, brief, domainSkills, noStops });
+  const regenerate = () => void draftSpecDoc({ meta, files, file, brief, domainSkills, fresh: true });
   const selfReview = () => void draftSpecDoc({ meta, files, file, improve: true, domainSkills });
+  const fixFormat = () =>
+    void draftSpecDoc({ meta, files, file, feedback: fixInstructions(report), domainSkills });
   // Only the plan's gate is ever blocked, and only for want of a task list.
   const needsTasks = !!gate?.blocked && !stub;
   const generateTasks = () => void draftSpecDoc({ meta, files, file, addTasks: true, domainSkills });
-  const fixFormat = () =>
-    void draftSpecDoc({ meta, files, file, feedback: fixInstructions(report), domainSkills });
 
-  const submitRevision = () => {
-    const fb = feedback.trim();
-    if (!fb) return;
-    setRevising(false);
-    setFeedback('');
-    void draftSpecDoc({ meta, files, file, feedback: fb, domainSkills });
-  };
+  const source =
+    file === 'plan' ? reqName : file === 'tasks' ? 'plan.md' : meta.ticket?.key ?? t('the brief', 'el pedido');
+  const canUpdate = isFirst ? !!meta.brief?.trim() : true;
+  const update = () =>
+    void draftSpecDoc({
+      meta,
+      files,
+      file,
+      brief,
+      domainSkills,
+      versionLabel: `${t('Before updating from', 'Antes de actualizar desde')} ${source}`,
+      feedback:
+        file === 'plan'
+          ? `Update this plan to match the current ${reqName}. Read it, find what changed since the plan was written, and change only the parts of the plan that change affects — keep everything else exactly as it is.`
+          : file === 'tasks'
+            ? `Update tasks.md to match the current \`## Tasks\` section of plan.md: add, remove or reword only the tasks that differ. Keep ticked tasks ticked and leave everything else as it is.`
+            : `Update this document to match the work as described below (the original brief${meta.ticket ? ` from ${meta.ticket.key}` : ''}). Change only what it no longer reflects.`,
+    });
+
+  const writing = t('Claude is writing this document.', 'Claude está escribiendo este documento.');
+  const busy = drafting ? writing : surfacing ? t('Claude is looking for open decisions.', 'Claude está buscando decisiones abiertas.') : null;
+  const needsDraft = stub ? t('Needs a draft first.', 'Primero necesita un borrador.') : null;
+
+  const actions: PanelAction[] = [
+    stub
+      ? {
+          key: 'draft',
+          title: t('Draft with Claude', 'Redactar con Claude'),
+          desc: t(`Writes ${fileName} from ${source}.`, `Escribe ${fileName} a partir de ${source}.`),
+          button: t('Draft', 'Redactar'),
+          icon: <Sparkles size={13} />,
+          run: draft,
+          disabled: busy,
+        }
+      : {
+          key: 'regenerate',
+          title: t('Regenerate', 'Regenerar'),
+          desc: t(
+            `Writes ${fileName} again from scratch, from ${source}. This version is kept in Versions.`,
+            `Vuelve a escribir ${fileName} de cero, a partir de ${source}. Esta versión queda en Versiones.`
+          ),
+          button: t('Regenerate', 'Regenerar'),
+          icon: <RefreshCw size={13} />,
+          run: regenerate,
+          disabled: busy,
+        },
+    {
+      key: 'update',
+      title: `${t('Update from', 'Actualizar desde')} ${source}`,
+      desc: t(`Changes only what ${source} changed; the rest stays.`, `Cambia solo lo que cambió en ${source}; el resto queda.`),
+      button: t('Update', 'Actualizar'),
+      icon: <ArrowLeftRight size={13} />,
+      run: update,
+      disabled:
+        busy ??
+        needsDraft ??
+        (canUpdate ? null : t('There is no brief or ticket to update from.', 'No hay pedido ni ticket desde donde actualizar.')),
+    },
+    {
+      key: 'review',
+      title: t('Self-review', 'Auto-revisión'),
+      desc: t(
+        'Claude looks for gaps, ambiguities and contradictions, and fixes them in place.',
+        'Claude busca huecos, ambigüedades y contradicciones, y los corrige en el lugar.'
+      ),
+      button: t('Review', 'Revisar'),
+      icon: <Wand2 size={13} />,
+      run: selfReview,
+      disabled: busy ?? needsDraft,
+    },
+    {
+      key: 'format',
+      title: fixable > 0 ? `${t('Fix format', 'Arreglar formato')} (${fixable})` : t('Fix format', 'Arreglar formato'),
+      desc: t(
+        'Only what Octo cannot parse. The content is not changed.',
+        'Solo lo que Octo no puede leer. El contenido no cambia.'
+      ),
+      button: t('Fix', 'Arreglar'),
+      icon: <AlertTriangle size={13} />,
+      run: fixFormat,
+      disabled:
+        busy ?? needsDraft ?? (fixable > 0 ? null : t('No fixable format issue.', 'No hay problemas de formato arreglables.')),
+    },
+  ];
+  if (file === 'plan') {
+    actions.push({
+      key: 'tasks',
+      title: t('Generate tasks', 'Generar tareas'),
+      desc: t(
+        'Adds the ## Tasks section Build runs, from what the plan says. Nothing else changes.',
+        'Agrega la sección ## Tasks que corre Build, a partir de lo que dice el plan. No cambia nada más.'
+      ),
+      button: t('Generate', 'Generar'),
+      icon: <ListChecks size={13} />,
+      run: generateTasks,
+      disabled:
+        busy ??
+        needsDraft ??
+        (extractTasksSection(content) === null
+          ? null
+          : t('The plan already has a ## Tasks section.', 'El plan ya tiene una sección ## Tasks.')),
+    });
+  }
+  if (onFindQuestions) {
+    actions.push({
+      key: 'questions',
+      title: t('Find open decisions', 'Buscar decisiones abiertas'),
+      desc: t(
+        'Lists what to settle before the plan, in Clarify. Changes no document but the open questions.',
+        'Lista qué cerrar antes del plan, en Clarify. No cambia ningún documento salvo las preguntas abiertas.'
+      ),
+      button: t('Find', 'Buscar'),
+      icon: surfacing ? <Loader2 size={13} className="animate-spin" /> : <HelpCircle size={13} />,
+      run: onFindQuestions,
+      disabled: busy,
+    });
+  }
+
+  const prompt = stub
+    ? {
+        title: t('Draft with a prompt', 'Redactar con un prompt'),
+        desc: t(
+          'Claude writes the first draft following your instructions.',
+          'Claude escribe el primer borrador siguiendo tus instrucciones.'
+        ),
+        button: t('Draft with this prompt', 'Redactar con este prompt'),
+        onSubmit: (text: string) =>
+          void draftSpecDoc({ meta, files, file, brief, domainSkills, noStops, instructions: text }),
+      }
+    : {
+        title: t('Optimize with a prompt', 'Optimizar con un prompt'),
+        desc: t('Claude changes only what you ask; the rest stays.', 'Claude cambia solo lo que pedís; el resto queda.'),
+        button: t('Optimize with this prompt', 'Optimizar con este prompt'),
+        onSubmit: (text: string) => void draftSpecDoc({ meta, files, file, feedback: text, domainSkills }),
+      };
+
+  const skillsFooter =
+    baseSkills.length > 0 || detected.length > 0 ? (
+      <>
+        <div className="text-[11px] text-faint mb-1.5">
+          {t('Every run here carries these skills', 'Cada corrida de acá lleva estos skills')}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {baseSkills.map((s) => (
+            <span
+              key={s.name}
+              title={t('Injected into every spec run', 'Se inyecta en todas las corridas del spec')}
+              className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-300"
+            >
+              {s.name}
+            </span>
+          ))}
+          {detected.map((s) => {
+            const on = !dropped.includes(s.name);
+            return (
+              <button
+                key={s.name}
+                onClick={() =>
+                  setDropped((d) => (d.includes(s.name) ? d.filter((n) => n !== s.name) : [...d, s.name]))
+                }
+                aria-pressed={on}
+                title={`${s.description}\n\n${
+                  on
+                    ? t('Detected from what this spec is about. Click to leave it out.', 'Detectado por el tema de este spec. Clic para dejarlo afuera.')
+                    : t('Left out. Click to include it again.', 'Quedó afuera. Clic para volver a incluirlo.')
+                }`}
+                className={cn(
+                  'text-[10.5px] font-mono px-1.5 py-0.5 rounded transition',
+                  on ? 'bg-accent/15 text-accent hover:bg-accent/25' : 'bg-ink-800 text-ink-600 line-through hover:text-ink-400'
+                )}
+              >
+                {s.name}
+              </button>
+            );
+          })}
+        </div>
+      </>
+    ) : null;
 
   const approveClick = async () => {
     if (!gate) return;
@@ -1155,47 +1683,83 @@ function DocStage({
     }
   };
 
-  const draftLabel = `${t('Draft', 'Redactar')} ${stepLabel} ${t('with Claude', 'con Claude')}`;
+  // ⌘↵ presses the gate bar's one filled button, whichever it is right now —
+  // Generate tasks, Approve or Continue. Never a draft: on an empty document the
+  // ways to write it are separate options, and none of them is the default.
+  // Not from a text field (the prompt box has its own ⌘↵) except the
+  // document's own editor, where finishing an edit and approving is the
+  // natural next move.
+  const primary: (() => void) | null = !gate || stub
+    ? null
+    : needsTasks
+      ? drafting || saving
+        ? null
+        : generateTasks
+      : gate.atGate
+        ? approving || drafting || gate.blocked
+          ? null
+          : () => void approveClick()
+        : gate.onContinue;
+  const primaryRef = useRef(primary);
+  primaryRef.current = primary;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !isMod(e) || e.shiftKey || e.altKey) return;
+      if (!specOnScreen() || useUi.getState().zenOpen) return;
+      const inDoc = e.target instanceof HTMLElement && !!e.target.closest('[data-spec-doc]');
+      if (isEditable(e.target) && !inDoc) return;
+      const fn = primaryRef.current;
+      if (!fn) return;
+      e.preventDefault();
+      fn();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const focusPrompt = () => document.getElementById(STEP_PROMPT_ID)?.focus();
+  const focusEditor = () => {
+    onView('edit');
+    window.setTimeout(() => document.getElementById('octo-spec-editor')?.focus(), 0);
+  };
   // Review needs acceptance criteria to group; a document without any (one just
   // imported from a ticket, say) is shown as rendered section cards instead.
-  const reviewable = /\bSHALL\b/.test(files.requirements ?? files.bugfix ?? '');
-  const showBar = gate !== null || revising || findings.length > 0;
+  const reviewable = file !== 'tasks' && /\bSHALL\b/.test(files.requirements ?? files.bugfix ?? '');
+  const showBar = gate !== null || findings.length > 0;
 
   return (
     <>
       {/* The one toolbar — it exists only because a document is on screen. */}
       <div className="flex items-center gap-2 px-5 py-1.5 shrink-0 border-b border-ink-50/[0.05]">
-        {lead ?? (
-          <Segmented
-            value={view}
-            onChange={onView}
-            items={[
-              {
-                key: 'edit',
-                label: t('Edit', 'Editar'),
-                title: t('Edit the markdown by hand  (⌘E)', 'Editá el markdown a mano  (⌘E)'),
-              },
-              {
-                key: 'review',
-                label: reviewable ? 'Review' : t('Preview', 'Vista previa'),
-                title: !reviewable
+        <Segmented
+          value={view}
+          onChange={onView}
+          items={[
+            {
+              key: 'edit',
+              label: t('Edit', 'Editar'),
+              title: t('Edit the markdown by hand  (⌘E)', 'Editá el markdown a mano  (⌘E)'),
+            },
+            {
+              key: 'review',
+              label: reviewable ? 'Review' : t('Preview', 'Vista previa'),
+              title: !reviewable
+                ? t(
+                    'The document rendered as section cards.  (⌘E)',
+                    'El documento renderizado en tarjetas por sección.  (⌘E)'
+                  )
+                : file === 'plan'
                   ? t(
-                      'The document rendered as section cards. Review appears once it has acceptance criteria.  (⌘E)',
-                      'El documento renderizado en tarjetas por sección. Review aparece cuando tiene criterios de aceptación.  (⌘E)'
+                      'Review — each acceptance criterion beside the plan that satisfies it  (⌘E)',
+                      'Review — cada criterio de aceptación al lado del plan que lo cumple  (⌘E)'
                     )
-                  : file === 'plan'
-                    ? t(
-                        'Review — each acceptance criterion beside the plan that satisfies it  (⌘E)',
-                        'Review — cada criterio de aceptación al lado del plan que lo cumple  (⌘E)'
-                      )
-                    : t(
-                        'Review — each criterion under the user story it answers, and whether it can be tested  (⌘E)',
-                        'Review — cada criterio bajo la user story que responde, y si se puede verificar  (⌘E)'
-                      ),
-              },
-            ]}
-          />
-        )}
+                  : t(
+                      'Review — each criterion under the user story it answers, and whether it can be tested  (⌘E)',
+                      'Review — cada criterio bajo la user story que responde, y si se puede verificar  (⌘E)'
+                    ),
+            },
+          ]}
+        />
         <button
           onClick={onRead}
           disabled={empty}
@@ -1209,24 +1773,7 @@ function DocStage({
         </button>
         <SaveStatus saving={saving} savedAt={savedAt} />
         <div className="flex-1" />
-        <ImproveMenu
-          stub={stub}
-          drafting={drafting}
-          draftLabel={draftLabel}
-          fixable={fixable}
-          baseSkills={baseSkills}
-          detected={detected}
-          dropped={dropped}
-          onToggleSkill={(name) =>
-            setDropped((d) => (d.includes(name) ? d.filter((n) => n !== name) : [...d, name]))
-          }
-          onDraft={draft}
-          onSelfReview={selfReview}
-          onFeedback={() => setRevising(true)}
-          onFixFormat={fixFormat}
-          onGenerateTasks={needsTasks ? generateTasks : null}
-        />
-        {gate && (
+        {gate && file !== 'tasks' && (
           <button
             onClick={onToggleAside}
             title={
@@ -1248,6 +1795,39 @@ function DocStage({
           </button>
         )}
       </div>
+
+      {stale && !drafting && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-6 py-2 bg-agent/10 text-agent-text text-[12px] shrink-0">
+          <span className="w-2 h-2 rounded-full bg-agent shrink-0" />
+          <span className="flex-1 min-w-[24ch]">
+            <b className="font-semibold">
+              {t(`${stale.from} changed after this was written.`, `${stale.from} cambió después de que se escribió esto.`)}
+            </b>{' '}
+            {t('Nothing was rewritten by itself — pick one:', 'No se reescribió nada solo — elegí una opción:')}
+          </span>
+          <button
+            type="button"
+            onClick={regenerate}
+            className="shrink-0 text-[11.5px] px-2.5 py-1 rounded-md bg-elev text-ink-100 hover:bg-line transition"
+          >
+            {t('Regenerate', 'Regenerar')}
+          </button>
+          <button
+            type="button"
+            onClick={update}
+            className="shrink-0 text-[11.5px] px-2.5 py-1 rounded-md bg-elev text-ink-100 hover:bg-line transition"
+          >
+            {t('Update only what changed', 'Actualizar solo lo afectado')}
+          </button>
+          <button
+            type="button"
+            onClick={stale.onKeep}
+            className="shrink-0 text-[11.5px] px-2.5 py-1 rounded-md bg-elev text-ink-100 hover:bg-line transition"
+          >
+            {t('Keep as it is', 'Mantener como está')}
+          </button>
+        </div>
+      )}
 
       {draftRun && !(empty || stub) && (
         <DraftActivity run={draftRun} fileName={fileName} variant="strip" onStop={stopDraft} />
@@ -1288,7 +1868,7 @@ function DocStage({
       )}
 
       <div className="flex-1 min-h-0 flex">
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0" data-spec-doc>
           {draftRun && (empty || stub) ? (
             <DraftActivity run={draftRun} fileName={fileName} variant="stage" onStop={stopDraft} />
           ) : (
@@ -1301,17 +1881,55 @@ function DocStage({
               reviewable={reviewable}
               onChange={onChange}
               onEdit={() => onView('edit')}
-              draftLabel={gate ? draftLabel : null}
+              empty={
+                gate
+                  ? { onDraft: draft, onPrompt: focusPrompt, onHand: focusEditor, disabled: !!busy }
+                  : null
+              }
             />
           )}
         </div>
         {/* Hidden below 1180px, the same breakpoint `.k-split` uses to decide a
             window is wide enough for a primary column plus an aside. */}
-        {gate && asideOpen && (
+        {gate && asideOpen && file !== 'tasks' && (
           <div className="hidden [@media(min-width:1180px)]:block shrink-0">
             <StageBriefing meta={meta} files={files} file={file} content={content} drafting={drafting} />
           </div>
         )}
+        <ClaudePanel
+          heading={`${t('Claude in', 'Claude en')} ${gate?.label ?? 'Tasks'}`}
+          actions={actions}
+          prompt={{
+            ...prompt,
+            placeholder: PROMPT_EXAMPLES[file](t),
+            disabled: busy,
+          }}
+          impact={impact}
+          history={
+            root
+              ? { root, specId: meta.id, file, content, busy: drafting, onRestored: onReload }
+              : null
+          }
+          footer={skillsFooter}
+          live={
+            root && (draftRun || lastDraft) ? (
+              <RunVisual
+                key={(draftRun ?? lastDraft)!.requestId}
+                root={root}
+                specId={meta.id}
+                file={file}
+                fileName={fileName}
+                requestId={(draftRun ?? lastDraft)!.requestId}
+                startedAt={(draftRun ?? lastDraft)!.startedAt}
+                finished={draftRun ? null : { status: lastDraft!.status, endedAt: lastDraft!.endedAt }}
+                baseline={
+                  baselineRef.current?.id === (draftRun ?? lastDraft)!.requestId ? baselineRef.current.text : content
+                }
+                onStop={draftRun ? stopDraft : undefined}
+              />
+            ) : null
+          }
+        />
       </div>
 
       {/* What the format check found, opened from its line in the bar below. */}
@@ -1324,8 +1942,8 @@ function DocStage({
                   title={
                     f.fixable
                       ? t(
-                          'Fixable — mechanical, with one correct answer. Improve with Claude ▾ › Fix format hands it to Claude.',
-                          'Arreglable — mecánico, con una sola respuesta correcta. Mejorar con Claude ▾ › Arreglar formato se lo pasa a Claude.'
+                          'Fixable — mechanical, with one correct answer. Fix format on the right hands it to Claude.',
+                          'Arreglable — mecánico, con una sola respuesta correcta. Arreglar formato, a la derecha, se lo pasa a Claude.'
                         )
                       : t(
                           'Judgement — there is no single right fix; it needs a decision from you.',
@@ -1346,165 +1964,113 @@ function DocStage({
         </div>
       )}
 
-      {/* Gate bar — on the left what waits on you, on the right the one button
-          that moves the spec forward. */}
+      {/* Gate bar — on the left what waits on you, on the right the way back
+          and the one button that moves the spec forward. */}
       {showBar && (
         <div className="shrink-0 flex items-center gap-3 px-6 py-2.5 bg-ink-900/50 border-t border-ink-50/[0.05]">
-          {revising ? (
-            <div className="flex-1 flex items-center gap-2">
-              <PencilLine size={14} className="text-accent shrink-0" />
-              <input
-                autoFocus
-                value={feedback}
-                onChange={(e) => setFeedback(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') submitRevision();
-                  if (e.key === 'Escape') setRevising(false);
-                }}
-                placeholder={t(
-                  `What should change in ${fileName}? e.g. "split the export flow into its own story"`,
-                  `¿Qué debería cambiar en ${fileName}? ej. "separá el flujo de exportación en su propia story"`
-                )}
-                className="flex-1 text-[13px] px-3 py-2 rounded-lg bg-bg focus:ring-1 focus:ring-accent outline-none"
-              />
+          <div className="flex-1 min-w-0 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12px] leading-snug">
+            {gate?.blocked && !drafting && !stub ? (
+              <span className="text-warn/90 max-w-[72ch]">{gate.blocked}</span>
+            ) : note && empty ? (
+              <span className="text-dim">{note}</span>
+            ) : (
+              <span className="text-dim">{statusLine(t, { gate, empty, stub, drafting, fileName })}</span>
+            )}
+            {findings.length > 0 && (
               <button
-                onClick={() => setRevising(false)}
-                className="text-[12px] px-2.5 py-2 rounded-lg text-dim hover:bg-elev"
-              >
-                <X size={13} className="inline -mt-0.5" /> {t('Cancel', 'Cancelar')}
-              </button>
-              <button
-                onClick={submitRevision}
-                disabled={!feedback.trim() || drafting}
-                className="text-[12px] flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 disabled:opacity-40 shadow-glow"
-              >
-                <Sparkles size={12} /> {t('Revise', 'Revisar')}
-              </button>
-            </div>
-          ) : (
-            <>
-              <div className="flex-1 min-w-0 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12px] leading-snug">
-                {gate?.blocked && !drafting ? (
-                  <span className="text-warn/90 max-w-[72ch]">{gate.blocked}</span>
-                ) : note && empty ? (
-                  <span className="text-dim">{note}</span>
-                ) : (
-                  <span className="text-dim">
-                    {statusLine(t, { gate, empty, stub, drafting, fileName })}
-                  </span>
+                onClick={() => setFormatOpen((v) => !v)}
+                aria-expanded={formatOpen}
+                title={t(
+                  'Things in this document Octo cannot parse — found by the same parsers the app reads it with',
+                  'Cosas de este documento que Octo no puede leer — detectadas por los mismos parsers con los que la app lo lee'
                 )}
-                {findings.length > 0 && (
-                  <button
-                    onClick={() => setFormatOpen((v) => !v)}
-                    aria-expanded={formatOpen}
-                    title={t(
-                      'Things in this document Octo cannot parse — found by the same parsers the app reads it with',
-                      'Cosas de este documento que Octo no puede leer — detectadas por los mismos parsers con los que la app lo lee'
-                    )}
-                    className="flex items-center gap-1.5 text-warn/90 hover:text-warn transition"
-                  >
-                    <AlertTriangle size={12} className="shrink-0" />
-                    {findings.length === 1
-                      ? t('1 format issue', '1 problema de formato')
-                      : t(`${findings.length} format issues`, `${findings.length} problemas de formato`)}
-                    <span className="underline underline-offset-2">
-                      {formatOpen ? t('hide', 'ocultar') : t('show', 'mostrar')}
-                    </span>
-                  </button>
-                )}
-              </div>
-              {gate && stub && !empty && gate.atGate && (
-                <button
-                  onClick={approveClick}
-                  disabled={approving || drafting || !!gate.blocked}
-                  title={t(
-                    'This document still has template placeholders. Approve it anyway, as it is.',
-                    'Este documento todavía tiene placeholders de la plantilla. Aprobalo igual, como está.'
-                  )}
-                  className="shrink-0 text-[12px] px-3 py-2 rounded-lg text-dim hover:bg-elev hover:text-ink-100 transition disabled:opacity-50"
-                >
-                  {t('Approve as written', 'Aprobar como está')}
-                </button>
-              )}
-              {gate && stub && onFindQuestions && (
-                <button
-                  onClick={onFindQuestions}
-                  disabled={surfacing || drafting}
-                  title={t(
-                    'Starts one Claude run that lists the decisions worth settling before the plan, then opens Clarify to answer them.',
-                    'Inicia una corrida de Claude que lista las decisiones a cerrar antes del plan y después abre Clarify para responderlas.'
-                  )}
-                  className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-3.5 py-2 rounded-lg bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50"
-                >
-                  {surfacing ? <Loader2 size={13} className="animate-spin" /> : <HelpCircle size={13} />}
-                  {t('Find open decisions first', 'Buscar decisiones abiertas primero')}
-                </button>
-              )}
-              {gate &&
-                (stub ? (
-                  <button
-                    onClick={draft}
-                    disabled={drafting}
-                    title={t(
-                      `Starts one Claude run that writes ${fileName}`,
-                      `Inicia una corrida de Claude que escribe ${fileName}`
-                    )}
-                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
-                  >
-                    {drafting ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-                    {draftLabel}
-                  </button>
-                ) : needsTasks ? (
-                  <button
-                    onClick={generateTasks}
-                    // The run reads plan.md from disk: wait for a paste to land.
-                    disabled={drafting || saving}
-                    title={t(
-                      'Starts one Claude run that adds the ## Tasks section to plan.md. Nothing is approved: you read the tasks and approve after.',
-                      'Inicia una corrida de Claude que agrega la sección ## Tasks a plan.md. No se aprueba nada: leés las tareas y aprobás después.'
-                    )}
-                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
-                  >
-                    {drafting ? <Loader2 size={13} className="animate-spin" /> : <ListChecks size={13} />}
-                    {t('Generate tasks with Claude', 'Generar tareas con Claude')}
-                  </button>
-                ) : gate.atGate ? (
-                  <button
-                    onClick={approveClick}
-                    disabled={approving || drafting || !!gate.blocked}
-                    title={
-                      gate.blocked ??
-                      (gate.drafts
-                        ? t(
-                            `Marks ${stepLabel} approved, opens ${gate.next} and starts one Claude run that drafts plan.md.`,
-                            `Marca ${stepLabel} como aprobado, abre ${gate.next} e inicia una corrida de Claude que redacta plan.md.`
-                          )
-                        : t(
-                            `Marks ${stepLabel} approved and opens ${gate.next}. No run is started.`,
-                            `Marca ${stepLabel} como aprobado y abre ${gate.next}. No inicia ninguna corrida.`
-                          ))
-                    }
-                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
-                  >
-                    {approving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                    {t('Approve', 'Aprobar')} {stepLabel} <ArrowRight size={12} />{' '}
-                    {gate.drafts ? t('draft the plan', 'redactar el plan') : gate.next}
-                  </button>
-                ) : (
-                  <button
-                    onClick={gate.onContinue}
-                    className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 transition"
-                  >
-                    {t('Continue', 'Continuar')} <ArrowRight size={12} /> {gate.next}
-                  </button>
-                ))}
-            </>
+                className="flex items-center gap-1.5 text-warn/90 hover:text-warn transition"
+              >
+                <AlertTriangle size={12} className="shrink-0" />
+                {findings.length === 1
+                  ? t('1 format issue', '1 problema de formato')
+                  : t(`${findings.length} format issues`, `${findings.length} problemas de formato`)}
+                <span className="underline underline-offset-2">
+                  {formatOpen ? t('hide', 'ocultar') : t('show', 'mostrar')}
+                </span>
+              </button>
+            )}
+          </div>
+          {gate?.back && (
+            <button
+              onClick={gate.back.go}
+              className="shrink-0 flex items-center gap-1.5 text-[12px] px-3 py-2 rounded-lg text-dim hover:bg-elev hover:text-ink-100 transition"
+            >
+              <ArrowLeft size={12} /> {gate.back.label}
+            </button>
           )}
+          {gate && stub && !empty && gate.atGate && (
+            <button
+              onClick={approveClick}
+              disabled={approving || drafting || !!gate.blocked}
+              title={t(
+                'This document still has template placeholders. Approve it anyway, as it is.',
+                'Este documento todavía tiene placeholders de la plantilla. Aprobalo igual, como está.'
+              )}
+              className="shrink-0 text-[12px] px-3 py-2 rounded-lg text-dim hover:bg-elev hover:text-ink-100 transition disabled:opacity-50"
+            >
+              {t('Approve as written', 'Aprobar como está')}
+            </button>
+          )}
+          {gate &&
+            !stub &&
+            (needsTasks ? (
+              <button
+                onClick={generateTasks}
+                // The run reads plan.md from disk: wait for a paste to land.
+                disabled={drafting || saving}
+                title={t(
+                  'Starts one Claude run that adds the ## Tasks section to plan.md. Nothing is approved: you read the tasks and approve after.  (⌘↵)',
+                  'Inicia una corrida de Claude que agrega la sección ## Tasks a plan.md. No se aprueba nada: leés las tareas y aprobás después.  (⌘↵)'
+                )}
+                className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+              >
+                {drafting ? <Loader2 size={13} className="animate-spin" /> : <ListChecks size={13} />}
+                {t('Generate tasks with Claude', 'Generar tareas con Claude')}
+              </button>
+            ) : gate.atGate ? (
+              <button
+                onClick={approveClick}
+                disabled={approving || drafting || !!gate.blocked}
+                title={
+                  gate.blocked ??
+                  t(
+                    `Marks ${stepLabel} approved and opens ${gate.next}. No run is started.  (⌘↵)`,
+                    `Marca ${stepLabel} como aprobado y abre ${gate.next}. No inicia ninguna corrida.  (⌘↵)`
+                  )
+                }
+                className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 shadow-glow transition disabled:opacity-50"
+              >
+                {approving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                {t('Approve', 'Aprobar')} {stepLabel} <ArrowRight size={12} /> {gate.next}
+              </button>
+            ) : (
+              <button
+                onClick={gate.onContinue}
+                title={t(`Open ${gate.next}  (⌘↵)`, `Abrir ${gate.next}  (⌘↵)`)}
+                className="shrink-0 flex items-center gap-1.5 text-[12.5px] px-4 py-2 rounded-lg bg-accent text-accent-fg font-semibold hover:opacity-90 transition"
+              >
+                {t('Continue', 'Continuar')} <ArrowRight size={12} /> {gate.next}
+              </button>
+            ))}
         </div>
       )}
     </>
   );
 }
+
+/** One example per document for the prompt box — what a useful instruction looks like. */
+const PROMPT_EXAMPLES: Record<SpecDocFile, (t: (en: string, es: string) => string) => string> = {
+  requirements: (t) => t('e.g. "Add a criterion for cancelled invoices"', 'ej. «Agregá un criterio para facturas anuladas»'),
+  bugfix: (t) => t('e.g. "It also happens on Safari 17"', 'ej. «También pasa en Safari 17»'),
+  plan: (t) => t('e.g. "Don\'t touch the monthly report; duplicate the query"', 'ej. «No toques el reporte mensual; duplicá la consulta»'),
+  tasks: (t) => t('e.g. "Split T3 into the endpoint and its test"', 'ej. «Partí T3 en el endpoint y su test»'),
+};
 
 /** The gate bar's left side: what, if anything, this document is waiting on. */
 function statusLine(
@@ -1513,186 +2079,20 @@ function statusLine(
 ): string {
   if (!s.gate) return '';
   if (s.drafting) return t('Claude is writing — nothing to do yet.', 'Claude está escribiendo — todavía no hay nada que hacer.');
-  if (s.empty) return t(`${s.fileName} is empty. Draft it with Claude, or write it yourself above.`, `${s.fileName} está vacío. Redactalo con Claude, o escribilo vos arriba.`);
+  if (s.empty)
+    return t(
+      `Nothing to approve yet: ${s.fileName} is empty. Pick how to write it — above or on the right.`,
+      `Todavía no hay nada que aprobar: ${s.fileName} está vacío. Elegí cómo escribirlo — arriba o a la derecha.`
+    );
   if (s.stub) return t('Still has template placeholders — draft it, or approve it as written.', 'Todavía tiene placeholders de la plantilla — redactalo, o aprobalo como está.');
   if (s.gate.atGate)
     return t(
       `Waiting on you: read it, change what is wrong, then approve to open ${s.gate.next}.`,
       `Te espera: leelo, cambiá lo que esté mal y aprobá para abrir ${s.gate.next}.`
     );
-  return t('Approved. Editing it does not reopen the step.', 'Aprobado. Editarlo no reabre el paso.');
-}
-
-/**
- * Every Claude action on a document, in one menu.
- *
- * They used to be four buttons in three places — *Improve with Claude* and
- * *Revise with feedback…* in the gate bar, *Fix with Claude* on the format
- * strip, *Redraft with these skills* on a bar of its own (which sent the same
- * self-review as Improve). The skills a run would carry are the menu's footer,
- * shown before the run, not after: a plan drafted with a skill you did not
- * expect is worse than one drafted without it.
- */
-function ImproveMenu({
-  stub,
-  drafting,
-  draftLabel,
-  fixable,
-  baseSkills,
-  detected,
-  dropped,
-  onToggleSkill,
-  onDraft,
-  onSelfReview,
-  onFeedback,
-  onFixFormat,
-  onGenerateTasks,
-}: {
-  stub: boolean;
-  drafting: boolean;
-  draftLabel: string;
-  fixable: number;
-  baseSkills: SkillMeta[];
-  detected: SkillMeta[];
-  dropped: string[];
-  onToggleSkill: (name: string) => void;
-  onDraft: () => void;
-  onSelfReview: () => void;
-  onFeedback: () => void;
-  onFixFormat: () => void;
-  /** set only while the plan has no usable `## Tasks` */
-  onGenerateTasks: (() => void) | null;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const pick = (fn: () => void) => () => {
-    setOpen(false);
-    fn();
-  };
-  return (
-    <div className="relative shrink-0">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        disabled={drafting}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className="flex items-center gap-1.5 text-[12px] px-3 h-8 rounded-lg bg-accent/12 text-accent hover:bg-accent/20 transition disabled:opacity-50"
-      >
-        {drafting ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
-        {t('Improve with Claude', 'Mejorar con Claude')}
-        <ChevronDown size={12} />
-      </button>
-      {open && (
-        <>
-          <button
-            aria-hidden
-            tabIndex={-1}
-            className="fixed inset-0 z-20 cursor-default"
-            onClick={() => setOpen(false)}
-          />
-          <div
-            role="menu"
-            className="absolute right-0 top-9 z-30 w-[320px] rounded-xl bg-elev ring-1 ring-ink-50/[0.07] shadow-card p-1.5"
-          >
-            {stub ? (
-              <MenuItem
-                icon={<Sparkles size={13} />}
-                label={draftLabel}
-                hint={t('Nothing is written yet — this writes the first draft.', 'Todavía no hay nada escrito — esto escribe el primer borrador.')}
-                onClick={pick(onDraft)}
-              />
-            ) : (
-              <>
-                {onGenerateTasks && (
-                  <MenuItem
-                    icon={<ListChecks size={13} />}
-                    label={t('Generate tasks', 'Generar tareas')}
-                    hint={t(
-                      'Adds the ## Tasks section Build runs, from what the plan says. Nothing else changes.',
-                      'Agrega la sección ## Tasks que ejecuta Build, a partir de lo que dice el plan. No cambia nada más.'
-                    )}
-                    onClick={pick(onGenerateTasks)}
-                  />
-                )}
-                <MenuItem
-                  icon={<Wand2 size={13} />}
-                  label={t('Self-review', 'Auto-revisión')}
-                  hint={t(
-                    'Claude looks for gaps, ambiguities and contradictions, and fixes them in place.',
-                    'Claude busca huecos, ambigüedades y contradicciones, y los corrige en el lugar.'
-                  )}
-                  onClick={pick(onSelfReview)}
-                />
-                <MenuItem
-                  icon={<PencilLine size={13} />}
-                  label={t('With my feedback…', 'Con mi feedback…')}
-                  hint={t(
-                    'Say what should change; Claude changes only that.',
-                    'Decí qué debería cambiar; Claude cambia solo eso.'
-                  )}
-                  onClick={pick(onFeedback)}
-                />
-                {fixable > 0 && (
-                  <MenuItem
-                    icon={<AlertTriangle size={13} />}
-                    label={`${t('Fix format', 'Arreglar formato')} (${fixable})`}
-                    hint={t(
-                      'Hands the fixable format issues to Claude as a targeted revision.',
-                      'Le pasa a Claude los problemas de formato arreglables como una revisión puntual.'
-                    )}
-                    onClick={pick(onFixFormat)}
-                  />
-                )}
-              </>
-            )}
-            {(baseSkills.length > 0 || detected.length > 0) && (
-              <div className="mt-1.5 pt-2 px-2.5 pb-1.5 border-t border-ink-50/[0.06]">
-                <div className="text-[10.5px] text-faint mb-1.5">
-                  {t('Every run above carries these skills', 'Cada corrida de arriba lleva estos skills')}
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {baseSkills.map((s) => (
-                    <span
-                      key={s.name}
-                      title={t('Injected into every spec run', 'Se inyecta en todas las corridas del spec')}
-                      className="text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-ink-800 text-ink-300"
-                    >
-                      {s.name}
-                    </span>
-                  ))}
-                  {detected.map((s) => {
-                    const on = !dropped.includes(s.name);
-                    return (
-                      <button
-                        key={s.name}
-                        onClick={() => onToggleSkill(s.name)}
-                        aria-pressed={on}
-                        title={`${s.description}\n\n${
-                          on
-                            ? t(
-                                'Detected from what this spec is about. Click to leave it out.',
-                                'Detectado por el tema de este spec. Clic para dejarlo afuera.'
-                              )
-                            : t('Left out. Click to include it again.', 'Quedó afuera. Clic para volver a incluirlo.')
-                        }`}
-                        className={cn(
-                          'text-[10.5px] font-mono px-1.5 py-0.5 rounded transition',
-                          on
-                            ? 'bg-accent/15 text-accent hover:bg-accent/25'
-                            : 'bg-ink-800 text-ink-600 line-through hover:text-ink-400'
-                        )}
-                      >
-                        {s.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        </>
-      )}
-    </div>
+  return t(
+    'Approved. Changing it shows the later steps as out of date.',
+    'Aprobado. Cambiarlo muestra los pasos siguientes como desactualizados.'
   );
 }
 
@@ -1706,7 +2106,7 @@ function DocBody({
   reviewable,
   onChange,
   onEdit,
-  draftLabel,
+  empty: emptyOptions,
 }: {
   meta: SpecMeta;
   files: Record<string, string>;
@@ -1717,8 +2117,8 @@ function DocBody({
   reviewable: boolean;
   onChange: (v: string) => void;
   onEdit: () => void;
-  /** the gate's Draft button, named in the empty card; null where there is no gate */
-  draftLabel: string | null;
+  /** the empty card's three options; null where there is no gate */
+  empty: { onDraft: () => void; onPrompt: () => void; onHand: () => void; disabled: boolean } | null;
 }) {
   const t = useT();
   const empty = !content.trim();
@@ -1738,15 +2138,18 @@ function DocBody({
     // tree — and its focus — when the first keystroke makes the card go away.
     return (
       <div className="h-full flex flex-col">
-        {empty && draftLabel && (
+        {empty && emptyOptions && (
           <EmptyDocCard
             source={source}
-            draftLabel={draftLabel}
+            fileName={DOC_FILE_NAMES[file]}
             from={
               file === 'plan'
                 ? t('from the approved requirements', 'a partir de los requirements aprobados')
-                : undefined
+                : file === 'tasks'
+                  ? t('from the plan\'s ## Tasks', 'a partir del ## Tasks del plan')
+                  : undefined
             }
+            {...emptyOptions}
           />
         )}
         <div className="flex-1 min-h-0">
