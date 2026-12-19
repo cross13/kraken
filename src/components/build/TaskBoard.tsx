@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Play, RotateCcw, Square, Workflow } from 'lucide-react';
+import { AlertTriangle, MessageCircleQuestion, Play, RotateCcw, Square, Workflow } from 'lucide-react';
 import type { ParsedTask } from '../../lib/tasks';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
@@ -84,6 +84,8 @@ function layout(tasks: ParsedTask[], views: Record<string, TaskView>, boardWidth
   }
   // What failed is what waits on you: it leads its column.
   byColumn.ready.sort((a, b) => Number(views[b.id]?.state === 'failed') - Number(views[a.id]?.state === 'failed'));
+  // So does a run paused on a question.
+  byColumn.running.sort((a, b) => Number(!!views[b.id]?.ask) - Number(!!views[a.id]?.ask));
   const share = shares(counts);
   let body = MIN_BODY;
   let x = 0;
@@ -143,7 +145,7 @@ export function TaskBoard({
 }) {
   const t = useT();
   const tasks = useMemo(() => groups.flatMap(([, ts]) => ts), [groups]);
-  const stateKey = tasks.map((task) => `${task.id}:${views[task.id]?.state}`).join('|');
+  const stateKey = tasks.map((task) => `${task.id}:${views[task.id]?.state}:${!!views[task.id]?.ask}`).join('|');
   // The board's own width decides how many chips go abreast; everything else is arithmetic.
   const boardRef = useRef<HTMLDivElement>(null);
   const [boardWidth, setBoardWidth] = useState(900);
@@ -289,6 +291,7 @@ function BoardItem({
   const state = view?.state ?? 'locked';
   const agent = view?.agent ?? task.agent ?? null;
   const last = view?.lines[view.lines.length - 1];
+  const ask = view?.ask?.request ?? null;
   const waits =
     task.dependencies.length > 0
       ? `${t('Waits for', 'Espera a')} ${task.dependencies.join(', ')}`
@@ -299,7 +302,9 @@ function BoardItem({
       ? view?.error
         ? firstLine(view.error)
         : t('Failed', 'Falló')
-      : state === 'running'
+      : ask
+        ? ask.questions[0].question
+        : state === 'running'
         ? (last?.text ?? t('Working…', 'Trabajando…'))
         : // The column already says "ready"; the line says who would take it.
           [state === 'queued' && t('In line', 'En cola'), agent ? `@${agent}` : state !== 'queued' && t('Ready to start', 'Lista para empezar')]
@@ -344,7 +349,9 @@ function BoardItem({
           ? 'border-good/60'
           : state === 'failed'
             ? 'k-board-shake border-bad'
-            : 'border-[rgb(var(--actbar-ink)/0.25)]',
+            : ask
+              ? 'border-[rgb(var(--actbar-mark))]'
+              : 'border-[rgb(var(--actbar-ink)/0.25)]',
         state === 'locked' && 'opacity-60',
         selected && 'ring-1 ring-[rgb(var(--actbar-ink-strong))]'
       )}
@@ -361,22 +368,37 @@ function BoardItem({
                   <AlertTriangle size={12} /> {t('Failed', 'Falló')}
                 </>
               )}
-              {state === 'running' && view?.startedAt ? elapsed(now - view.startedAt) : null}
+              {ask
+                ? t('Asks you', 'Te pregunta')
+                : state === 'running' && view?.startedAt
+                  ? elapsed(now - view.startedAt)
+                  : null}
             </span>
           </div>
           <div className="flex items-center gap-2 min-w-0 h-[22px]">
             <span
-              key={state === 'running' ? last?.n : state}
+              key={ask ? ask.id : state === 'running' ? last?.n : state}
               className={cn(
                 'flex-1 min-w-0 truncate text-[11.5px]',
                 state === 'running' && 'k-flow-line',
-                state === 'running' && last?.kind === 'tool' && 'font-mono',
+                state === 'running' && !ask && last?.kind === 'tool' && 'font-mono',
                 (state === 'running' || state === 'failed') && strong
               )}
             >
               {note}
             </span>
-            {state === 'running' ? (
+            {ask ? (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect();
+                }}
+                title={ask.questions.map((q) => q.question).join('\n')}
+                className={act}
+              >
+                <MessageCircleQuestion size={11} /> {t('Answer', 'Responder')}
+              </button>
+            ) : state === 'running' ? (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -418,7 +440,7 @@ function BoardItem({
               </button>
             )}
           </div>
-          {state === 'running' && (
+          {state === 'running' && !ask && (
             <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] overflow-hidden">
               <span className="k-flow-sweep block h-full w-1/3 rounded-full bg-[rgb(var(--actbar-mark))]" />
             </span>

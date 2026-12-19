@@ -73,11 +73,25 @@ export function ActivityBar() {
       Object.values(s.runs).filter((r) => r.status === 'running' || r.status === 'queued').length
   );
 
+  // Runs paused on a question are live but not moving.
+  const moving = useOrchestrator((s) =>
+    Object.values(s.runs).some((r) => (r.status === 'running' || r.status === 'queued') && !r.ask)
+  );
+
   const runsOn = panelOpen && panelTab === 'runs';
   // The open spec, live: what moves is Claude working on it; a still orange
   // dot is something on it waiting for you.
   const specActivity = useSpecActivity(activeSpecId ?? null);
-  const specWaiting = useUi((s) => s.specWaiting);
+  const stageWaiting = useUi((s) => s.specWaiting);
+  // A run paused on a question outranks the ones still moving: it goes nowhere without you.
+  const asking = specActivity.asking;
+  const specWaiting =
+    asking > 0
+      ? t(
+          `${asking === 1 ? 'a task asks' : `${asking} tasks ask`} you something`,
+          `${asking === 1 ? 'una tarea te pregunta' : `${asking} tareas te preguntan`} algo`
+        )
+      : stageWaiting;
 
   return (
     <nav
@@ -119,7 +133,7 @@ export function ActivityBar() {
       {SURFACES.map(({ surface: id, Icon }) => {
         if (id === 'spec' && !activeSpecId) return null;
         const name = t(...SURFACE_LABEL[id]);
-        const working = id === 'spec' && specActivity.count > 0;
+        const working = id === 'spec' && specActivity.count > 0 && asking === 0;
         const workStep = specActivity.step ? STEP_LABEL[specActivity.step] : null;
         return (
           <BarButton
@@ -165,7 +179,7 @@ export function ActivityBar() {
         }
         pressed={runsOn}
         count={running}
-        working={running > 0 ? true : undefined}
+        working={moving ? true : undefined}
         onClick={() => (runsOn ? togglePanel() : openPanel('runs'))}
       >
         <Network size={18} />

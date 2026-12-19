@@ -3,6 +3,7 @@ import {
   Play,
   CheckCircle2,
   Loader2,
+  MessageCircleQuestion,
   Unlock,
   ListChecks,
   Square,
@@ -427,6 +428,9 @@ export function TaskRunner({
       routeReason: opts.routeReason,
       agentScope: opts.agentScope,
       model: opts.model,
+      // Every run started here has a card, a panel or a Runs entry that can show
+      // its question, so it may stop and ask instead of ending on one.
+      interactive: true,
     });
   };
 
@@ -843,8 +847,7 @@ export function TaskRunner({
             }
             return;
           }
-          // A run can end cleanly and leave its box unticked — it asked a
-          // question, judged the task impossible, or just forgot. The drain
+          // A run can end cleanly and leave its box unticked — it judged the task impossible, or just forgot. The drain
           // loop above would start it again, and again: an unbounded string of
           // billable runs that each end the same way. Finishing without the
           // tick is a stop, and the person decides what it means.
@@ -1023,19 +1026,30 @@ export function TaskRunner({
       startedAt: run?.startedAt ?? null,
       lines: previews[task.id]?.lines ?? [],
       error,
+      ask: run?.ask ? { requestId: run.requestId, request: run.ask } : null,
       repo: multi ? (task.repo ?? null) : undefined,
       needsRepo: !task.done && !repoOk(task),
     };
   }
-  // The panel follows the work: what is running, else what broke, else what is next.
+  // The panel follows the work: what asks you something, else what is running, else what broke, else what is next.
   const autoFocusId =
     (
+      doc.tasks.find((x) => views[x.id].ask) ??
       doc.tasks.find((x) => views[x.id].state === 'running') ??
       doc.tasks.find((x) => views[x.id].state === 'failed') ??
       doc.tasks.find((x) => views[x.id].state === 'ready') ??
       doc.tasks[doc.tasks.length - 1]
     )?.id ?? null;
   const focusTask = doc.tasks.find((x) => x.id === (pinId ?? autoFocusId)) ?? doc.tasks.find((x) => x.id === autoFocusId) ?? null;
+
+  /** Tasks paused on a question. A run without a task (a rework) is answered in Runs. */
+  const askingIds = doc.tasks.filter((x) => views[x.id].ask).map((x) => x.id);
+  const reworkAsks = Object.values(runs).some((r) => r.specId === meta.id && !r.taskId && r.ask);
+  const goToQuestion = () => {
+    if (askingIds.length === 0) return useUi.getState().openPanel('runs');
+    setAdding(false);
+    setPinId(askingIds[0]);
+  };
 
   const changeConcurrency = async (n: number) => {
     const clamped = Math.max(1, Math.min(8, n));
@@ -1228,6 +1242,28 @@ export function TaskRunner({
           </div>
         </div>
 
+        {(askingIds.length > 0 || reworkAsks) && (
+          <div
+            role="status"
+            className="flex items-center gap-2 text-[12px] text-ink-50 bg-agent-tint/60 ring-1 ring-agent/25 rounded-lg px-2.5 py-1.5"
+          >
+            <MessageCircleQuestion size={13} className="shrink-0 text-agent-text" />
+            <span className="flex-1">
+              {askingIds.length === 0
+                ? t('Changing a task needs your answer to continue.', 'El cambio de una tarea necesita tu respuesta para seguir.')
+                : askingIds.length === 1
+                  ? t(`${askingIds[0]} is paused: it needs your answer to continue.`, `${askingIds[0]} está en pausa: necesita tu respuesta para seguir.`)
+                  : t(
+                      `${askingIds.join(', ')} are paused: they need your answers to continue.`,
+                      `${askingIds.join(', ')} están en pausa: necesitan tus respuestas para seguir.`
+                    )}
+            </span>
+            <button onClick={goToQuestion} className="text-[12px] font-semibold text-ink-50 hover:underline underline-offset-2">
+              {t('Answer', 'Responder')}
+            </button>
+          </div>
+        )}
+
         {autopilotNote && (failedTasks.size > 0 || autopilotStalled) && !autopilotOn && (
           <div
             role="alert"
@@ -1273,7 +1309,10 @@ export function TaskRunner({
               slotsBusy,
               waveReady: (num: number) =>
                 doc.tasks.some((x) => x.waveNum === num && !x.done && !runningTaskIds.has(x.id) && canRun(x, doc.tasks)),
-              onSelect: setPinId,
+              onSelect: (id: string) => {
+                if (views[id]?.ask) setAdding(false);
+                setPinId(id);
+              },
               onInspect: setInspectId,
               onRun: runTask,
               onStop: stopTask,
@@ -1408,6 +1447,14 @@ function MoreItem({
   );
 }
 
+/** How a run asks: the one channel the app can answer. */
+const WHEN_BLOCKED = `## When you are blocked on a decision
+If you cannot go on without a decision that belongs to the user — the spec, the plan and the code do not settle it, and a wrong guess would have to be undone — ask with the **AskUserQuestion** tool: the run pauses, the user answers, and you continue from there.
+- Offer 2–4 concrete options with what each one implies, the one you recommend first. The user may answer in their own words instead.
+- Never end the run on a question written in your reply: nobody can answer it there.
+- Do not ask what you can find out by reading, nor for permission to do the task. A small call you can make yourself, you make.
+`;
+
 function buildExecutorSystem(
   meta: SpecMeta,
   specRel: string,
@@ -1442,6 +1489,7 @@ function buildExecutorSystem(
   - Change \`- [ ] ${task.id}\` to \`- [x] ${task.id}\`.
 - In your chat reply, briefly list the files you changed and the outcome.
 
+${WHEN_BLOCKED}
 ## Keep the plan alive
 If the implementation **deviated from \`${specRel}/plan.md\`**, or you had to make a non-obvious
 call the plan doesn't cover (a different data shape, an extra file, a rejected approach, a
@@ -1499,7 +1547,7 @@ ${lastError ? `\n## How its last run ended\n> ${lastError.split('\n').slice(0, 1
 ## Hard rules
 - Documents only. No code changes, no commands that change the working tree.
 - Change ${task.id} (and what its change forces), nothing else.
-- If the feedback contradicts the requirements, say so and ask **one** question instead of editing.`;
+- If the feedback contradicts the requirements, ask **one** question with the AskUserQuestion tool before editing.`;
 }
 
 function buildRefineSystem(
@@ -1533,7 +1581,7 @@ function buildRefineSystem(
 ## Hard rules
 - Only refine ${task.id}. Do not start or modify other tasks.
 - Do not invent behaviors that aren't in the spec.
-- If the feedback is ambiguous or contradicts the spec, ask the user **one** clarifying question before editing.
+- If the feedback is ambiguous or contradicts the spec, ask the user **one** clarifying question with the AskUserQuestion tool before editing.
 
 ${taskBrief({ task, specRel, reqLabel, requirementsMd, planMd, tasksMd })}`;
 }

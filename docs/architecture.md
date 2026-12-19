@@ -96,7 +96,8 @@ no DOM, no third-party imports).
 2. Preload forwards on channel `claude:stream`.
 3. Main's handler → `streamClaude` → records a run (`db.ts`), composes steering + system,
    forks to `streamViaCli` / `streamViaApi`.
-4. The backend emits `claude:event` messages (`delta` / `done` / `error`) via the shared
+4. The backend emits `claude:event` messages (`delta` / `done` / `error`, and `question` when an
+   interactive run pauses to ask the user — answered with `claude.answer`) via the shared
    `emit()`, which also mirrors output into SQLite.
 5. Renderer's `claude.onEvent(handler)` (registered once) receives them and updates the
    `chat` / `orchestrator` stores by `requestId`.

@@ -317,7 +317,10 @@ results arrive through `claude.onEvent(handler)`.
   dependency, moving with Home's stage vocabulary on real state changes); *Back to the board* or
   Esc closes it. **Run all** = autopilot is the one filled
   button, *More ▾* holds Run next / Improve tasks / parallel agents; the raw file is the Tasks step. A card shows the **last line of what its run is doing** and one
-  action (Start task / **Stop** / **Retry**); the side panel (`TaskFocus`) follows the running
+  action (Start task / **Stop** / **Retry** / **Answer**). **A task can ask**: its run pauses on
+  Claude's AskUserQuestion (`payload.interactive` → `question` event → `ActiveRun.ask` →
+  `claude.answer`) and `RunQuestionForm` takes an option or free text in the side panel, the
+  inspector or the Runs tab, on both backends. The side panel (`TaskFocus`) follows the running
   task and reads it in full, with Refine and the inspector. **Ship** (`ShipView`) is the
   last step and the automatic payoff: the spec auto-advances to `done` when the last task
   completes, `CompletionSummary` auto-generates into `summary.md` (an aside), and a **numbered
@@ -557,8 +560,8 @@ is the ticket rule again — the exact body + inline comments are shown first, a
 `github:pr-review` only ever sends a `COMMENT`. See `docs/subsystems.md` → Code review.
 
 ### Terminals — interactive PTY sessions (`electron/terminal.ts` + `TerminalView`/`TerminalsView`)
-Where `claude:stream` is one-shot and fire-and-forget (`-p`, no stdin), terminals are a **fully
-bidirectional** channel — the only way to *answer* Claude. A `TerminalManager` owns `node-pty`
+Where a `claude:stream` run takes one prompt (and, when `interactive`, answers to what it asks),
+terminals are a **fully bidirectional** channel. A `TerminalManager` owns `node-pty`
 processes keyed by `termId`; `createTerminal` in `main.ts` resolves the spawn policy
 (`profile: 'shell'` = login shell; `profile: 'claude'` = the real `claude` CLI via `detectCli()`),
 always with `expandedPath()` + workspace cwd. This gives **AskUserQuestion answers, permission

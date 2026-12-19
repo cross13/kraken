@@ -280,7 +280,9 @@ attribution strip.
 `workspaceRoot`, `repoId` and `addDirs` are set (via `runTarget`) only when that is one repository
 of several.
 
-`stream(payload)` (fire-and-forget `send` on `claude:stream`), `cancel(requestId)`, and
+`stream(payload)` (fire-and-forget `send` on `claude:stream`), `cancel(requestId)`,
+`answer(requestId, askId, answers)` (`claude:answer` → `boolean`: answers the question an
+`interactive` run is paused on; `false` when it no longer waits for it), and
 `onEvent(handler)` (subscribes to `claude:event`). The `payload` carries messages, system,
 model, cwd, plus routing/audit metadata (`agent`, `skill`, `routeReason`, `kind`, `taskId`,
 `wave`, `dependsOn`, …). See [`backends.md`](./backends.md).
@@ -291,7 +293,8 @@ Interactive PTY terminals (node-pty). `create(opts)` (`invoke` on `terminal:crea
 data)` and `resize(termId, cols, rows)` are fire-and-forget `send`s; `kill(termId)` stops it;
 `onData(handler)` / `onExit(handler)` subscribe to `terminal:data` / `terminal:exit`. The
 `termId` (the editor tab id) correlates every message — same role as `requestId` for `claude`.
-This is the only bidirectional input path to a Claude process; `claude:stream` stays one-shot.
+This is the only free-form input path to a Claude process; a `claude:stream` run only ever takes
+the answer to a question it asked (`claude.answer`).
 See [`subsystems.md`](./subsystems.md) → Terminals.
 
 ### `shell`

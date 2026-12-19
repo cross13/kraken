@@ -21,6 +21,7 @@ import {
   FileSearch,
 } from 'lucide-react';
 import { OctoMark } from '../OctoMark';
+import { RunQuestionForm } from '../RunQuestionForm';
 import { cn } from '../../lib/cn';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useUi } from '../../stores/ui';
@@ -272,7 +273,7 @@ function RunCard({ run, onCancel }: { run: ActiveRun; onCancel: () => void }) {
           <span className="text-[10px] font-mono text-faint">{run.taskId}</span>
         )}
         <span className="text-[10px] text-accent ml-auto flex items-center gap-1">
-          <Loader2 size={10} className="animate-spin" />
+          {run.ask ? t('waits for you', 'te espera') : <Loader2 size={10} className="animate-spin" />}
           {elapsed}
         </span>
         <button
@@ -291,6 +292,11 @@ function RunCard({ run, onCancel }: { run: ActiveRun; onCancel: () => void }) {
         {run.agent ?? 'claude'}
         {run.specId ? ` · ${run.specId}` : ''}
       </div>
+      {run.ask && (
+        <div className="mt-2.5">
+          <RunQuestionForm key={run.ask.id} requestId={run.requestId} ask={run.ask} />
+        </div>
+      )}
     </div>
   );
 }

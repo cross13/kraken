@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import gsap from 'gsap';
 import { AlertTriangle, Maximize2, Play, RotateCcw, Square, Wand2, X, Ban } from 'lucide-react';
 import type { ParsedTask } from '../../lib/tasks';
+import type { RunQuestionRequest } from '../../../electron/shared/types';
+import { RunQuestionForm } from '../RunQuestionForm';
 import { cn } from '../../lib/cn';
 import { isMod } from '../../lib/shortcut';
 import { useT } from '../../lib/i18n';
@@ -37,6 +39,8 @@ export interface TaskView {
   lines: PreviewLine[];
   /** the last run's error, when it failed and nothing has succeeded since */
   error: string | null;
+  /** the question its run is paused on: still `running`, but it waits for you */
+  ask?: { requestId: string; request: RunQuestionRequest } | null;
   /** the repository it works in — only in a workspace made of several */
   repo?: string | null;
   /** it names no repository of this workspace, so it cannot start */
@@ -347,8 +351,9 @@ function TaskNode({
             : state === 'done'
               ? t('Completed', 'Completada')
               : '';
-  const status =
-    state === 'running'
+  const status = view?.ask
+    ? t('Asks you', 'Te pregunta')
+    : state === 'running'
       ? view?.startedAt
         ? `${t('Running', 'En curso')} · ${elapsed(now - view.startedAt)}`
         : t('Running', 'En curso')
@@ -388,7 +393,9 @@ function TaskNode({
           ? 'border-good'
           : state === 'failed'
             ? 'border-bad'
-            : 'border-[rgb(var(--actbar-ink)/0.25)]',
+            : view?.ask
+              ? 'border-[rgb(var(--actbar-mark))]'
+              : 'border-[rgb(var(--actbar-ink)/0.25)]',
         state === 'locked' && 'opacity-50',
         selected && 'ring-1 ring-[rgb(var(--actbar-ink-strong))]'
       )}
@@ -462,7 +469,7 @@ function TaskNode({
 
       <div className="flex items-center gap-2 h-6">
         <span aria-hidden className="flex-1 h-[3px] rounded-full overflow-hidden bg-[rgb(var(--actbar-ink)/0.16)]">
-          {state === 'running' && <span className="k-flow-sweep block h-full w-1/3 rounded-full bg-[rgb(var(--actbar-mark))]" />}
+          {state === 'running' && !view?.ask && <span className="k-flow-sweep block h-full w-1/3 rounded-full bg-[rgb(var(--actbar-mark))]" />}
           {state === 'done' && <span className="block h-full bg-good" />}
         </span>
         {state === 'running' ? (
@@ -575,8 +582,9 @@ export function TaskFocus({
     if (el && state === 'running') el.scrollTop = el.scrollHeight;
   }, [lines.length, state, task.id]);
 
-  const status =
-    state === 'running'
+  const status = view?.ask
+    ? t('Waits for your answer', 'Espera tu respuesta')
+    : state === 'running'
       ? view?.startedAt
         ? `${t('Running', 'En curso')} · ${elapsed(now - view.startedAt)}`
         : t('Running', 'En curso')
@@ -592,7 +600,7 @@ export function TaskFocus({
   const quiet = 'flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] bg-elev text-ink-100 hover:bg-line transition disabled:opacity-50';
 
   return (
-    <aside className="h-full min-h-0 flex flex-col gap-3 rounded-xl bg-card ring-1 ring-ink-50/[0.08] p-4">
+    <aside className="h-full min-h-0 overflow-y-auto flex flex-col gap-3 rounded-xl bg-card ring-1 ring-ink-50/[0.08] p-4">
       <div className="flex items-center gap-2 min-w-0">
         <span aria-hidden className={cn('w-2.5 h-2.5 rounded-[2px] shrink-0', state === 'running' ? 'bg-agent' : state === 'done' ? 'bg-good' : state === 'failed' ? 'bg-bad' : 'bg-ink-600')} />
         <span className="font-mono text-[12.5px] font-semibold text-ink-50">{task.id}</span>
@@ -621,6 +629,14 @@ export function TaskFocus({
             : `${task.waveLabel} · ${t('depends on no task', 'no depende de ninguna tarea')}`}
         </div>
       </div>
+
+      {view?.ask && (
+        <RunQuestionForm
+          key={view.ask.request.id}
+          requestId={view.ask.requestId}
+          ask={view.ask.request}
+        />
+      )}
 
       {view?.needsRepo && repoChoices.length > 0 && state !== 'running' && (
         <div className="rounded-lg bg-agent-tint/60 ring-1 ring-agent/25 p-2.5 space-y-2">
@@ -805,7 +821,7 @@ export function TaskFocus({
               </div>
             ))
           )}
-          {state === 'running' && <span aria-hidden className="block w-[7px] h-[13px] rounded-[1px] bg-agent animate-pulse-dot" />}
+          {state === 'running' && !view?.ask && <span aria-hidden className="block w-[7px] h-[13px] rounded-[1px] bg-agent animate-pulse-dot" />}
         </div>
       </div>
     </aside>

@@ -32,6 +32,7 @@ import {
 import { routeAgent } from '../../lib/agentRouter';
 import { scopeLabel } from '../../lib/verifyLibrary';
 import { cn } from '../../lib/cn';
+import { RunQuestionForm } from '../RunQuestionForm';
 import { useT, type Translate } from '../../lib/i18n';
 import type { ParsedTask } from '../../lib/tasks';
 import type { SpecMeta, RunRow, RunFileRow } from '../../../electron/shared/types';
@@ -80,6 +81,7 @@ export function TaskInspector({
   );
   const runs = useOrchestrator((s) => s.runs);
   const log = useOrchestrator((s) => s.log);
+  const asking = Object.values(runs).find((r) => r.specId === meta.id && r.taskId === task.id && r.ask);
   const root = useWorkspace((s) => s.root);
   const agents = useWorkspace((s) => s.agents);
   const skills = useWorkspace((s) => s.skills);
@@ -257,6 +259,11 @@ export function TaskInspector({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
+          {asking?.ask && (
+            <div className="mb-5 max-w-[78ch]">
+              <RunQuestionForm key={asking.ask.id} requestId={asking.requestId} ask={asking.ask} />
+            </div>
+          )}
           {warnings.length > 0 && (
             <div className="mb-5 space-y-1.5">
               {warnings.map((w, i) => (

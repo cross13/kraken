@@ -66,6 +66,13 @@ import {
   ghCreateReview,
 } from './github.js';
 import { TerminalManager } from './terminal.js';
+import {
+  ASK_TOOL,
+  ASK_TOOL_SPEC,
+  parseQuestions,
+  questionsMarkdown,
+  QuestionQueue,
+} from './runQuestions.js';
 import { buildContextInventory } from './contextInventory.js';
 import {
   initDb,
@@ -132,6 +139,8 @@ import type {
   ModelInfo,
   SeedReport,
   StreamChannel,
+  ClaudeStreamEvent,
+  RunAnswers,
   TerminalCreateOpts,
   TerminalProfile,
   SpecReviewStamp,
@@ -1339,6 +1348,11 @@ function registerIpc() {
 
   ipcMain.on('claude:stream', (e, payload) => streamClaude(e.sender, payload));
   ipcMain.handle('claude:cancel', (_e, requestId: string) => cancelClaude(requestId));
+  ipcMain.handle(
+    'claude:answer',
+    (_e, requestId: string, askId: string, answers: RunAnswers) =>
+      activeStreams.get(requestId)?.questions?.answer(askId, answers) ?? false
+  );
 
   // ---- Travel Display (the wide second window) ----
   ipcMain.handle('window:toggle-wide', () => toggleWideWindow());
@@ -3445,6 +3459,8 @@ function createTerminal(
 interface ActiveStream {
   abort?: AbortController;
   kill?: () => void;
+  /** what the run asked the user, when it may ask */
+  questions?: QuestionQueue;
 }
 
 const activeStreams = new Map<string, ActiveStream>();
@@ -3639,6 +3655,23 @@ async function streamClaude(sender: Electron.WebContents, payload: ClaudePayload
   return streamViaApi(sender, payload);
 }
 
+/** Put an event on `claude:event`, for the main window and the Travel Display. */
+function sendRunEvent(sender: Electron.WebContents, event: ClaudeStreamEvent) {
+  // A closed window must not take the run log down with it: `send` on a
+  // destroyed sender throws, which used to skip the DB mirror and finishRun
+  // and leave the run 'running' forever.
+  if (!sender.isDestroyed()) sender.send('claude:event', event);
+  // Mirror the live stream to the Travel Display so its run detail can show what
+  // each agent is doing in real time (the wide window is a separate renderer).
+  if (wideWindow && !wideWindow.isDestroyed() && wideWindow.webContents !== sender) {
+    wideWindow.webContents.send('claude:event', event);
+  }
+}
+
+/** The queue behind one interactive run: what waits on the user is an event like any other. */
+const questionQueue = (sender: Electron.WebContents, requestId: string) =>
+  new QuestionQueue((ask) => sendRunEvent(sender, { requestId, type: 'question', ask }));
+
 function emit(
   sender: Electron.WebContents,
   requestId: string,
@@ -3648,16 +3681,7 @@ function emit(
   workspacePath?: string | null,
   channel: StreamChannel = 'text'
 ) {
-  const event = { requestId, type, text, error, channel };
-  // A closed window must not take the run log down with it: `send` on a
-  // destroyed sender throws, which used to skip the DB mirror and finishRun
-  // below and leave the run 'running' forever.
-  if (!sender.isDestroyed()) sender.send('claude:event', event);
-  // Mirror the live stream to the Travel Display so its run detail can show what
-  // each agent is doing in real time (the wide window is a separate renderer).
-  if (wideWindow && !wideWindow.isDestroyed() && wideWindow.webContents !== sender) {
-    wideWindow.webContents.send('claude:event', event);
-  }
+  sendRunEvent(sender, { requestId, type, text, error, channel });
   if (type === 'delta' && text) {
     try {
       // Keep the persisted run log readable: set thinking/tool/result blocks off
@@ -3753,12 +3777,22 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
       ? `${payload.system}\n\n---\n\n${history}`
       : history;
 
-  const allowedTools = payload.readOnly ? READ_ONLY_TOOLS : getEffectiveTools();
+  // An interactive run keeps stdin open and speaks the CLI's control protocol:
+  // the prompt goes in as a message, AskUserQuestion comes out as a permission
+  // request, and the answer goes back the same way — the process waits, with
+  // everything it has read, instead of ending on a question nobody can answer.
+  const interactive = !!payload.interactive;
+  // AskUserQuestion is never pre-approved: approving it is how it is answered.
+  const allowedTools = (payload.readOnly ? READ_ONLY_TOOLS : getEffectiveTools()).filter(
+    (name) => name !== ASK_TOOL
+  );
   // acceptEdits would auto-approve a Write that --allowedTools never listed.
   const permissionMode = payload.readOnly ? 'default' : store.get('permissionMode') ?? 'acceptEdits';
   const args = [
     '-p',
-    prompt,
+    ...(interactive
+      ? ['--input-format', 'stream-json', '--permission-prompt-tool', 'stdio']
+      : [prompt]),
     '--output-format',
     'stream-json',
     '--verbose',
@@ -3772,7 +3806,11 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
   // the prompt of every run — about 30k tokens before the first word of ours,
   // against about 10k like this. Skills are safe to drop because Octo injects
   // the ones a run needs as text; MCP is the one a user may want back.
-  args.push('--tools', allowedTools.join(','), '--disable-slash-commands');
+  args.push(
+    '--tools',
+    (interactive ? [...allowedTools, ASK_TOOL] : allowedTools).join(','),
+    '--disable-slash-commands'
+  );
   if (!(store.get('runMcp') ?? false)) args.push('--strict-mcp-config');
   if (payload.readOnly) args.push('--disallowedTools', WRITE_TOOLS.join(','));
   if (payload.model) {
@@ -3802,12 +3840,48 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     return;
   }
 
-  activeStreams.set(payload.requestId, { kill: () => child.kill('SIGTERM') });
+  const questions = interactive ? questionQueue(sender, payload.requestId) : undefined;
+  activeStreams.set(payload.requestId, { kill: () => child.kill('SIGTERM'), questions });
+
+  const sendLine = (msg: unknown) => {
+    if (child.stdin.writable) child.stdin.write(JSON.stringify(msg) + '\n');
+  };
+  if (interactive) {
+    // A CLI that died mid-write is reported by its exit, not by a broken pipe.
+    child.stdin.on('error', () => {});
+    sendLine({ type: 'user', message: { role: 'user', content: prompt } });
+  }
+  /** Returns true when the line was the control protocol's, not the run's output. */
+  const handleControl = (evt: ClaudeCliEvent): boolean => {
+    if (evt.type === 'control_cancel_request' && evt.request_id) {
+      questions?.withdraw(evt.request_id);
+      return true;
+    }
+    if (evt.type !== 'control_request') return false;
+    const id = evt.request_id;
+    const req = evt.request;
+    if (!id || req?.subtype !== 'can_use_tool') return true;
+    const respond = (response: unknown) =>
+      sendLine({ type: 'control_response', response: { subtype: 'success', request_id: id, response } });
+    const asked = req.tool_name === ASK_TOOL ? parseQuestions(req.input) : [];
+    if (asked.length && questions) {
+      questions.add({ id, questions: asked }, (answers) =>
+        respond({ behavior: 'allow', updatedInput: { ...req.input, answers } })
+      );
+    } else {
+      // What `-p` does by itself with no one to ask: anything not pre-approved is refused.
+      respond({
+        behavior: 'deny',
+        message: `${req.tool_name ?? 'This tool'} is not allowed in this run. Continue without it.`,
+      });
+    }
+    return true;
+  };
 
   // Record the exact invocation for audit. The prompt is already stored in its
   // own column, so redact the `-p <prompt>` value to avoid duplicating it here.
   try {
-    const redactedArgs = args.map((a, i) => (args[i - 1] === '-p' ? '<prompt>' : a));
+    const redactedArgs = args.map((a, i) => (!interactive && args[i - 1] === '-p' ? '<prompt>' : a));
     updateRunCommand(payload.requestId, {
       command: JSON.stringify([detect.binary, ...redactedArgs]),
       tools: allowedTools,
@@ -3855,10 +3929,13 @@ function streamViaCli(sender: Electron.WebContents, payload: ClaudePayload) {
     } catch {
       return; // ignore non-JSON lines
     }
+    if (handleControl(evt)) return;
     if (evt.session_id) sessionId = evt.session_id;
     const end = forwardCliEvent(sender, payload.requestId, evt, runRoot(payload));
     if (!end) return;
     finish(end.type, end.error);
+    // Nothing more to say to it: closing stdin is what lets an interactive CLI exit.
+    if (interactive) child.stdin.end();
     // The answer is in; a CLI that lingers past its own result has nothing left to say.
     setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
@@ -3962,6 +4039,9 @@ interface ClaudeCliEvent {
   };
   delta?: { type?: string; text?: string; thinking?: string };
   error?: string | { message?: string };
+  /** on `control_request` / `control_cancel_request` (interactive runs) */
+  request_id?: string;
+  request?: { subtype?: string; tool_name?: string; input?: Record<string, unknown> };
 }
 
 function summarizeToolUse(
@@ -3969,6 +4049,7 @@ function summarizeToolUse(
   input: Record<string, unknown> | undefined
 ): string {
   if (!name) return '🔧 (tool)';
+  if (name === ASK_TOOL) return questionsMarkdown(parseQuestions(input));
   const file = (input?.file_path ?? input?.path ?? input?.notebook_path) as
     | string
     | undefined;
@@ -4151,6 +4232,39 @@ function forwardCliEvent(
   }
 }
 
+/** Put one tool call's questions to the user and wait — or until the run is stopped. */
+function askOverApi(
+  sender: Electron.WebContents,
+  payload: ClaudePayload,
+  questions: QuestionQueue,
+  call: Anthropic.ToolUseBlock,
+  signal: AbortSignal
+): Promise<Anthropic.ToolResultBlockParam> {
+  const asked = parseQuestions(call.input);
+  if (asked.length === 0) {
+    return Promise.resolve({
+      type: 'tool_result',
+      tool_use_id: call.id,
+      content: 'The question could not be read. Ask it again with at least one question.',
+      is_error: true,
+    });
+  }
+  emit(sender, payload.requestId, 'delta', questionsMarkdown(asked), undefined, runRoot(payload), 'tool');
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(new Error('Request was aborted.'));
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    questions.add({ id: call.id, questions: asked }, (answers) => {
+      signal.removeEventListener('abort', stop);
+      const content = `The user answered: ${asked
+        .map((a) => `"${a.question}"="${answers[a.question] ?? ''}"`)
+        .join(', ')}`;
+      emit(sender, payload.requestId, 'delta', content, undefined, runRoot(payload), 'tool_result');
+      resolve({ type: 'tool_result', tool_use_id: call.id, content });
+    });
+  });
+}
+
 async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload) {
   const apiKey = getApiKey();
   if (!apiKey) {
@@ -4167,7 +4281,8 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
   }
 
   const controller = new AbortController();
-  activeStreams.set(payload.requestId, { abort: controller });
+  const questions = payload.interactive ? questionQueue(sender, payload.requestId) : undefined;
+  activeStreams.set(payload.requestId, { abort: controller, questions });
 
   const client = new Anthropic({ apiKey });
   // A bare alias (`haiku`) is something only the CLI resolves; this backend
@@ -4190,63 +4305,83 @@ async function streamViaApi(sender: Electron.WebContents, payload: ClaudePayload
   }
 
   try {
-    const stream = await client.messages.stream(
-      {
-        model,
-        max_tokens: payload.maxTokens ?? 4096,
-        system: payload.system,
-        messages: payload.messages,
-      },
-      { signal: controller.signal }
-    );
+    const messages: Anthropic.MessageParam[] = [...payload.messages];
+    // One request per run — unless the run asks the user something: the answer
+    // goes back as that tool's result and the same conversation continues.
+    const spent = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
+    for (;;) {
+      const stream = client.messages.stream(
+        {
+          model,
+          max_tokens: payload.maxTokens ?? 4096,
+          system: payload.system,
+          messages,
+          ...(questions ? { tools: [ASK_TOOL_SPEC] } : {}),
+        },
+        { signal: controller.signal }
+      );
 
-    for await (const event of stream) {
-      if (event.type === 'message_start' && event.message?.model) {
-        try {
-          updateRunResolvedModel(payload.requestId, event.message.model);
-          const u = event.message.usage as CliUsage | undefined;
-          const input =
-            (u?.input_tokens ?? 0) +
-            (u?.cache_read_input_tokens ?? 0) +
-            (u?.cache_creation_input_tokens ?? 0);
-          // One request per run on this backend, so its prompt is the context.
-          updateRunUsage(payload.requestId, {
-            inputTokens: u?.input_tokens,
-            cacheReadTokens: u?.cache_read_input_tokens,
-            cacheWriteTokens: u?.cache_creation_input_tokens,
-            contextTokens: input || undefined,
-            numTurns: 1,
-          });
-        } catch {
-          // best-effort
+      for await (const event of stream) {
+        if (event.type === 'message_start' && event.message?.model) {
+          try {
+            updateRunResolvedModel(payload.requestId, event.message.model);
+            const u = event.message.usage as CliUsage | undefined;
+            const input =
+              (u?.input_tokens ?? 0) +
+              (u?.cache_read_input_tokens ?? 0) +
+              (u?.cache_creation_input_tokens ?? 0);
+            spent.input += u?.input_tokens ?? 0;
+            spent.cacheRead += u?.cache_read_input_tokens ?? 0;
+            spent.cacheWrite += u?.cache_creation_input_tokens ?? 0;
+            spent.turns += 1;
+            // The prompt of a request is the context in use at that moment.
+            updateRunUsage(payload.requestId, {
+              inputTokens: spent.input,
+              cacheReadTokens: spent.cacheRead,
+              cacheWriteTokens: spent.cacheWrite,
+              contextTokens: input || undefined,
+              numTurns: spent.turns,
+            });
+          } catch {
+            // best-effort
+          }
+        }
+        if (event.type === 'message_delta') {
+          try {
+            const out = (event.usage as CliUsage | undefined)?.output_tokens;
+            if (out) updateRunUsage(payload.requestId, { outputTokens: spent.output + out });
+          } catch {
+            // best-effort
+          }
+        }
+        if (event.type === 'content_block_delta') {
+          // The SDK delta union varies by version; read channel-relevant fields loosely
+          // so extended-thinking deltas surface too without a type-version dependency.
+          const delta = event.delta as { type?: string; text?: string; thinking?: string };
+          if (delta.type === 'text_delta' && delta.text) {
+            emit(sender, payload.requestId, 'delta', delta.text, undefined, runRoot(payload), 'text');
+          } else if (delta.type === 'thinking_delta' && delta.thinking) {
+            emit(
+              sender,
+              payload.requestId,
+              'delta',
+              delta.thinking,
+              undefined,
+              runRoot(payload),
+              'thinking'
+            );
+          }
         }
       }
-      if (event.type === 'message_delta') {
-        try {
-          const out = (event.usage as CliUsage | undefined)?.output_tokens;
-          if (out) updateRunUsage(payload.requestId, { outputTokens: out });
-        } catch {
-          // best-effort
-        }
-      }
-      if (event.type === 'content_block_delta') {
-        // The SDK delta union varies by version; read channel-relevant fields loosely
-        // so extended-thinking deltas surface too without a type-version dependency.
-        const delta = event.delta as { type?: string; text?: string; thinking?: string };
-        if (delta.type === 'text_delta' && delta.text) {
-          emit(sender, payload.requestId, 'delta', delta.text, undefined, runRoot(payload), 'text');
-        } else if (delta.type === 'thinking_delta' && delta.thinking) {
-          emit(
-            sender,
-            payload.requestId,
-            'delta',
-            delta.thinking,
-            undefined,
-            runRoot(payload),
-            'thinking'
-          );
-        }
-      }
+      if (!questions) break;
+      const reply = await stream.finalMessage();
+      spent.output += reply.usage.output_tokens;
+      const calls = reply.content.filter((c): c is Anthropic.ToolUseBlock => c.type === 'tool_use');
+      if (reply.stop_reason !== 'tool_use' || calls.length === 0) break;
+      const results = await Promise.all(
+        calls.map((call) => askOverApi(sender, payload, questions, call, controller.signal))
+      );
+      messages.push({ role: 'assistant', content: reply.content }, { role: 'user', content: results });
     }
     emit(sender, payload.requestId, 'done', undefined, undefined, runRoot(payload));
   } catch (err) {

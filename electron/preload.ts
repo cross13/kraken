@@ -22,7 +22,9 @@ import type {
   DataResetOptions,
   DataResetReport,
   DataUsage,
+  ClaudeStreamEvent,
   ClaudeStreamPayload,
+  RunAnswers,
   DirEntry,
   RepoCandidate,
   WorkspaceRepo,
@@ -62,13 +64,7 @@ import type {
 } from './shared/types';
 import type { ContextInventory, RunUsageRow } from './shared/context';
 
-type StreamHandler = (event: {
-  requestId: string;
-  type: 'delta' | 'done' | 'error';
-  text?: string;
-  error?: string;
-  channel?: 'text' | 'thinking' | 'tool' | 'tool_result';
-}) => void;
+type StreamHandler = (event: ClaudeStreamEvent) => void;
 
 const api = {
   workspace: {
@@ -653,6 +649,9 @@ const api = {
     stream: (payload: ClaudeStreamPayload) => ipcRenderer.send('claude:stream', payload),
     cancel: (requestId: string) =>
       ipcRenderer.invoke('claude:cancel', requestId) as Promise<void>,
+    /** Answer the question a run is paused on. False when it no longer waits for it. */
+    answer: (requestId: string, askId: string, answers: RunAnswers) =>
+      ipcRenderer.invoke('claude:answer', requestId, askId, answers) as Promise<boolean>,
     onEvent: (handler: StreamHandler) => {
       const listener = (_: unknown, ev: Parameters<StreamHandler>[0]) => handler(ev);
       ipcRenderer.on('claude:event', listener);

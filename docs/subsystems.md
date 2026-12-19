@@ -509,6 +509,11 @@ three documents cost ≈14k tokens per task on a real spec (56.7k characters →
   on the `FinishedRun`; a failed task card shows it with **Retry**, autopilot names the task that
   stopped it, and each running card has its own **Stop** (which settles that slot so the rest of
   the wave keeps going — `claude:cancel` does not reliably emit a terminal event).
+- **A task can ask, and waits for the answer.** Runs started by `TaskRunner` are `interactive`
+  ([`backends.md`](./backends.md) → Questions) and their prompts (`WHEN_BLOCKED`) tell Claude to use
+  AskUserQuestion when a decision is the user's. `App.tsx` keeps the question on `ActiveRun.ask`, so
+  every place that draws the run can answer it. A paused task keeps its parallel slot, the rest of
+  the wave goes on, and autopilot waits for it like for any running task.
 - The title bar and the activity bar's Runs button show a live running count; the panel's Runs tab
   shows live agents with elapsed time + per-run / stop-all cancel and the activity log.
 
@@ -583,7 +588,7 @@ files are listed by name only in the prompt.
 
 ## Terminals — interactive PTY sessions
 
-Unlike `claude:stream` (one-shot `-p`, fire-and-forget, no stdin), terminals are a **fully
+Unlike `claude:stream` (one prompt, and at most answers to the questions it asks), terminals are a **fully
 bidirectional** channel. This is what lets the user answer Claude's `AskUserQuestion`, respond to
 permission prompts, and run real CLI slash commands — exactly as in a normal terminal.
 

@@ -167,6 +167,7 @@ function mascotState(c: { status: RunStatus; run: ActiveRun }): MascotState {
   if (c.status === 'error') return 'fail';
   if (c.status === 'done') return 'done';
   if (c.status === 'queued' || c.status === 'cancelled') return 'sleep';
+  if (c.run.ask) return 'think'; // paused on a question, answered in the main window
   return THINKING_KINDS.includes(c.run.kind ?? 'chat') ? 'think' : 'work';
 }
 const isLively = (s: MascotState) => s === 'work' || s === 'think';

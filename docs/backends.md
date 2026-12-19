@@ -26,13 +26,34 @@ All runs go through `streamClaude` in `electron/main.ts`. It:
 Active child processes are tracked in **`activeStreams`** (keyed by `requestId`) for cancellation
 (`claude:cancel`).
 
-> **Not a backend: interactive terminals.** `streamClaude` (both backends) is **one-shot and
-> fire-and-forget** — a prompt goes in via `-p`/`messages`, output streams back, and there is no
-> stdin to answer a follow-up. When the user needs to *answer* Claude (AskUserQuestion, permission
-> prompts) or run CLI slash commands, that runs through the separate **Terminals** subsystem
-> (`electron/terminal.ts`, a node-pty PTY running the real `claude` CLI) — a fully bidirectional
-> channel. See [`subsystems.md`](./subsystems.md) → Terminals. Keep the two paths distinct: the
-> backends stay one-shot; interactivity lives in terminals.
+> **Not a backend: interactive terminals.** A `streamClaude` run takes one prompt and works to its
+> end; the one thing it can be told on the way is the answer to a question it asked (below, only
+> for `interactive` runs). Permission prompts, follow-up turns and CLI slash commands belong to the
+> separate **Terminals** subsystem (`electron/terminal.ts`, a node-pty PTY running the real
+> `claude` CLI). See [`subsystems.md`](./subsystems.md) → Terminals.
+
+## Questions: `interactive` runs
+
+`ClaudeStreamPayload.interactive` lets a run **stop and ask the user** instead of ending on a
+question nobody can answer. Set it only for a run whose screen shows the question — today every run
+`TaskRunner` starts (task, refine, rework); one nobody can answer would wait forever. There is no
+timeout: the run stays paused, with everything it has read, until it is answered or stopped.
+
+- **Queue** — `electron/runQuestions.ts` (`QuestionQueue`), one per run, kept on its `activeStreams`
+  entry. It shows one question set at a time: Claude can ask twice in one message, and the CLI
+  sends both requests at once.
+- **CLI** — spawned with `--input-format stream-json --permission-prompt-tool stdio` and
+  `AskUserQuestion` added to `--tools` (never to `--allowedTools`: approving it *is* answering it).
+  The prompt goes in through stdin. The question arrives as a `control_request` /
+  `can_use_tool` line and is answered with a `control_response` whose `updatedInput` carries
+  `answers`. Any other tool that asks for permission is denied, which is what plain `-p` does.
+  Stdin is closed on the `result` event, or the CLI would never exit.
+- **API** — the same tool is declared on the request (`ASK_TOOL_SPEC`); a `tool_use` stop waits on
+  the same queue and the conversation continues with the `tool_result`. Usage adds up over the
+  requests.
+- **Renderer** — a `question` event carries `ask` (`RunQuestionRequest`), and `ask: null` once the
+  run moves on. `claude.answer(requestId, askId, answers)` resolves `false` when that question is
+  no longer the one waiting.
 
 ## `streamViaCli`
 
@@ -104,9 +125,10 @@ Renderer side is fire-and-forget + subscription:
 ```ts
 window.octo.claude.stream(payload)            // ipcRenderer.send('claude:stream', …)
 const off = window.octo.claude.onEvent(ev => { // subscribes to 'claude:event'
-  // ev = { requestId, type: 'delta'|'done'|'error', text?, error?, channel? }
+  // ev = { requestId, type: 'delta'|'done'|'error'|'question', text?, error?, channel?, ask? }
 })
 window.octo.claude.cancel(requestId)          // stops the tracked child / stream
+window.octo.claude.answer(requestId, askId, answers) // unpauses an interactive run
 ```
 
 The renderer correlates events back to the originating run by **`requestId`** and updates the

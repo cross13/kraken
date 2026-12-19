@@ -148,6 +148,42 @@ export interface ClaudeStreamPayload {
   conversation?: string;
   /** read-only run (a code review): Read/Glob/Grep only, no edit auto-accept */
   readOnly?: boolean;
+  /**
+   * The run may stop and ask the user (`question` events, answered with
+   * `claude:answer`). Only for runs whose screen can show the question — one
+   * nobody can answer would wait forever.
+   */
+  interactive?: boolean;
+}
+
+/** One question a live run asks, as the CLI's AskUserQuestion tool shapes it. */
+export interface RunQuestion {
+  question: string;
+  /** a short label, e.g. "Auth method" */
+  header: string;
+  options: { label: string; description: string }[];
+  multiSelect: boolean;
+}
+
+/** What a paused run is waiting on: one to four questions, answered together. */
+export interface RunQuestionRequest {
+  id: string;
+  questions: RunQuestion[];
+}
+
+/** Question text → the answer: an option's label, several joined by ", ", or free text. */
+export type RunAnswers = Record<string, string>;
+
+/** What `claude:event` carries. */
+export interface ClaudeStreamEvent {
+  requestId: string;
+  /** `question`: the run is paused on `ask`, or — with `ask: null` — no longer is */
+  type: 'delta' | 'done' | 'error' | 'question';
+  text?: string;
+  error?: string;
+  /** for delta events: which content channel this text belongs to (default 'text') */
+  channel?: StreamChannel;
+  ask?: RunQuestionRequest | null;
 }
 
 // ---------- Workspace repositories (electron/workspaceRepos.ts) ----------
@@ -449,15 +485,6 @@ export interface ClaudeRequest {
   model?: string;
   maxTokens?: number;
   requestId: string;
-}
-
-export interface ClaudeStreamEvent {
-  requestId: string;
-  type: 'delta' | 'done' | 'error';
-  text?: string;
-  error?: string;
-  /** for delta events: which content channel this text belongs to (default 'text') */
-  channel?: StreamChannel;
 }
 
 export interface DirEntry {
@@ -949,6 +976,8 @@ export interface ActiveRun {
   skillScope?: 'workspace' | 'global' | null;
   /** task ids this run's task depends on (for graph edges) */
   dependsOn?: string[];
+  /** the question this run is paused on; it is still `running`, and waits for the user */
+  ask?: RunQuestionRequest | null;
 }
 
 /** A finished run kept in the orchestrator's recent-activity log. */

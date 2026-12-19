@@ -158,6 +158,18 @@ export default function App() {
     };
   }, []);
 
+  // A run that stops to ask the user something: kept on the run itself, so every
+  // place that shows the run shows the question — whatever screen is mounted.
+  useEffect(() => {
+    const off = window.octo.claude.onEvent((ev) => {
+      if (ev.type === 'question')
+        useOrchestrator.getState().updateRun(ev.requestId, { ask: ev.ask ?? null });
+    });
+    return () => {
+      off();
+    };
+  }, []);
+
   // Register every hook agent run in the orchestrator store so it shows up in
   // the panel's Runs tab and can be cancelled there. Hook runs are fired from the main
   // process, so this global listener is the only place they get registered on

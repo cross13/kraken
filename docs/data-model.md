@@ -277,7 +277,10 @@ the agent graph would treat the stale row as live and spin a finished task forev
   store. `FinishedRun.error?: string` carries the failure's own message when `status` is
   `'error'` — it is what a failed task card and the failed-draft strip show. In memory only (the
   store's `log`); the durable copy of an error is the `runs` / `errors` tables. See
-  [`renderer.md`](./renderer.md).
+  [`renderer.md`](./renderer.md). `ActiveRun.ask` is the question a run is paused on (its status
+  stays `running`); in memory only, like the rest — the transcript keeps question and answer.
+- `RunQuestion`, `RunQuestionRequest` (`{id, questions[]}`), `RunAnswers` (question text → answer) —
+  what an `interactive` run asks and what goes back. See [`backends.md`](./backends.md).
 - `HookConfig`, `HookTrigger`, `HookFireContext`, `HookFireEvent`, `HookRunRow` — hooks.
 - `SteeringFile` (incl. `editable`), `SteeringInclusion`, `SteeringWriteInput` — steering. Pinned
   doc names are persisted per workspace in `electron-store` under `steeringPins`

@@ -763,7 +763,8 @@ then appears in four places, all with words beside the motion and all still unde
   what waits on you), a dot orbiting its icon (`.k-work-orbit`) and the step's name under
   its label; **Runs** gets the rail and orbit while anything runs. When nothing runs on the open
   spec but something on it waits on you, the Spec button carries a still orange dot — `SpecFlow`
-  publishes that as `ui.specWaiting` (*approve Requirements*, *N open questions*, *approve the
+  publishes that (a task paused on a question, read off `ActiveRun.ask`, comes first and stops the
+  motion it would otherwise show) as `ui.specWaiting` (*approve Requirements*, *N open questions*, *approve the
   Plan*, *approve the Tasks*) and clears it on unmount.
 - **Step row** — a step with a live run shows three bouncing dots in place of its number and a
   sweep under it (`.k-work-under`); the step that waits on you, a still orange dot.
@@ -959,6 +960,12 @@ tokens (`--actbar*`) like Home's stage, take the same props, and scroll inside t
   **Refine** (the feedback form lives here) and **Open the task** (`TaskInspector`). It follows the
   work (running → failed → next ready); clicking a card pins it, *Follow the running task* lets go.
   Double-clicking a card opens the inspector directly.
+- **A task that asks is answered where it is.** `RunQuestionForm` shows the question its run is
+  paused on — Claude's options (several when the question allows it) and a free-text box — in the
+  side panel, the inspector and the Runs tab. The card leads *Running* with an orange border, the
+  question and **Answer**; nothing on it moves, because it waits on you. A strip under the header
+  names every paused task, and the panel goes to one before anything else. Half-written answers are
+  kept per question, so looking at another task loses nothing.
 - **The lines are read off the stream**, not stored: `TaskRunner` keeps the last 40 `tool` / `text`
   deltas per task (prose is rebuilt line by line from token fragments, flushed every 120 ms), so
   they are empty after a remount until the next line arrives. The transcript of record is the

@@ -47,6 +47,8 @@ export const STEP_LABEL: Record<ActivityStep, string> = {
 export interface SpecActivity {
   /** live runs of this spec */
   count: number;
+  /** how many of those are paused on a question — they wait on you, not the other way round */
+  asking: number;
   /** the step of its newest run, when that run is on a step */
   step: ActivityStep | null;
   /** every step with a run going */
@@ -66,12 +68,13 @@ export function useSpecActivity(specId: string | null | undefined): SpecActivity
     let newest: ActiveRun | null = null;
     let since: number | null = null;
     for (const r of mine) {
+      if (r.ask) continue; // paused on a question: not moving
       const s = stepOfRun(r);
       if (s) steps.add(s);
       if (s && (!newest || (r.startedAt ?? 0) > (newest.startedAt ?? 0))) newest = r;
       if (r.startedAt && (since === null || r.startedAt < since)) since = r.startedAt;
     }
-    return { count: specId === null ? 0 : mine.length, step: newest ? stepOfRun(newest) : null, steps, since };
+    return { count: specId === null ? 0 : mine.length, asking: mine.filter((r) => r.ask).length, step: newest ? stepOfRun(newest) : null, steps, since };
   }, [runs, specId]);
 }
 
@@ -81,7 +84,7 @@ export function useWorkingSpecs(): Map<string, { step: ActivityStep | null; coun
   return useMemo(() => {
     const out = new Map<string, { step: ActivityStep | null; count: number; since: number | null; at: number }>();
     for (const r of Object.values(runs)) {
-      if (!LIVE(r) || !r.specId) continue;
+      if (!LIVE(r) || r.ask || !r.specId) continue;
       const cur = out.get(r.specId) ?? { step: null, count: 0, since: null, at: -1 };
       cur.count += 1;
       const s = stepOfRun(r);
