@@ -56,6 +56,10 @@ import type {
   PullRequestMeta,
   GitHubOpResult,
   TerminalCreateOpts,
+  VoiceSettings,
+  VoiceStatus,
+  VoiceSpeech,
+  VoiceTranscript,
   TerminalCreateResult,
   TerminalDataEvent,
   TerminalExitEvent,
@@ -657,6 +661,27 @@ const api = {
       ipcRenderer.on('claude:event', listener);
       return () => ipcRenderer.removeListener('claude:event', listener);
     },
+  },
+  /**
+   * Voice mode. Speech becomes text in the main process, through the user's
+   * local whisper.cpp CLI; the recording is handed over as WAV bytes and never
+   * leaves the machine.
+   */
+  voice: {
+    status: () => ipcRenderer.invoke('voice:status') as Promise<VoiceStatus>,
+    setSettings: (patch: Partial<VoiceSettings>) =>
+      ipcRenderer.invoke('voice:set-settings', patch) as Promise<VoiceSettings>,
+    /** A file dialog for the model. Null when dismissed. */
+    pickModel: () => ipcRenderer.invoke('voice:pick-model') as Promise<VoiceSettings | null>,
+    /** Ask the OS for the microphone (macOS prompts once). Returns its answer. */
+    micAccess: () => ipcRenderer.invoke('voice:mic-access') as Promise<VoiceStatus['mic']>,
+    /** 16 kHz mono 16-bit WAV in, the words out. */
+    transcribe: (wav: Uint8Array) =>
+      ipcRenderer.invoke('voice:transcribe', wav) as Promise<VoiceTranscript>,
+    /** One reply through the local Jarvis voice: a 24 kHz WAV, or why there is none. */
+    synthesize: (text: string) => ipcRenderer.invoke('voice:synthesize', text) as Promise<VoiceSpeech>,
+    /** Load the Jarvis voice's model ahead of the first reply. False when it is not installed. */
+    warm: () => ipcRenderer.invoke('voice:warm') as Promise<boolean>,
   },
   terminal: {
     create: (opts: TerminalCreateOpts) =>

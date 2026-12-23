@@ -97,7 +97,7 @@ answers one word cost about **30k input tokens and 4.2 s**; with the three flags
 - `--disable-slash-commands` — the CLI's own skills. Safe because Octo injects the skills a run
   needs as text in the prompt (see `renderer.md` → skills).
 - `--strict-mcp-config` — no MCP servers, unless the **`runMcp`** setting is on
-  (Library › Settings › Advanced, *Load my MCP servers in runs*; off by default).
+  (Settings › Advanced, *Load my MCP servers in runs*; off by default).
 
 **`CLAUDE.md` is not injected on this backend.** The CLI reads the workspace's `CLAUDE.md` from the
 run's cwd by itself, so `composeSteeringSystem` skips it when `cliLoadsClaudeMd` is set

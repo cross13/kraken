@@ -1214,3 +1214,58 @@ export interface ModelDiscovery {
   /** ISO timestamp of this discovery run */
   checkedAt: string;
 }
+
+// ---------- Voice mode ----------
+
+/** The language handed to the local transcriber. `auto` lets it detect one per utterance. */
+export type VoiceLanguage = 'auto' | 'en' | 'es';
+export type VoiceSpeechEngine = 'jarvis' | 'system';
+
+/** What the user chose for Voice mode. Persisted in `electron-store` under `voice`. */
+export interface VoiceSettings {
+  /** absolute path to a whisper.cpp `ggml-*.bin` model; null = look in the usual folders */
+  modelPath: string | null;
+  language: VoiceLanguage;
+  /** read Octo's replies aloud */
+  speak: boolean;
+  /**
+   * What speaks: `jarvis` = the local engine (Kokoro, from the Jarvis LVM
+   * package; the voice itself is `localVoice`) when it is installed, the system synthesiser when it is not; `system` =
+   * always the system synthesiser.
+   */
+  speechEngine: VoiceSpeechEngine;
+  /** the system synthesiser's `SpeechSynthesisVoice.name`; null = the first British English voice */
+  voiceName: string | null;
+  /** which voice the local engine speaks with — a `LocalVoice.id` from `shared/voices.ts` */
+  localVoice: string;
+  /**
+   * Conversation: after Octo has spoken, listen again without a key press. The
+   * microphone then opens by itself, so it is off unless the user turns it on.
+   */
+  conversation: boolean;
+  /** how Octo addresses the user now and then ("sir", "boss"); empty = it does not */
+  honorific: string;
+}
+
+/**
+ * Whether Voice mode can hear. Verified against the machine on every read, like
+ * Quick Start's steps: the transcriber is a local CLI Octo does not ship.
+ */
+export interface VoiceStatus {
+  engine: { found: boolean; binary?: string };
+  model: { path: string | null; exists: boolean };
+  /** the OS's answer for the microphone; `unknown` where the platform cannot be asked */
+  mic: 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown';
+  /** the local Jarvis voice: whether every file it needs is in `root` */
+  jarvis: { found: boolean; root: string };
+  settings: VoiceSettings;
+}
+
+/** One reply, synthesised locally: a WAV to play, or why there is none. */
+export type VoiceSpeech =
+  | { ok: true; wav: Uint8Array; ms: number }
+  | { ok: false; error: string };
+
+export type VoiceTranscript =
+  | { ok: true; text: string; ms: number }
+  | { ok: false; error: string };

@@ -93,7 +93,7 @@ inside some ancestor repository is not one.
 **nested** repository its parent would record as an embedded gitlink: the child must be git-ignored
 by, or a submodule of, the repository that contains it. When the workspace folder is itself a
 repository, adding the first one beside it also lists the folder (`path: "."`) so its own code does
-not fall out of the workspace. UI: Library › Settings › Repository (`components/WorkspaceRepos.tsx`
+not fall out of the workspace. UI: Settings › Repository (`components/WorkspaceRepos.tsx`
 — detect, add, role, remove confirmed in place).
 
 **Two data-loss guards** came with this (`electron/git.ts`) and apply to every workspace:
@@ -476,11 +476,12 @@ plan.md that name it, and **line-numbered outlines** of plan.md and requirements
 instruction to `Read` one section or `Grep` an id rather than a document top to bottom. Pasting the
 three documents cost ≈14k tokens per task on a real spec (56.7k characters → 4k with the brief).
 
-- **Stores/UI:** `src/stores/orchestrator.ts` + `views/TaskRunner.tsx` (the scheduler) + `build/TaskBoard.tsx`
-  (the board by state it draws in the Spec flow's Build step; `build/TaskFlow.tsx` is the connected flow behind its *Dependencies* button) + `OrchestratorView` (the Runs tab of the panel under the editor).
+- **Stores/UI:** `src/stores/orchestrator.ts` + `views/TaskRunner.tsx` (the scheduler) + `build/AgentBoard.tsx`
+  (the agent board Build opens on: agents → tasks → written folders, joined by lines) + `build/TaskBoard.tsx`
+  (the board by state, behind its *By state* button; `build/TaskLanes.tsx` is the per-agent time line behind *Lanes*; `build/TaskFlow.tsx` is the connected flow behind its *Dependencies* button) + `OrchestratorView` (the Runs tab of the panel under the editor).
 - Tasks in a wave run as **parallel concurrent Claude subprocesses** (one `requestId` each),
   capped by `maxConcurrency` — one store field, shown in the panel's Runs tab, Build's *More* menu
-  and Library › Settings › Advanced.
+  and Settings › Advanced.
 - The `orchestrator` store is the global run registry; `taskRunningCount()` (task/refine/polish
   only) governs wave scheduling so chat/spec runs don't throttle it.
 - **Per-task agents:** `- [ ] T1 @agent-name: …` (parsed in `tasks.ts`; precedence in
@@ -718,3 +719,185 @@ layout on the primary screen — handy when travelling with a second display.
 - **IPC:** `window:toggle-wide` / `window:is-wide-open` / `window:wide-state` / `window:focus-main`
   and `fleet:push` / `fleet:request` / `fleet:sync`.
   See [`ipc-contract.md`](./ipc-contract.md) → `win` / `fleet`.
+
+## Voice mode — commands by voice (`electron/voice.ts` + `electron/voiceSpeech.ts` + `src/stores/voice.ts` + `views/VoiceMode.tsx`)
+
+A full-window mode (⌘⇧V, **Voice** in the title bar, ⌘K) in which the user says what Octo should
+do. It is **a second way in, never a second implementation**: every command ends in a function a
+button already called (`makePlan`, `startFix`, `requestAutopilot`, `claude.cancel`, the `ui`
+store's navigation).
+
+```
+hold Space → voiceCapture (16 kHz mono WAV) → voice:transcribe (whisper.cpp, local)
+           → parseVoiceCommand (deterministic) → reads/navigates: done at once
+                                               → starts a run: shown, held for a yes
+                                               → "next ticket": tickets:list-open → a numbered list
+                                               → no command: one read-only Claude run answers,
+                                                 and may propose a command (parsed + held again)
+           → runVoiceIntent → reply shown + spoken (speechSynthesis, en-GB)
+```
+
+**Hearing is local, and Octo ships none of it.** The CSP allows no remote origin and audio is not
+something to send to one. `detectVoiceEngine` looks for the whisper.cpp CLI (`whisper-cli`, then
+`whisper-cpp`) on `expandedPath()`, the way `claude` and `gh` are found; `findVoiceModel` takes the
+configured path or the first `ggml-*.bin` in `~/.octo/voice`, `~/.cache/whisper`,
+`~/.cache/whisper.cpp` and Homebrew's share folders. `transcribeWav` accepts only a RIFF/WAVE
+buffer up to 12 MB, writes it as `utterance-<uuid>.wav` (mode 0600) under `userData/voice`, spawns
+`<binary> -m <model> -f <file> -l <auto|en|es> -nt -np` with an argv array (no shell), kills it
+after 90 s and removes the file in `finally`. With a **fixed** language it adds `--prompt
+<VOCABULARY[lang]>` — the words a command is made of, which is what turns *"para Tetris"* into
+*"Pará T3"*. **Never with `auto`:** there, noise plus the prompt made whisper recite the prompt
+(an invented command); with the language fixed, 28 noise recordings gave only bracketed
+annotations, which `cleanTranscript` drops. Model preference is `small` first — `base` gets
+Spanish imperatives wrong — at ≈0.6 s per utterance on Apple silicon. Nothing about an utterance is persisted: not the
+audio, not the text.
+
+**The microphone is the one permission the app asks for.** `createWindow` installs a
+`setPermissionRequestHandler` that answers `media` only for an **audio-only** request from the main
+window's own `webContents`; every other permission keeps the answer it had before. Packaged builds
+carry `NSMicrophoneUsageDescription`. **In `npm run dev` the key that counts is the launcher's, not
+Electron's:** macOS attributes the request to the *responsible process* — the terminal app the dev
+server was started from — and if that app's `Info.plist` has no `NSMicrophoneUsageDescription`,
+TCC kills Electron outright (SIGKILL, no prompt, nothing Octo can catch; the crash report under
+`~/Library/Logs/DiagnosticReports/Electron-*.ips` names it as `responsibleProc`). Terminal.app,
+iTerm and VS Code carry the key; a home-made terminal host must add it. Capture is `getUserMedia` + a `ScriptProcessorNode`
+(`lib/voiceCapture.ts`) — an AudioWorklet needs a module URL the CSP would have to allow — and it
+is **opened by the user**: held Space (key-down to key-up), a click on the orb (ends itself on
+silence), 45 s cap, no wake word and no background listening — with the one exception of
+Conversation, below, which the user switches on.
+
+**The parser is deterministic and bilingual** (`lib/voiceIntent.ts`, no model call): `plan`, `fix`
+(+ `hotfix`), `run-all`, `stop` (a task id or everything), `status`, `open` (a surface, a Library
+section, a panel tab, a side view, the Assistant, Repository), `open-spec`, `ask`, `tickets`, `briefing`, plus `blocked`
+(understood but refused — a sentence that *starts* with delete / revert / undo / merge / reset / push, or a command that cannot apply, e.g. *run all* with no spec in Build) and `unknown`.
+`needsConfirm` is true for the ones that start a run or write — `plan`, `fix`, `run-all`,
+`run-task`, `draft-plan` and the two the store builds, `plan-ticket` and `file-ticket`.
+
+**What was taken from OpenJarvis** (Apache-2.0; `open-jarvis/OpenJarvis`), and what was not. Taken,
+because it is what a voice assistant in *this* app needs: its **voice** (above); its **endpointing**
+— `voiceCapture`'s `AutoStop` uses `voice_io.py`'s numbers, 1.5 s of silence after speech ends the
+utterance and 5 s with no speech gives up, on a loudness threshold; it applies to a click on the
+orb and to Conversation, never while Space is held; its **persona** — the converse prompt carries
+an adaptation of `prompts/personas/jarvis.md` (loyal, dry-witted, never invents) and the
+`honorific` setting, used sparingly; and its **morning digest**, as the `briefing` command
+(*"good morning"*, *"where are we?"*): `briefing()` in `voiceActions.ts` builds, **with no run**,
+what waits on you, what is in Build, what runs, the open tickets with no plan and what is
+uncommitted, says one line and shows the rest in the answer panel. **Conversation**
+(`VoiceSettings.conversation`, off by default) re-opens the microphone after Octo has spoken — a
+reply or a held question — only while the mode is on screen; it is the one place the microphone
+opens without a press, which is why it is a switch. Not taken: its agents, memory store, skill
+importers, scheduler, connectors and learning loop — Octo's agents, skills, hooks and trackers are
+already those things for a codebase, and a second set would be a second implementation.
+
+**The loop's own verbs.** *"Run the plan"* / *"ejecutar plan"* is `run-all` (optionally *"… for
+<spec>"*); *"continue"* / *"continuar tarea"* / *"next task"* is `run-task` with no id — the next
+task that can run, which is a failed or stopped one first — and *"run T3"* / *"retry T3"* names
+it. Both hand Build a one-shot `ui.taskRequest` (`requestTask` / `takeTask`, the sibling of
+`autopilotFor`) that `TaskRunner` takes and runs through its own `runNext` / `runTask`, so a task
+that is done, running or still blocked is not started by voice either. The spec is the one open,
+else the only one in Build. *"Make the plan"* with nothing after it is `draft-plan` for the open
+spec (`makePlanForSpec`): it fills only what is empty — both documents, or the plan alone on a
+spec waiting on Plan — and refuses a written-but-unapproved first document or an existing plan.
+*"Approve"* is **navigation**: it opens the spec's gate and says so, because the gate bar is what
+knows why approval may be blocked. Those are **shown before they
+happen**: phase `waiting`, a card with the job, the branch and where it stops, the text editable in
+place, and Enter / the filled button / the word "confirm" to proceed.
+
+**It talks to the tracker.** *"Find the next ticket"* / *"¿qué tickets hay?"* / *"what's next?"*
+(`tickets`) reads `tickets:list-open`, drops the tickets a spec already links (`SpecMeta.ticket.key`)
+and puts the first nine up as a numbered list (`useVoice.choices`); the voice only says how many
+(a single ticket skips the list and is held straight away).
+A ticket is picked by position (*"the second"*), by key however the dictation spaced it
+(*"APS 14"*), by its digit key, by a click, or — only once the sentence is no other command — by
+the words of one title (`pickTicket`, strict then loose). Picking is not starting: it holds a
+`plan-ticket` card, and the yes calls `makePlanFromTicket`, Home's own function.
+
+**New work offers its ticket first.** When a tracker is enabled (`useVoice.tracker`, from the local
+`tickets:list-providers` read) a `plan` is held with two ways forward: *Draft the ticket first*
+(the filled button, Enter, "yes", "con ticket") or *Plan only, no ticket* ("no", "solo el plan") —
+so there "no" means *no ticket*, and "cancel" discards. The ticket path is Home's *Create a
+ticket*, unchanged: `draftTicket` (one read-only run) → `tickets:plan-create` → a `file-ticket`
+card showing the title, the description and **the literal call** → on yes `tickets:create`, then
+`makePlanFromTicket` on the ticket the tracker answered with. A draft or a mapping that fails
+falls back to the same plan held without a ticket; nothing is lost to a tracker that is down.
+
+**What is no command goes to Claude** (`lib/voiceConverse.ts`). An `unknown` sentence of two words
+or more starts one **read-only** run on the model for short runs (`source: 'voice'`, `RunKind
+'chat'`, registered in the orchestrator so it shows in Runs and can be stopped), given the specs
+and their phases, the runs in flight, the connected tracker and the last four exchanges. Claude
+answers in two parts (`parseVoiceAnswer`): **`SAY:`** — at most twelve words, the only part read
+aloud — and the **answer itself**, markdown in the user's language, which is *shown*: it becomes
+`VoiceLogEntry.detail`, opens in the `AnswerPanel` under a shrunken orb (`useVoice.answerId`),
+stays up across later commands until closed, and can be reopened from *Last commands* for the
+whole session (the run and its full text are in History like any other). From there it is worked
+on: **Copy**, or **Make a plan from this** / saying *"plan that"* (`planFromAnswer` — a `plan`
+held with the question + the answer as its editable brief). Claude **cannot act**: to have
+something done it ends with `COMMAND: …` in the parser's own vocabulary, and that line goes back
+through `parseVoiceCommand` and the same hold as a spoken command. The parser stays the only thing between words and an
+action; a model proposes, the user's yes starts. (*"Ask the Assistant …"* still hands the sentence
+to the Assistant panel.)
+
+**Known difference from Home:** a plan or fix started by voice skips the start gate (base branch +
+*Pull first*) and runs on the current branch as it is. The card says so.
+
+**The store** (`stores/voice.ts`) is the phase machine `idle → listening → transcribing →
+(thinking →) (waiting →) speaking → idle`. `thinking` is Octo waiting on something else — the
+tracker's list, the ticket draft, Claude's answer; Esc or talking over it ends the wait (a `job`
+counter drops a late answer, and the run is cancelled). Loudness is **not** React state: `getVoiceLevel()` is a module
+variable the canvases read every frame (the microphone's RMS while listening; a syllable-rate
+envelope while Octo speaks, because the synthesiser's output cannot be tapped).
+
+**The screen** follows the shell's rule — what moves is Octo working, still orange waits on you.
+`voice/VoiceOrb.tsx` is a canvas: a dot sphere, 96 radial spikes that *are* the sound, Mochi's
+cyan-to-magenta rim (a literal, like the mascot's body), and a still orange ring in `waiting`
+only. It sits on the `--actbar*` tokens in every palette and draws one still frame per state under
+`prefers-reduced-motion`. Typing a command is always available and goes through the same parser:
+it is the fallback with no transcriber, and the correction for a misheard word.
+
+**Replies are English whatever the interface language** (`lib/voiceActions.ts`): they are Octo's
+own voice — British, dry — and are written to be spoken. **They are a handful of words, as a
+rule:** *"Plan APS-14?"*, *"5 tickets on screen. Which one?"*, *"2 running, 1 queued."* What a
+reply is *about* — the ticket's title, the branch, the brief, the list — is in the card or the
+list beside it and is never read out; the text of an error goes to the `problem` line, not into
+the voice. A new reply that needs a sentence to be understood belongs on screen instead. `speak: false` shows the line
+without saying it. The chrome around the reply still goes through `t()`.
+
+**Two speech engines, both local** (`VoiceSettings.speechEngine`, `lib/voiceSpeak.ts`):
+
+- **`jarvis`** (the default) — the **local engine**: Kokoro-82M from the Jarvis LVM package. *Which*
+  voice it speaks with is `VoiceSettings.localVoice`, one of `LOCAL_VOICES`
+  (`electron/shared/voices.ts`), all of them stock packs already inside the package's
+  `voices-v1.0.bin`. The English ones are **the list OpenJarvis curates for its own Kokoro
+  backend** (`openjarvis/speech/kokoro_tts.py`), with its defaults — **`af_heart` first and the
+  default**, speed 1.0, plain delivery — so Octo sounds like that project out of the box; then
+  `jarvis-prime`, the package's blend of three stock British voices with its measured butler
+  delivery, and the Japanese packs (`jf_alpha`, `jf_gongitsune`, `jf_nezumi`, `jf_tebukuro`,
+  `jm_kumo`). **Every voice speaks English:** the reply lines are English,
+  so each voice carries the phonemiser its lines need (`lang: 'en-us'`) and what changes is the
+  speaker's timbre and accent; replying *in* Japanese would mean translating the lines, which is a
+  different feature. The list is an **allowlist** — `setVoiceSettings` stores only an id on it,
+  `JarvisSpeech.synthesize(text, voiceId)` resolves it with `localVoice()` and sends that voice's
+  `{voice, speed, lang, style}` to the worker, which falls back to `jarvis-prime` for an id the
+  model does not hold. Every one is a synthetic stock voice, **not a clone of anyone** — do not
+  point this at a model trained on a real person's recordings. Octo ships none of
+  it: `detectJarvis` (`electron/voiceSpeech.ts`) looks in `~/.octo/voice/jarvis-lvm` for the
+  package, its model files and its own `.venv`, and reports `VoiceStatus.jarvis`. `JarvisSpeech` is
+  **one long-lived Python worker**, not a process per line — loading the model costs ~3 s, a line
+  with it loaded 0.5–1.6 s. It is spawned as `<venv python> -I -u -c <worker> <root>` on the first
+  `voice:synthesize` or on `voice:warm` (Voice mode calls it on open), takes one JSON line per
+  reply on **stdin** (the text is never in argv, ≤ 600 chars) and answers with a base64 WAV on
+  stdout; lines without an `octo` key are ignored. 30 s deadlines on start and per line (a worker
+  that misses one is killed), stopped after five idle minutes and on `before-quit`. The renderer
+  plays the WAV through Web Audio — no CSP change — behind an `AnalyserNode`, so **the orb moves to
+  the reply's real loudness**.
+- **`system`** — `speechSynthesis` with an installed `en-GB` voice (Daniel, Arthur, Oliver, …)
+  unless `voiceName` names another. Also the **fallback**: when Jarvis is not installed, or a line
+  fails or times out, the same reply is said by the system voice. Its audio cannot be tapped, so
+  the level is a syllable-rate envelope.
+
+`stopSpeaking()` bumps a generation counter, so a reply still being synthesised when the user
+starts talking again never starts playing.
+
+Settings: Settings › **Voice** (`voice/VoiceSettings.tsx`) — *Hearing* (engine, model,
+microphone: each verified, none assumed; dictation language) and *Speaking* (toggle, voice, Test).
+IPC: `voice:{status,set-settings,pick-model,mic-access,transcribe,synthesize,warm}`. Guide: `voice-mode`.

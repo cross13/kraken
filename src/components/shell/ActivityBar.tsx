@@ -10,6 +10,7 @@ import {
   Network,
   Search,
   type LucideIcon,
+  Settings,
 } from 'lucide-react';
 import {
   useUi,
@@ -40,6 +41,7 @@ const SURFACES: { surface: Surface; Icon: LucideIcon }[] = [
   { surface: 'activity', Icon: Activity },
   { surface: 'library', Icon: LibraryBig },
   { surface: 'learn', Icon: GraduationCap },
+  { surface: 'settings', Icon: Settings },
 ];
 
 /**

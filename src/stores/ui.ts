@@ -14,7 +14,22 @@ import type { GuideLang } from '../../guides/guides';
 // open in the slide-over overlay.
 // `learn` is the interactive guide: it asks what you want to do and builds the
 // path through the guides from the answer (`views/LearnView.tsx`).
-export type Surface = 'home' | 'spec' | 'activity' | 'library' | 'learn';
+export type Surface = 'home' | 'spec' | 'activity' | 'library' | 'learn' | 'settings';
+
+/**
+ * The sections of the Settings page, in the order its index shows them. Settings
+ * used to be the last section of Library; `openLibrary('settings')` still works
+ * and lands here, so no caller and no guide `goto` had to move.
+ */
+export type SettingsSection = 'connection' | 'models' | 'repository' | 'advanced' | 'voice' | 'danger';
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  'connection',
+  'models',
+  'repository',
+  'advanced',
+  'voice',
+  'danger',
+];
 
 /**
  * What `openActivity` accepts. Only `specs` (shown as **Analytics**), `context`,
@@ -111,6 +126,16 @@ export const SURFACE_LABEL: Record<Surface, Label> = {
   activity: ['Activity', 'Activity'],
   library: ['Library', 'Library'],
   learn: ['Learn', 'Learn'],
+  settings: ['Settings', 'Ajustes'],
+};
+
+export const SETTINGS_LABEL: Record<SettingsSection, Label> = {
+  connection: ['Connection', 'Conexión'],
+  models: ['Models', 'Modelos'],
+  repository: ['Repository', 'Repositorio'],
+  advanced: ['Advanced', 'Avanzado'],
+  voice: ['Voice', 'Voz'],
+  danger: ['Danger zone', 'Zona de peligro'],
 };
 
 export const SIDE_LABEL: Record<SideView, Label> = {
@@ -133,7 +158,11 @@ export const ACTIVITY_LABEL: Record<ActivityView, Label> = {
   graph: ['Graph', 'Grafo'],
 };
 
-/** Library's sections, in the order the surface shows them. */
+/**
+ * Library's sections, in the order the surface shows them. `settings` is still a
+ * `LibrarySection` id (callers and guides name it) but no longer a section of
+ * Library: `openLibrary('settings')` opens the Settings page.
+ */
 export const LIBRARY_SECTIONS: readonly LibrarySection[] = [
   'agents',
   'skills',
@@ -142,7 +171,6 @@ export const LIBRARY_SECTIONS: readonly LibrarySection[] = [
   'routing',
   'tickets',
   'appearance',
-  'settings',
 ];
 
 export const LIBRARY_LABEL: Record<LibrarySection, Label> = {
@@ -275,6 +303,9 @@ interface UiStore {
   // ---- Library surface ----
   librarySection: LibrarySection;
   openLibrary: (section?: LibrarySection) => void;
+  settingsSection: SettingsSection;
+  /** The Settings page, on a section (or the one last open). */
+  openSettings: (section?: SettingsSection) => void;
 
   // ---- Assistant drawer (chat) ----
   assistantOpen: boolean;
@@ -345,6 +376,15 @@ interface UiStore {
   setQuickStart: (b: boolean) => void;
 
   /**
+   * **Voice mode** — dictate what Octo should do (`views/VoiceMode`). A
+   * full-window mode like Quick Start and Zen: it is a way of driving the
+   * surfaces, not a fifth one. Open it with ⌘⇧V, ⌘K or *Voice* in the title bar.
+   */
+  voiceOpen: boolean;
+  setVoice: (b: boolean) => void;
+  toggleVoice: () => void;
+
+  /**
    * **Zen** — the full-window reading mode for the document on screen
    * (`views/ZenReader`). Not an overlay: it takes the whole viewport rather
    * than sliding in beside the surface, so it lives on its own flag.
@@ -378,6 +418,14 @@ interface UiStore {
   autopilotFor: string | null;
   requestAutopilot: (specId: string) => void;
   takeAutopilot: (specId: string) => boolean;
+  /**
+   * The same one-shot hand-off for a single task: Voice mode's *continue* /
+   * *run T3*. `taskId: null` = the next task that can run. Taken once by
+   * `TaskRunner`, which decides whether that task may run at all.
+   */
+  taskRequest: { specId: string; taskId: string | null } | null;
+  requestTask: (specId: string, taskId: string | null) => void;
+  takeTask: (specId: string) => { specId: string; taskId: string | null } | null;
   composerNonce: number;
   /** Text to place in Home's composer on the next focus (Learn's examples). */
   composerDraft: string | null;
@@ -425,11 +473,21 @@ export const useUi = create<UiStore>((set, get) => ({
   },
 
   librarySection: 'agents',
-  openLibrary: (section) =>
+  openLibrary: (section) => {
+    // Settings left Library for a page of its own; the old id still gets you there.
+    if (section === 'settings') return get().openSettings();
     set((s) => ({
       surface: 'library',
       activeTabId: null,
-      librarySection: section ?? s.librarySection,
+      librarySection: section ?? (s.librarySection === 'settings' ? 'agents' : s.librarySection),
+    }));
+  },
+  settingsSection: 'connection',
+  openSettings: (section) =>
+    set((s) => ({
+      surface: 'settings',
+      activeTabId: null,
+      settingsSection: section ?? s.settingsSection,
     })),
 
   assistantOpen: false,
@@ -528,6 +586,10 @@ export const useUi = create<UiStore>((set, get) => ({
   quickStartOpen: false,
   setQuickStart: (b) => set({ quickStartOpen: b }),
 
+  voiceOpen: false,
+  setVoice: (b) => set({ voiceOpen: b }),
+  toggleVoice: () => set((s) => ({ voiceOpen: !s.voiceOpen })),
+
   specAsideOpen: loadBool('octo.specAside', true),
   toggleSpecAside: () =>
     set((s) => {
@@ -596,6 +658,14 @@ export const useUi = create<UiStore>((set, get) => ({
 
   autopilotFor: null,
   requestAutopilot: (specId) => set({ autopilotFor: specId }),
+  taskRequest: null,
+  requestTask: (specId, taskId) => set({ taskRequest: { specId, taskId } }),
+  takeTask: (specId) => {
+    const req = get().taskRequest;
+    if (!req || req.specId !== specId) return null;
+    set({ taskRequest: null });
+    return req;
+  },
   takeAutopilot: (specId) => {
     if (get().autopilotFor !== specId) return false;
     set({ autopilotFor: null });

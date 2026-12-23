@@ -14,7 +14,7 @@ Terminás con un workspace que contiene, por ejemplo, `api` y `web`, un único s
 
 Un workspace que es un solo repositorio no necesita nada de esto y sigue funcionando igual que antes.
 
-1. Abrí la carpeta que **contiene** los repositorios (**Library › Ajustes › Repositorio › Abrir otra carpeta…**). Esa carpeta recibe su propio `.octo/`, donde viven los specs, hooks y steering de todo el workspace. No hace falta que sea un repositorio git.
+1. Abrí la carpeta que **contiene** los repositorios (**Ajustes › Repositorio › Abrir otra carpeta…**). Esa carpeta recibe su propio `.octo/`, donde viven los specs, hooks y steering de todo el workspace. No hace falta que sea un repositorio git.
 2. En **Repositorios de este workspace**, Octo lista los repositorios git que encontró en la carpeta. Revisá el id al lado de cada uno y tocá **Agregar**. El id es el nombre que van a usar las tareas (`[api]`) y no se puede cambiar después. Un repositorio que está en otro lugar del disco se agrega con **Agregar un repositorio…**.
 3. Completá la línea debajo de cada repositorio: qué es, en pocas palabras (`API REST (NestJS)`). Claude la lee para decidir dónde va cada parte del trabajo.
 4. Escribí los requirements y redactá el plan como siempre. Ahora el plan nombra los archivos como `api/src/…` y cada tarea lleva su repositorio: `- [ ] T1 [api] @backend-expert: …`. Una tarea, un repositorio.

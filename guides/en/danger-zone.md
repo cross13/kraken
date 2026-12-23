@@ -11,7 +11,7 @@ goto: library:settings
 
 You wipe what the spec workflow has produced so far and keep your setup. Nothing here can be undone. To delete a single spec, use the `⋯` menu on its card on Home instead.
 
-1. Open **Library › Settings** with the project open and scroll to **Danger zone**, the last block on the page, after Connection, Models, Repository and Advanced. It only appears when a project is open.
+1. Open **Settings** (its own button in the activity bar) with the project open and pick **Danger zone**, the last section in the index on the left. It only has something to delete when a project is open.
 2. Choose what goes. Both toggles start on, and each shows the real counts for this project:
    - **Spec files** — every spec folder under `.octo/specs/`, deleted from disk. Folders left in an old `.kraken/specs/` are included and counted separately.
    - **Run history** — runs, phase changes, hook runs, records of files written, and errors. Choose **This project** or **Every project**; the second clears the history of every project, not just this one.

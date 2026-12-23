@@ -145,7 +145,7 @@ are singletons, files open in a slide-over viewer, the phase stepper is the navi
 | Orchestrator | → Activity *is* this, expanded |
 | Agent Graph | → Activity view-mode toggle (or deferred to v2) |
 | History | → Activity › History tab |
-| Settings | → Library › Settings |
+| Settings | → Settings |
 | SyntaxStudio (⌘K-only) | → Library › Appearance |
 
 The 20 tab kinds collapse to: surface routing + `file` overlay + `terminal` and `run`

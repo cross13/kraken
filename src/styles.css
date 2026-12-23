@@ -613,6 +613,64 @@ progress {
 .md hr { @apply border-ink-800 my-3; }
 .md blockquote { @apply border-l-2 border-ink-700 pl-3 italic text-ink-300; }
 
+/* affectUI design tokens — the components in src/components/ui read these
+   before their own defaults. Each points at an Octo theme token, so all six
+   palettes carry through and none needs a block of its own. */
+:root {
+  --aui-font: var(--font-sans);
+  --aui-font-mono: var(--font-mono);
+  --aui-radius: var(--radius-md);
+  --aui-radius-sm: var(--radius-sm);
+  --aui-radius-lg: var(--radius-xl);
+  --aui-ink: rgb(var(--ink-50));
+  --aui-muted: rgb(var(--dim));
+  --aui-placeholder: rgb(var(--faint));
+  --aui-surface: rgb(var(--card));
+  --aui-subtle: rgb(var(--raised));
+  --aui-overlay: rgb(var(--card));
+  --aui-border: rgb(var(--line));
+  --aui-border-strong: rgb(var(--ink-600));
+  --aui-primary: rgb(var(--accent));
+  --aui-on-primary: rgb(var(--accent-fg));
+  --aui-focus: rgb(var(--accent));
+  --aui-danger: rgb(var(--danger));
+  --aui-red: rgb(var(--danger));
+  --aui-warning: rgb(var(--warn));
+  --aui-orange: rgb(var(--agent));
+  --aui-success: rgb(var(--good));
+  --aui-green: rgb(var(--good));
+}
+
+/* Markdown on Voice mode's ground. That screen sits on `--actbar` — dark in
+   every palette — so the theme's ink scale (near-black in the light ones) is
+   remapped to the activity bar's inks for this subtree, and nothing in `.md`
+   has to know. */
+.k-voice-md {
+  --ink-50: var(--actbar-ink-strong);
+  --ink-100: var(--actbar-ink-strong);
+  --ink-200: var(--actbar-ink);
+  --ink-300: var(--actbar-ink);
+  --ink-400: var(--actbar-ink);
+  --accent: var(--actbar-ink-strong);
+}
+.k-voice-md.md code { background: rgb(var(--actbar-ink-strong) / 0.1); }
+.k-voice-md.md pre {
+  background: rgb(var(--actbar-ink-strong) / 0.05);
+  border-color: rgb(var(--actbar-ink) / 0.16);
+}
+.k-voice-md.md pre code { background: transparent; }
+.k-voice-md.md hr,
+.k-voice-md.md blockquote,
+.k-voice-md.md th,
+.k-voice-md.md td { border-color: rgb(var(--actbar-ink) / 0.22); }
+.k-voice-md.md table { border-collapse: collapse; margin: 0.5rem 0; font-size: 13px; }
+.k-voice-md.md th,
+.k-voice-md.md td { border-width: 1px; border-style: solid; padding: 0.25rem 0.6rem; text-align: left; vertical-align: top; }
+.k-voice-md.md li,
+.k-voice-md.md td { color: rgb(var(--actbar-ink-strong)); }
+.k-voice-md.md > :first-child { margin-top: 0; }
+.k-voice-md.md > :last-child { margin-bottom: 0; }
+
 /* EARS acceptance-criteria keywords highlighted in SpecDocument checklists */
 .ears-kw {
   font-family: var(--font-mono);
@@ -1235,6 +1293,28 @@ progress {
 @media (prefers-reduced-motion: reduce) {
   .k-board-item { transition: none; }
   .k-board-pop, .k-board-shake { animation: none; }
+}
+
+/* Build's agent board (components/build/AgentBoard.tsx). Cards are opaque so
+   the lines drawn behind them never show through; a spark runs a line only
+   while its run is live. */
+.k-ab-card {
+  background:
+    linear-gradient(rgb(var(--actbar-ink-strong) / 0.05), rgb(var(--actbar-ink-strong) / 0.05)),
+    rgb(var(--actbar));
+}
+.k-ab-card:hover {
+  background:
+    linear-gradient(rgb(var(--actbar-ink-strong) / 0.09), rgb(var(--actbar-ink-strong) / 0.09)),
+    rgb(var(--actbar));
+}
+@keyframes k-ab-spark { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.k-ab-spark { animation: k-ab-spark 1.5s linear infinite; filter: drop-shadow(0 0 3px currentColor); }
+@keyframes k-ab-live { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.k-ab-live { animation: k-ab-live 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .k-ab-spark { display: none; }
+  .k-ab-live { animation: none; }
 }
 
 /* ---- The Claude panel's run picture (RunVisual) -------------------------

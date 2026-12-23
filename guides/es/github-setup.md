@@ -12,7 +12,7 @@ goto: spec:build
 Todo lo que toca GitHub — pull requests, reviews, encontrar el repo — corre como `gh api …` a través de tu GitHub CLI local. Octo no guarda ningún token de GitHub y actúa con la cuenta que tenga sesión en `gh`.
 
 1. Instalá `gh` desde cli.github.com y corré `gh auth login` en una terminal.
-2. Abrí **Library › Settings** y buscá la sección **GitHub**. Tendría que decir **Connected through gh** con tu usuario. Si no, arreglá `gh` y apretá **Check again**.
+2. Abrí **Ajustes › Repositorio** y buscá el recuadro **GitHub**. Tendría que decir **Connected through gh** con tu usuario. Si no, arreglá `gh` y apretá **Check again**.
 3. El repo necesita un remote `origin` de github.com. Sin eso podés commitear local, pero no hay PR para abrir — el paso **Pull request** te lo dice.
 4. Terminá un spec y abrí **Ship**. Es una lista de pasos numerados en el orden en que actuás: **Branch**, **Commit**, **Code review** (opcional), **Pull request**, y **Tracker** cuando hay un tracker conectado. Solo un paso por vez tiene el botón lleno; los que siguen dicen qué están esperando, y un paso terminado se pliega a una línea con su resultado. Hacé clic en cualquier paso para volver a abrirlo.
 5. **Branch**: si estás en `main` o `master`, apretá **Crear branch feat/…**. Para entregar igual desde el branch por defecto, elegí **Entregar desde main**.

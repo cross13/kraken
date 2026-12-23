@@ -372,7 +372,7 @@ export function advise(
               `${mcp.detail}. Their tool schemas go into the prompt before the task, and their size cannot be known without starting them. Turn them off for runs unless tasks call them.`,
               `${mcp.detail}. Los esquemas de sus tools entran al prompt antes de la tarea, y su tamaño no se puede saber sin arrancarlos. Apagalos para los runs salvo que las tareas los usen.`
             ),
-            action: { kind: 'library', section: 'settings', label: 'Library › Settings' },
+            action: { kind: 'library', section: 'settings', label: 'Settings' },
           }
         : {
             id: 'mcp:off',

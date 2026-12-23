@@ -22,6 +22,7 @@ import { useT, type Translate } from '../../lib/i18n';
 import { ConfirmButton } from '../ConfirmButton';
 import type { SpecKind } from '../../../electron/shared/types';
 import { ModuleHeader, ModuleSection, Explainer, Callout, ScopeChip } from '../ModuleShell';
+import { Switch } from '../ui/switch-clean';
 
 const explainer = (t: Translate) => [
   {
@@ -376,37 +377,18 @@ function AdvancedSection() {
             </div>
           </div>
 
-          <button
-            onClick={() => setInjection(!injectionOn)}
-            role="switch"
-            aria-checked={injectionOn}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-elev/40 text-left"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] text-ink-100">
-                {t('Add skills to runs automatically', 'Sumar skills a los runs automáticamente')}
-              </div>
-              <div className="text-[11px] text-faint">
-                {t(
+          <div className="px-3 py-2.5 rounded-lg bg-elev/40">
+            <Switch
+              placement="end"
+              label={t('Add skills to runs automatically', 'Sumar skills a los runs automáticamente')}
+              description={t(
                   'On every run that writes a spec document: the skill describing the spec workflow and the one with that document\'s format. On task runs, also a skill that clearly fits the task. Turn single skills off in Library › Skills.',
                   'En cada run que escribe un documento del spec: el skill que describe el flujo del spec y el que tiene el formato de ese documento. En runs de tareas, además un skill que encaje claramente con la tarea. Los skills se apagan de a uno en Library › Skills.'
                 )}
-              </div>
-            </div>
-            <span
-              className={cn(
-                'w-9 h-5 rounded-full p-0.5 transition shrink-0',
-                injectionOn ? 'bg-accent' : 'bg-ink-700'
-              )}
-            >
-              <span
-                className={cn(
-                  'block w-4 h-4 rounded-full bg-white transition-transform',
-                  injectionOn && 'translate-x-4'
-                )}
-              />
-            </span>
-          </button>
+              checked={injectionOn}
+              onChange={(e) => setInjection(e.target.checked)}
+            />
+          </div>
 
           {config.disabledSkills.length > 0 && (
             <div>

@@ -13,10 +13,12 @@ import { AssistantDrawer } from './components/AssistantDrawer';
 import { ResizeHandle } from './components/ResizeHandle';
 import { HomeView } from './components/views/HomeView';
 import { QuickStart } from './components/views/QuickStart';
+import { VoiceMode } from './components/views/VoiceMode';
 import { LearnView } from './components/views/LearnView';
 import { SpecFlow } from './components/views/SpecFlow';
 import { ActivitySurface } from './components/views/ActivitySurface';
 import { LibrarySurface } from './components/views/LibrarySurface';
+import { SettingsSurface } from './components/views/SettingsSurface';
 import { useWorkspace } from './stores/workspace';
 import { useUi } from './stores/ui';
 import { useOrchestrator } from './stores/orchestrator';
@@ -34,6 +36,8 @@ export default function App() {
   const toggleExplorer = useUi((s) => s.toggleExplorer);
   const quickStartOpen = useUi((s) => s.quickStartOpen);
   const setQuickStart = useUi((s) => s.setQuickStart);
+  const voiceOpen = useUi((s) => s.voiceOpen);
+  const setVoice = useUi((s) => s.setVoice);
   const togglePanel = useUi((s) => s.togglePanel);
   const tabs = useUi((s) => s.tabs);
   const activeTabId = useUi((s) => s.activeTabId);
@@ -67,7 +71,7 @@ export default function App() {
     });
   }, [restoreLast]);
 
-  // Global shortcuts: ⌘J assistant, ⌘⇧J the panel (opens on Runs), ⌘⇧E explorer, ⌘⇧F search, ⌘W closes
+  // Global shortcuts: ⌘⇧V Voice mode, ⌘J assistant, ⌘⇧J the panel (opens on Runs), ⌘⇧E explorer, ⌘⇧F search, ⌘W closes
   // the editor tab, esc closes the overlay.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -75,6 +79,10 @@ export default function App() {
         e.preventDefault();
         if (e.shiftKey) togglePanel();
         else toggleAssistant();
+      }
+      if (isMod(e) && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        useUi.getState().toggleVoice();
       }
       // ⌘W closes the tab on screen — and only then swallows the key, so with
       // no tab open it keeps its native meaning.
@@ -203,6 +211,7 @@ export default function App() {
     <div className="h-full w-full flex flex-col bg-rail text-ink-100 font-sans">
       {/* Full-window, above everything, like Zen. */}
       {quickStartOpen && <QuickStart onClose={() => setQuickStart(false)} />}
+      {voiceOpen && <VoiceMode onClose={() => setVoice(false)} />}
 
       <CommandBar />
       <div className="flex-1 min-h-0 flex">
@@ -233,6 +242,9 @@ export default function App() {
                 </div>
                 <div className="absolute inset-0" style={{ display: show('library') }}>
                   <LibrarySurface />
+                </div>
+                <div className="absolute inset-0" style={{ display: show('settings') }}>
+                  <SettingsSurface />
                 </div>
                 <div className="absolute inset-0" style={{ display: show('learn') }}>
                   <LearnView />

@@ -113,13 +113,13 @@ Everything is registered in `registerIpc()`. Key responsibilities living here:
 ### Preload — `electron/preload.ts`
 Context-isolated bridge. Exposes a single typed object on `window.octo` (namespaced:
 `workspace`, `specs`, `data`, `skills`, `agents`, `context`, `fs`, `settings`, `cli`, `git`,
-`history`, `claude`).
+`history`, `claude`, `voice`).
 `OctoApi` (its `typeof`) is the contract the renderer types against. **When you add or
 change an IPC handler in `main.ts`, you must update the matching method here**, or the
 renderer can't reach it. Streaming is fire-and-forget: `claude.stream(payload)` sends, and
 results arrive through `claude.onEvent(handler)`.
 
-### Renderer — `src/` (React 18 + Tailwind + Zustand)
+### Renderer — `src/` (React 19 + Tailwind + Zustand)
 - **State** lives in Zustand stores (`src/stores/`): `workspace` (root path, specs,
   agents, skills), `chat` (message list, streaming state, selected agent, `pendingPrompt`
   handoff), `ui` (surface + side view + editor tabs + overlay + terminals), `git` (branch + the
@@ -176,7 +176,7 @@ results arrive through `claude.onEvent(handler)`.
   `ActivityBar` → `SideBar` → the **editor area** → `StatusBar`. The activity bar is 68px with a
   **label under every icon**, in three captioned groups: *Side bar* picks the **side view**
   (`Explorer` ⌘⇧E · `Search` ⌘⇧F, over `git grep` · `Changes` · `Specs`), *Pages* picks the
-  **surface** in the editor area — one of **Home · Spec · Activity · Library · Learn**, the Spec
+  **surface** in the editor area — one of **Home · Spec · Activity · Library · Learn · Settings**, the Spec
   button shown only while a spec is open (the way back to it) — and **Runs** at the foot opens the
   panel. The editor area is `EditorTabs` over either that surface (its pinned first tab) or an
   **editor tab**: a `file` (`FileViewer`; markdown gets **Code · Split · Preview**) or a `diff`
@@ -217,7 +217,8 @@ results arrive through `claude.onEvent(handler)`.
   first opens the **start gate** (`StartGate`) in the form's place — base branch + *Pull first*
   (`git:pull-fast-forward`, every repository with an upstream; a failed pull starts nothing; a ticket's **Plan** / **Quick plan** ask it in the slide-over) —,
   showing that job alone, its **stage** (`JobScenes.tsx`: a GSAP timeline per job on the
-  `--actbar*` tokens, none at all under reduced motion, dropped when the block is too narrow) and
+  `--actbar*` tokens, telling the job as the app really does it in the agent board's vocabulary —
+  cards, a line between what is joined, a spark while work moves along it —, none at all under reduced motion, dropped when the block is too narrow) and
   its **form** with exactly one filled button; the last job is kept in `octo.homeJob`. *Create a
   ticket* drafts one with a read-only run (`lib/ticketDraft.ts`), lets you edit it, shows the
   literal call (`tickets:plan-create`) and only then sends it (`tickets:create`). *Make a plan*
@@ -308,8 +309,13 @@ results arrive through `claude.onEvent(handler)`.
   *Apply N decisions → Plan* writes `## Resolved Decisions` and opens Plan without drafting. A Plan run
   that hits an unsettled decision writes its questions into `## Open Questions` and stops instead
   of guessing (once only; Revise/Improve/Quick Plan pass `noStops`), which moves the spec to
-  Clarify under a strip saying why. **Build** renders tasks as a **board sorted by state**
-  (`components/build/TaskBoard.tsx` over the `TaskRunner` engine): four columns — Blocked · Ready ·
+  Clarify under a strip saying why. **Build** opens on the **agent board**
+  (`components/build/AgentBoard.tsx`): agents on top, the tasks one row per wave, the folders
+  their runs wrote at the foot, joined by lines drawn from the measured cards — solid in the
+  agent's hue (`--ctx-*`) for *takes this task*, dashed for *waits for*, a spark only while that
+  run is live; hovering a card fades what it is not joined to, and what waits on you is the one
+  framed card with a button. **Lanes** swaps it for the **time line** (`components/build/TaskLanes.tsx`: a lane per agent, a bar per run of a task from its real start to its real end — read from the `runs` table, never estimated —, running ones growing into *now*, long silences folded into a marked break, tasks not run yet queued on the right). **By state** swaps it for the **board sorted by state**
+  (`components/build/TaskBoard.tsx`, same props, the choice kept in `octo.buildView`): four columns — Blocked · Ready ·
   Running · Done — on the `--actbar*` tokens, each task one element placed by arithmetic, so a
   change of state is its card travelling to the next column (a failed task leads *Ready*: it waits
   on you). **Dependencies** opens the **connected flow** in the board's place
@@ -335,14 +341,26 @@ results arrive through `claude.onEvent(handler)`.
   runs measured, with deterministic advice on where to cut · **Reviews** = `PrReviewStudio` ·
   **Graph**; live runs, history and terminals are in
   the panel. **Library** (`LibrarySurface`) consolidates config: Agents · Skills · Hooks ·
-  Steering · Tickets · Appearance (`SyntaxStudio`: the **app theme** picker, then code syntax) ·
-  Settings (four headed groups: Connection — the API key is checked on save — / Models incl. the
-  **planning model** / Repository / Advanced incl. parallel agents / **Danger zone** — the
-  `data:reset` wipe of specs on disk + the history DB, which never touches settings, secrets,
-  agents, skills, hooks or steering), then Routing (`RouterStudio`, a read-only routing explainer +
+  Steering · Tickets · Appearance (`SyntaxStudio`: the **app theme** picker, then code syntax),
+  then Routing (`RouterStudio`, a read-only routing explainer +
   pins) under an *Advanced* caption. One strip at the top installs or updates Octo's defaults and
   reports what it did; the studios share one shape (list · detail · New / Edit / Delete), agents
   and skills are edited as editor tabs and deleted through `agents:delete` / `skills:delete`.
+  **Settings** (`views/SettingsSurface.tsx`) is a page of its own — its own button in the activity
+  bar, `ui.openSettings(section)`, ⌘K — with an index of six sections (`SETTINGS_SECTIONS`:
+  Connection — the API key is checked on save — · Models incl. the **planning model** · Repository ·
+  Advanced incl. parallel agents · Voice · **Danger zone**, the `data:reset` wipe of specs on disk +
+  the history DB, which never touches settings, secrets, agents, skills, hooks or steering) and
+  **one section on screen, written as a how-to**: what the section decides, numbered steps that
+  name the controls by the words on them, the controls (`SettingsView section=…`), then *Go
+  further*. `openLibrary('settings')` and the guides' `library:settings` still land there.
+- **`src/components/ui/` is affectUI** — the free, MIT components of that library (clean style),
+  copied **unmodified** (`switch`, `segmented-control`, `kbd`, `tips-panel`, `empty-state`; licence
+  beside them). Never edit one or restyle it from outside: colour, font and radius come from the
+  `--aui-*` tokens, mapped once in `styles.css` to Octo's theme tokens so all six palettes carry
+  through, and `stores/theme.ts` sets the `dark` class their built-in dark shades key on. They need
+  **React 19** (each injects its CSS through `<style href precedence>`). Pro items are paid: their
+  source is not ours to reconstruct — `AgentBoard` is Octo's own component.
   Module config lives in the `moduleConfig` store and is pushed into the router via
   `setRouterConfig`; the old routing-weight knobs are invisible defaults.
 - **The interface is bilingual and irreversible actions confirm in place.** `lib/i18n.ts`:
@@ -471,7 +489,7 @@ holds every repository with one *active* one mirrored on its old fields (`RepoSw
 (`review-<repoId>.md`) are per repository. **Ship** repeats its steps per *touched* repository —
 same branch name, one commit and one PR each, then *Link the pull requests* cross-references them
 (`github:update-pr-body`) — under one summary and one Tracker step. Repositories are managed in
-Library › Settings › Repository (`WorkspaceRepos`). Two guards apply everywhere: `gitCreateBranch`
+Settings › Repository (`WorkspaceRepos`). Two guards apply everywhere: `gitCreateBranch`
 never `git init`s a folder that contains repositories, and a checkpoint restore never deletes on a
 root mismatch. See `docs/subsystems.md` → Multi-repo workspaces.
 
@@ -499,7 +517,7 @@ inclusion-mode + fileMatch + scope editing, pinning, and a live injection previe
 ### Multi-agent orchestration (`src/stores/orchestrator.ts` + `TaskRunner.tsx` + Activity)
 Tasks in a wave run as parallel concurrent Claude subprocesses (one `requestId` each), capped
 by `maxConcurrency` (one store field, shown in the panel's Runs tab, Build's *More* menu and
-Library › Settings › Advanced). The `orchestrator`
+Settings › Advanced). The `orchestrator`
 store is the **global registry of every in-flight run** — chat, spec drafting, audits, and wave
 tasks all `startRun`/`finishRun` here (each tagged with a `RunKind` + human `title`), decoupled
 from the chat store's single `busy`. It keeps a recent-activity `log` (finished runs) and exposes
@@ -600,6 +618,45 @@ renderer's own `fleet:request` pull — the two race). IPC:
 `window:{toggle-wide,is-wide-open,wide-state,focus-main}` + `fleet:{push,request,sync}`. Teardown
 is guarded (closing the main window or unplugging the display closes it).
 See `docs/subsystems.md` → Travel Display.
+
+### Voice mode — commands by voice (`electron/voice.ts` + `electron/voiceSpeech.ts` + `src/stores/voice.ts` + `views/VoiceMode.tsx`)
+A full-window mode (⌘⇧V, **Voice** in the title bar, ⌘K): hold Space, say the job, release. It is
+**a second way in, never a second implementation** — every command ends in a function a button
+already called. The utterance is captured as a 16 kHz WAV (`lib/voiceCapture.ts`, opened by
+the user, no background listening), transcribed **on this machine** by the user's own whisper.cpp CLI
+(`voice:transcribe`; detected like `claude`/`gh`, Octo ships neither binary nor model, nothing is
+persisted) and matched by a **deterministic bilingual parser** (`lib/voiceIntent.ts`). What only
+reads or navigates is done at once (`status`, `stop`, `open`, `open-spec`, `ask`); what starts a
+run (`plan`, `fix`/`hotfix`, `run-all` = "run the plan", `run-task` = "continue" / "retry T3"
+through the one-shot `ui.taskRequest`, `draft-plan` = "make the plan" of the open spec) is **shown and held** — phase `waiting`, the orb's still
+orange ring, an editable card — until Enter / the button / "confirm". Destructive actions are not
+voice commands. **It talks to the tracker and to Claude:** *"find the next ticket"* lists the open
+tickets with no spec as a numbered list (`tickets:list-open`) and a pick is held as a plan for
+that ticket (`makePlanFromTicket`); a plan for new work, with a tracker connected, offers to draft
+and file its ticket first (Home's `draftTicket` → `tickets:plan-create` → the literal call shown →
+`tickets:create`, then the plan); and a sentence that is no command goes to one **read-only**
+Claude run (`lib/voiceConverse.ts`) that **says** a line of at most twelve words (`SAY:`) and
+**shows** the answer itself as markdown in an `AnswerPanel` that stays up, reopens from the
+session's log and turns into a plan (*Make a plan from this* / "plan that"); it may only *propose*
+a command (`COMMAND: …`, re-parsed and held like a spoken one). **Spoken replies are a handful of
+words everywhere** — what they are about is in the card or list on screen, never read out. A voice-started plan skips Home's
+start gate (current branch, no pull) and the card says so. **Replies are English with a British
+voice whatever the interface language** (`lib/voiceActions.ts` + `lib/voiceSpeak.ts`): the local
+local Kokoro engine when the user has installed the Jarvis LVM package in `~/.octo/voice/jarvis-lvm`
+— its voice is `VoiceSettings.localVoice`, an allowlist in `electron/shared/voices.ts`: the list
+OpenJarvis curates for Kokoro (`af_heart` by default, as there), the `jarvis-prime` butler blend
+and the Japanese packs, all synthetic, all speaking the English lines, never a clone of a real
+person. Also after OpenJarvis: a click on the orb ends itself on silence (1.5 s / 5 s), the
+`briefing` command ("good morning" — state the app already has, no run), its persona + an
+optional `honorific` in the converse prompt, and **Conversation** (off by default: re-listen after
+a reply — the only time the microphone opens without a press); one
+long-lived Python worker in `electron/voiceSpeech.ts`, `voice:synthesize` / `voice:warm`, played
+through Web Audio so the orb gets the reply's real loudness), otherwise — and whenever that fails —
+the system `speechSynthesis`; typing a command is always available through the same parser. The orb
+(`voice/VoiceOrb.tsx`) is a canvas on the `--actbar*` tokens whose spikes are the sound, read from
+`getVoiceLevel()` — loudness is never React state. The main window's permission handler grants
+`media` to audio-only requests only. Settings: Settings › Voice (`electron-store` key
+`voice`). See `docs/subsystems.md` → Voice mode.
 
 ## Conventions worth knowing
 

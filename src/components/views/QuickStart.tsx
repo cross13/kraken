@@ -83,7 +83,7 @@ export function QuickStart({ onClose }: { onClose: () => void }) {
       if (id === 'workspace') await pickWorkspace();
       else if (id === 'library') await seedDefaults();
       else {
-        if (id === 'backend') openLibrary('settings');
+        if (id === 'backend') useUi.getState().openSettings('connection');
         else if (id === 'steering') openLibrary('steering');
         else if (id === 'spec') focusComposer();
         else if (id === 'tracker') openLibrary('tickets');

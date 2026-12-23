@@ -1,6 +1,6 @@
 # Renderer (`src/`)
 
-React 18 + Tailwind + Zustand. The renderer talks to the backend **only** through
+React 19 + Tailwind + Zustand. The renderer talks to the backend **only** through
 `window.octo.*` (see [`ipc-contract.md`](./ipc-contract.md)). There is no global state outside
 the Zustand stores.
 
@@ -87,7 +87,7 @@ running; clicking one opens its full run detail beside the compressed colony. It
 ```
 App                      (the FRAME: title bar + activity bar + canvas; panels float on it)
 ├─ CommandBar          title bar: folder name · "Search or jump to… ⌘K" field (the palette) ·
-│   └─ CommandPalette    "N running" pill (→ panel › Runs) · model (→ Library › Settings) ·
+│   └─ CommandPalette    "N running" pill (→ panel › Runs) · model (→ Settings) ·
 │                        Guides · Assistant, the last two with a visible label.
 ├─ ActivityBar         brand tile · Side bar group · Pages group (with the conditional Spec
 │                      button) · Runs, every button labelled.
@@ -162,7 +162,8 @@ chunks each become their own segment. `ChatPanel` renders assistant messages fro
 ### `ui.ts` — `useUi`
 The shell state. `surface: 'home' | 'spec' | 'activity' | 'library'` plus per-surface state:
 
-- `surface` also takes `'learn'`.
+- `surface` also takes `'learn'` and `'settings'` — the latter with `settingsSection` +
+  `openSettings(section?)`; `openLibrary('settings')` redirects to it (see *Settings*).
 - **Spec**: `activeSpecId` + `specStage` (`'define' | 'plan' | 'build'`, mapped from the
   spec's phase by `stageForPhase`);
   `openSpec(specId, stage?)` navigates (use `stageForPhase(phase)` to land on the right stage).
@@ -224,7 +225,7 @@ It has exactly **one full rendering** — the panel's Runs tab — plus lightwei
 title-bar pill, the activity bar's Runs badge, in-situ task-row chips). `finishRun(id, status,
 error?)` keeps the failure's message on the `FinishedRun`, which is what lets a failed task or a
 failed draft be shown where the user is. **Concurrency is one store field** (`maxConcurrency`)
-shown in three places: the panel's Runs tab, Build's *More* menu and Library › Settings › Advanced.
+shown in three places: the panel's Runs tab, Build's *More* menu and Settings › Advanced.
 
 ### `models.ts` — `useModels`
 Model routing collapsed to two knobs: the global default model (Settings, persisted in the main
@@ -274,6 +275,18 @@ path — the Explorer, the file viewer, the tabs), `useChangeCount()` (all repos
 activity-bar badge and the status bar). A component given a `repoId` prop (`CommitBox`,
 `PrComposer`, `CodeReviewPanel`, `DiffEditor`'s `repo`) reads that repository instead of the active
 one; that is how Ship draws one set of steps per repository (`ShipMulti` over `ShipSteps`).
+
+### `voice.ts` — `useVoice`
+Voice mode's phase machine (`idle | listening | transcribing | thinking | waiting | speaking`), the
+last sentence heard, the `VoiceIntent` waiting for a yes, Octo's last reply, a bilingual `problem`,
+the cached `VoiceStatus`, the connected `tracker`, the ticket `choices` on screen, a log of the
+session (an entry Claude answered carries its markdown `detail`) and `answerId`, the answer open on
+screen (`showAnswer`, `planFromAnswer`).
+Actions: `listen(mode)` (`hold` = Space, `auto` = ends itself on silence) / `finish` / `cancelListening`, `submit(text)` (spoken or typed — one path),
+`editIntentText`, `pick(ticket)`, `fileTicket` / `planOnly` (a plan held with a tracker connected),
+`cancelThinking`, `confirm`, `discard`, `reset`. (`ui.taskRequest` — `requestTask` / `takeTask` —
+is the one-shot hand-off of *continue* / *run T3* to `TaskRunner`, beside `autopilotFor`.) Loudness is deliberately outside the store: `getVoiceLevel()`. Whether the mode
+is open is `ui.voiceOpen` (`setVoice` / `toggleVoice`).
 
 ### `theme.ts` — `useTheme`
 The active visual palette (`brasa` [default] | `brasa-dark` | `signal` | `abyss` |
@@ -563,7 +576,17 @@ is kept in `localStorage['octo.homeJob']` (default `plan`).
   closes it). `needsStartGate()` is the one test for whether to ask. Because a pull can bring in a
   teammate's spec, `planSpecFromTicket` refuses a ticket that already has one.
 
-- **The stage** (`JobScenes.tsx`) is a 560×320 drawing per job, animated with **GSAP** (a renderer
+- **The stage** (`JobScenes.tsx`) is a 560×320 drawing per job that tells the job **as the app
+  really does it**, in the agent board's vocabulary (cards, a `Wire` between the two things that
+  are joined, a spark along it while work moves): *ticket* — a sentence is typed, Claude drafts the
+  ticket and its criteria, the literal call `tickets:create` is shown, and only then a row lands in
+  the tracker; *plan* — ticket → `requirements.md` → `plan.md` with its diagram and tasks by wave,
+  stopping at the approval bar under the still orange dot; *run* — three agents in the `--ctx-*`
+  hues take a wave in parallel, each task's cells fill as its run goes, and the next wave starts
+  from the tasks it waited for; *hotfix* — a branch is cut from `main`, the pulse walks Reproduce →
+  Fix → Verify while the red line turns green, and the branch goes back. **The markup is the
+  finished frame**: each timeline begins by setting its own nodes back, so the still version needs
+  no second drawing. It is animated with **GSAP** (a renderer
   dependency) as one looping timeline built against the scene's own nodes inside a
   `gsap.context`, reverted on unmount — only the scene on screen has a timeline. It is coloured
   from the activity bar's tokens (`--actbar`, `--actbar-ink`, `--actbar-ink-strong`,
@@ -925,10 +948,56 @@ section, not a question that sends a simple spec to Clarify to answer the word "
 literal contracts + `## Critical Decisions`) is documented in
 [`data-model.md`](./data-model.md#planmd-anatomy-cursor-style).
 
-**Build** renders `TaskRunner` — the tasks as a **board sorted by state**
-(`components/build/TaskBoard.tsx`) beside the task it is pointed at, with the **connected flow** of
-dependencies (`components/build/TaskFlow.tsx`) one click away. Both sit on the activity bar's
-tokens (`--actbar*`) like Home's stage, take the same props, and scroll inside their own container.
+**Build** renders `TaskRunner` — the tasks as the **agent board** (`components/build/AgentBoard.tsx`,
+the default) or as a **board sorted by state** (`components/build/TaskBoard.tsx`), beside the task
+it is pointed at, with the **connected flow** of dependencies (`components/build/TaskFlow.tsx`) one
+click away. A third view, the **lanes** (`components/build/TaskLanes.tsx`), shows the same tasks on a time
+line. All of them sit on the activity bar's tokens (`--actbar*`) like Home's stage, take the same
+props, and scroll inside their own container. Which one is up is `TaskRunner`'s `boardView`
+(`'agents' | 'columns' | 'lanes'`), kept in `localStorage` as `octo.buildView`; each has buttons
+for the others (**Agents** / **Lanes** / **By state**).
+
+- **The lanes say when** — one lane per agent (same hues and icons as the agent board:
+  `agentTones` / `agentIcon` / `Avatar` are exported from `AgentBoard.tsx`), one bar per **run** of
+  a task. **Nothing is estimated:** a finished bar is a `runs` row (`history:list-runs` for the
+  spec, `source` = `task:` / `refine:` / `rework:` + the task id, its real `started_at` /
+  `ended_at`; `error` → failed, `cancelled` → dashed), a growing one is the live run's own
+  `startedAt` from the view, ending at the green *now* line. Rows still marked `running` in the DB
+  are skipped — they are either the live run or one the app was closed on. The list is re-read
+  when any task changes state (and once more 1.5 s later, since the row closes after the event).
+  Silences longer than 4 minutes are **folded** into a hatched 52px break labelled with what was
+  skipped, so yesterday's wave does not squeeze today's into a sliver; no stretch is drawn narrower
+  than 56px. Two tasks of one agent at the same time take two rows of its lane. A task with no run
+  waits in its lane's **Not run yet** queue (dashed = locked); a finished task with no run on
+  record is counted in a footnote. Under the lanes, one row per running or failed task carries the
+  action (Stop / Answer / Retry), or *Next · Start task* when nothing runs. A click selects the
+  task for the side panel, a double click opens its run. No IPC was added.
+
+- **The agent board is three kinds of row joined by lines** — who works, on what, what came out.
+  *Agents*: every agent a task has or will get (`agentOf`, built in `TaskRunner` from the run's own
+  agent or the same `routeAgent` call the run will make), with done/total and a green dot while one
+  of its tasks runs. *Tasks*: one row per wave; a card carries the state icon, the task, its agent
+  in the agent's hue, one line (the run's last line / the error / the question / what it waits
+  for), a 16-cell bar that is **the run's last lines** (a tool call brighter than text — never a
+  made-up progress figure) and one action. *Written, not committed yet*: the folders this spec's
+  task runs wrote, from the git store's `authors` (so it empties on commit; six at most).
+  Hues are the four `--ctx-*` tokens in order of first appearance, with `spec-task-executor` in
+  neutral ink; green stays "done/running", the mark colour and `bad` stay "waits on you".
+- **The board is measured, and centred.** A `ResizeObserver` reads the room; the board is as many
+  columns as its widest row needs (or as fit at 212px), every card the same width (≤ 340px), and
+  the block is centred with a 34px margin kept free on each side. Rows are `flex` and centred too,
+  so three agents sit over the middle of five tasks instead of against the left edge.
+- **The lines are measured too.** A layout effect reads every `[data-ab]` box and one SVG behind the
+  cards draws the edges: agent → task solid in the agent's hue, task → task dashed until the
+  dependency is done, task → folder. Between neighbouring rows a line goes down-across-down in its
+  own lane in the gap; past a row of cards it goes **round the block**, down the free margin on the
+  side its target is nearer to — rows are centred, so no column gutter lines up from one row to the
+  next, and a line that came out from under a card would read as that card's. **An agent's line is
+  drawn at rest only where work is** (the wave in turn, and any task that runs, asks or failed);
+  the others appear while a card they touch is pointed at — otherwise the board is a web. Cards are
+  opaque (`.k-ab-card`). A **spark** (`.k-ab-spark`) exists only while that run is live and not
+  paused on a question; under reduced motion there is none. Hover or focus sets the highlight:
+  edges and cards not joined to it fade.
 
 - **The board is four columns — Blocked · Ready · Running · Done** — and a task sits in the column
   for its state (`locked` / `ready`, `queued` and `failed` / `running` / `done`; `queued` is a ready
@@ -1181,13 +1250,14 @@ same place (New · Edit · Delete), the same in-place delete confirm. Steering w
   (`stores/theme.ts`; literal rgb values copied from `styles.css`, because an inactive palette
   cannot be read from CSS variables), the current one marked. Then **Code syntax**: file-viewer
   colour themes + installable languages.
-- **Settings** (`SettingsView variant="page"`) — four headed groups: **Connection** (backend, API
+- **Settings is no longer a section of Library** — see *Settings* below. `SettingsView` still holds
+  the controls, as six sections: **Connection** (backend, API
   key, CLI status; one line says the key field appears with the Anthropic API backend, and *Save
   and check* validates the key through `useModels.refresh` — the existing `models:list` call, no
   new network path — showing *Key accepted* or the error), **Models** (global model + **planning
   model**), **Repository** (project directory + GitHub status), **Advanced** (permissions, the
   **parallel agents** stepper — the same `maxConcurrency` as the Runs panel — and a link to
-  Tickets where the read-only MCP list used to be), and a **Danger zone** (`DangerZone`) that
+  Tickets where the read-only MCP list used to be), **Voice**, and a **Danger zone** (`DangerZone`) that
   wipes the specs on disk and the history DB — two toggles with live counts from `data:usage`, a
   this-project / every-project scope for the history, a typed `RESET` confirmation, and a hard
   block while any run is in flight. On success it calls `ui.closeSpec()`,
@@ -1198,6 +1268,57 @@ same place (New · Edit · Delete), the same in-place delete confirm. Steering w
   collapsed **Advanced** disclosure with the per-step agent pins and the single skill-injection
   toggle. *Reset routing settings* is confirmed in place and says what it resets (pins, the toggle
   and the disabled skills).
+
+## Settings (`views/SettingsSurface.tsx`)
+
+A surface of its own (`Surface 'settings'`, a button in the activity bar, `ui.openSettings(section?)`,
+one ⌘K entry per section). It used to be Library's last section; `openLibrary('settings')` now
+redirects here and `settings` is gone from `LIBRARY_SECTIONS` (the id stays in `LibrarySection`,
+so callers and the guides' `goto: library:settings` did not have to move).
+
+- **An index and one section.** `SETTINGS_SECTIONS` = Connection · Models · Repository · Advanced ·
+  Voice · Danger zone (`ui.settingsSection`). The index on the left says what each section
+  *decides*; under `lg` it becomes a scrolling row.
+- **Each section is a how-to**, in this order: a lead paragraph (what the section is for and when
+  you need it), **How to set it up** — numbered steps in the order you take them —, **The
+  settings** (`<SettingsView variant="page" section={id} />`: that one group, with no heading of
+  its own) and **Go further** (the full guide in the non-modal overlay, and the screens the
+  section points at). The copy lives in `copy()` in the same file. **A step names a control by the
+  words on it**, in both languages — rename a control in `SettingsView` / `VoiceSettings` and its
+  step changes here in the same commit.
+- `SettingsView` without `section` still renders everything (the `panel` variant).
+
+## affectUI components (`src/components/ui/`)
+
+The free, MIT-licensed components of [affectUI](https://github.com/flohoeller/affectui) (clean
+style), copied **unmodified** with their licence (`LICENSE-affectui.txt`; rules in the folder's
+`README.md`). Each is one `.tsx` that injects its own CSS through React 19's
+`<style href precedence>` — which is why the renderer is on **React 19** and why the CSP's
+`style-src 'unsafe-inline'` matters to them.
+
+| File | Used by |
+| --- | --- |
+| `switch-clean` | every on/off setting: Settings (permissions, Danger zone), `VoiceSettings`, `HooksStudio`, `SyntaxStudio`, `RouterStudio` |
+| `segmented-control-clean` | Activity's tab strip |
+| `tips-panel-clean` | Settings › *Go further* |
+| `kbd-clean` | shortcuts inside Settings' steps |
+| `empty-state-clean` | the History tab with no runs |
+
+- **Never edit a file there, and never restyle one from outside** (no Tailwind classes reaching
+  into it). Content and props only.
+- **They follow the six palettes through tokens.** `styles.css` → *affectUI design tokens* maps
+  `--aui-ink`, `--aui-surface`, `--aui-primary`, `--aui-border`, `--aui-radius`… to Octo's own
+  (`--ink-50`, `--card`, `--accent`, `--line`, `--radius-md`…) once, on `:root`; a theme changes
+  them by changing its own tokens. Shades a component does not read from a token switch on a
+  `.dark` class, which `stores/theme.ts` sets for every palette but Brasa and Daylight.
+- **They sit on the page ground, not on `--actbar`.** Home's stage and Build's boards are dark in
+  every theme; a component themed for paper would be wrong there, so those keep Octo's own parts.
+- **Their own text is English** (the Tips panel's `n/m done` counter): a prop that is not there
+  cannot be translated without editing the file.
+- **Only free items.** The agent components (Agent Board, Agent Tree…) are affectUI Pro: paid, not
+  in the repository, and not ours to reconstruct. `build/AgentBoard.tsx` is Octo's own component,
+  written from the idea of such a board over Octo's data.
+- Adding one: copy `components/<slug>-clean.tsx` from the repository, use it, add a row above.
 
 ## Agent routing — `src/lib/agentRouter.ts`
 
@@ -1326,6 +1447,35 @@ phase, so leaving does not also close whatever sits behind it.
   a bottom-centre pill — *Back to Quick Start · n of 3* — with a close button. Nothing in that
   store is persisted. *Start one* opens Home's *Make a plan* requirement box (`focusComposer()`).
 - Steps and `TIPS` are `{en, es}` pairs.
+
+## Voice mode (`views/VoiceMode.tsx` + `components/voice/` + `lib/voice*.ts`)
+
+A **full-window mode** like Quick Start and Zen, mounted in `App.tsx` on `ui.voiceOpen` (⌘⇧V, the
+**Voice** `LabelButton` in `CommandBar`, a ⌘K command). Three flex columns that wrap: what is in
+flight (`useRunFeed` per run) and the last commands · the orb, the reply as the headline, the
+waveform, the buttons and a typed-command box · *What I am about to do*, the numbered *Open tickets
+with no plan* list (`TicketChoices`, digits 1–9 pick) and *You can say*. Under the centre column
+sits the `AnswerPanel` — Claude's last answer as markdown (`.k-voice-md` remaps the ink scale to
+the `--actbar*` inks so `.md` reads on this ground in the light palettes too), with *Make a plan
+from this* and *Copy*; the orb shrinks while one is open.
+
+- It paints on `--actbar*` directly (the one dark ground in every palette), never on theme text
+  classes, which are near-black in the light palettes.
+- Keys are handled on the **capture phase** so nothing reaches the screen behind: hold Space =
+  talk, Enter = confirm while `waiting`, Esc = stop listening → leave a field → discard → exit.
+- Exactly one filled button at a time (*Talk* when idle, *Done* while listening, the confirm label
+  while waiting); the only orange is the ring and the dot of a command that waits on you.
+- `lib/voiceIntent.ts` (parser), `lib/voiceActions.ts` (carry out + the English reply lines),
+  `lib/voiceCapture.ts` (microphone → WAV), `lib/voiceSpeak.ts` (the local Jarvis voice through
+  Web Audio with a real level meter, or `speechSynthesis` en-GB — and the fallback between them),
+  `lib/voiceConverse.ts` (the read-only Claude run that answers what is no command and may propose
+  one as `COMMAND: …`).
+- `voice/VoiceSettings.tsx` is the *Voice* group of Settings, before the Danger zone.
+
+A new voice command is: a pattern + intent in `voiceIntent.ts`, a case in `runVoiceIntent`, a line
+in the mode's *You can say* and in the `voice-mode` guide (both languages). If it starts a run or
+writes, add it to `needsConfirm`; add its phrasing to `voiceConverse.ts`'s list too, or Claude
+cannot propose it. See `subsystems.md` → Voice mode.
 
 ## Guides (`guides/` + `lib/guides.ts` + `views/GuideView.tsx`)
 

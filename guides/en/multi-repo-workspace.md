@@ -14,7 +14,7 @@ You end up with one workspace that holds, say, `api` and `web`, a single spec wh
 
 A workspace that is one repository needs none of this and keeps working exactly as before.
 
-1. Open the folder that **contains** the repositories (**Library › Settings › Repository › Open another folder…**). That folder gets its own `.octo/`, where the specs, hooks and steering for the whole workspace live. It does not need to be a git repository itself.
+1. Open the folder that **contains** the repositories (**Settings › Repository › Open another folder…**). That folder gets its own `.octo/`, where the specs, hooks and steering for the whole workspace live. It does not need to be a git repository itself.
 2. Under **Repositories in this workspace**, Octo lists the git repositories it found in the folder. Check the id beside each one, then press **Add**. The id is the name tasks will use (`[api]`) and it cannot be changed later. A repository somewhere else on disk is added with **Add a repository…**.
 3. Fill in the line under each repository: what it is, in a few words (`REST API (NestJS)`). Claude reads it to decide where each piece of work goes.
 4. Write the requirements and draft the plan as usual. The plan now names files as `api/src/…` and every task carries its repository: `- [ ] T1 [api] @backend-expert: …`. One task, one repository.

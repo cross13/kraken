@@ -42,6 +42,7 @@ export function EditorTabs() {
         activity: t('Activity', 'Actividad'),
         library: t('Library', 'Librería'),
         learn: t('Learn', 'Aprender'),
+        settings: t('Settings', 'Ajustes'),
       }[surface];
   const pinned = (active: boolean) =>
     cn(

@@ -44,7 +44,7 @@ const TRACES = 'M 38,152 L 52,152 L 60,160 L 72,160 M 162,152 L 148,152 L 140,16
 function Eyes({ state, light, mark }: { state: MascotState; light: string; mark: boolean }) {
   const fill = { fill: light };
   const stroke = { stroke: light };
-  const both = (draw: (dx: number) => JSX.Element) => [0, 40].map((dx) => <g key={dx}>{draw(dx)}</g>);
+  const both = (draw: (dx: number) => React.JSX.Element) => [0, 40].map((dx) => <g key={dx}>{draw(dx)}</g>);
 
   // The mark is furniture: at rest it looks at you rather than scanning.
   if (state === 'work' && !mark) {

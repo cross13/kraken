@@ -97,7 +97,7 @@ spec never has the key. See [`subsystems.md`](./subsystems.md) → Multi-repo wo
 
 ## Starting clean
 
-Library › Settings › **Danger zone** (`DangerZone` in `SettingsView`, IPC `data:reset`) wipes the
+Settings › **Danger zone** (`DangerZone` in `SettingsView`, IPC `data:reset`) wipes the
 data the SDD loop produces so a workspace can restart on the current methodology: the spec folders
 under `.octo/specs` (plus anything stranded in a pre-rename `.kraken/specs`) and the mirrored
 history rows — scoped to this workspace or to every workspace. Deletion order matters: `errors`
@@ -300,6 +300,16 @@ the agent graph would treat the stale row as live and spin a finished task forev
   distinct from `ModelSource` (`explicit | settings-default | cli-default | api-default`), which
   records **how a given run resolved its model**. Don't conflate them. Nothing is persisted —
   discovery is recomputed on demand.
+
+## Voice settings (`electron-store` → `voice`)
+
+`VoiceSettings` (`electron/shared/types.ts`), stored app-wide, not per workspace:
+`modelPath` (`null` = search the usual folders), `language` (`'auto' | 'en' | 'es'`, what is
+dictated), `speak` (read replies aloud, default on), `speechEngine` (`'jarvis'` = the local Jarvis voice when
+installed, else the system one — the default; `'system'` = always the system synthesiser) and
+`voiceName` (the system synthesiser's voice; `null` = the first installed British English one), `localVoice` (the local engine's voice, a `LocalVoice.id` from `electron/shared/voices.ts`; default `af_heart`), `conversation` (listen again after a reply; default off) and `honorific` (how Octo addresses the user now and then; letters only, ≤ 24 chars, default empty). `VoiceStatus` is computed on demand and never stored; `VoiceTranscript` is
+the result of one `voice:transcribe` and `VoiceSpeech` of one `voice:synthesize`. No utterance — audio or text — is persisted, and
+`data:reset` leaves these settings alone like every other setting.
 
 ## Renderer preferences (`localStorage`)
 

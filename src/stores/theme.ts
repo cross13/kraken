@@ -105,6 +105,8 @@ function load(): Theme {
 
 function apply(theme: Theme) {
   document.documentElement.dataset.theme = theme;
+  // The affectUI components (components/ui) key their built-in dark shades on this class.
+  document.documentElement.classList.toggle('dark', theme !== 'brasa' && theme !== 'daylight');
   try {
     localStorage.setItem(STORAGE_KEY, theme);
   } catch {

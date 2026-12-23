@@ -52,6 +52,8 @@ import { tr, useT } from '../../lib/i18n';
 import { TaskInspector } from './TaskInspector';
 import { TaskFlow, TaskFocus, type PreviewLine, type TaskView } from '../build/TaskFlow';
 import { TaskBoard } from '../build/TaskBoard';
+import { AgentBoard } from '../build/AgentBoard';
+import { TaskLanes } from '../build/TaskLanes';
 import type { SkillMeta, SpecMeta, WorkspaceRepo } from '../../../electron/shared/types';
 
 interface Props {
@@ -95,6 +97,15 @@ export function TaskRunner({
   const [inspectId, setInspectId] = useState<string | null>(null);
   // The connected flow (which task waits for which), opened over the board on demand.
   const [graphOpen, setGraphOpen] = useState(false);
+  /** Build's view of the tasks: who works on what (`agents`), or sorted by state (`columns`). */
+  const [boardView, setBoardViewState] = useState<'agents' | 'columns' | 'lanes'>(() => {
+    const v = localStorage.getItem('octo.buildView');
+    return v === 'columns' || v === 'lanes' ? v : 'agents';
+  });
+  const setBoardView = (v: 'agents' | 'columns' | 'lanes') => {
+    localStorage.setItem('octo.buildView', v);
+    setBoardViewState(v);
+  };
   useEffect(() => {
     if (!graphOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -934,6 +945,21 @@ export function TaskRunner({
     if (!stats.allDone && !anyRunning && !autopilotOn) void autopilotRef.current();
   }, [autopilotAsked, meta.id, meta.phase, doc.tasks.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Voice mode's *continue* and *run T3*: one task, asked for from outside.
+  // The same rules as the card's own button apply — a task that is done,
+  // already running or still blocked is not started.
+  const runOneRef = useRef({ runTask, runNext });
+  runOneRef.current = { runTask, runNext };
+  const taskAsked = useUi((s) => s.taskRequest?.specId === meta.id);
+  useEffect(() => {
+    if (!taskAsked || meta.phase !== 'build' || doc.tasks.length === 0) return;
+    const req = useUi.getState().takeTask(meta.id);
+    if (!req) return;
+    if (!req.taskId) return runOneRef.current.runNext();
+    const task = doc.tasks.find((t) => t.id.toUpperCase() === req.taskId);
+    if (task && !task.done && canRun(task, doc.tasks)) runOneRef.current.runTask(task);
+  }, [taskAsked, meta.id, meta.phase, doc.tasks.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // When autopilot (or anything else) flips the phase to done, land on Ship.
   const prevPhaseRef = useRef(meta.phase);
   useEffect(() => {
@@ -1301,6 +1327,14 @@ export function TaskRunner({
       <div className="flex-1 min-h-0 flex flex-col xl:flex-row gap-3 p-3">
         <div className="flex-1 min-h-[280px] min-w-0 flex flex-col gap-2">
           {(() => {
+            // Who is on each task: the run's own agent, or the one the router will pick.
+            const agentOf: Record<string, string | null> = Object.fromEntries(
+                    doc.tasks.map((x) => [
+                      x.id,
+                      views[x.id]?.agent ??
+                        routeAgent({ kind: 'task-execute', taskAgent: x.agent, taskText: x.description }, agentsFor(x), selectedAgent).name,
+                    ])
+                  );
             const board = {
               groups,
               views,
@@ -1337,9 +1371,32 @@ export function TaskRunner({
                   <TaskFlow {...board} compact />
                 </div>
               </div>
+            ) : boardView === 'agents' ? (
+              <div className="flex-1 min-h-0">
+                <AgentBoard
+                  {...board}
+                  specId={meta.id}
+                  agentOf={agentOf}
+                  onOpenGraph={() => setGraphOpen(true)}
+                  onOpenColumns={() => setBoardView('columns')}
+                  onOpenLanes={() => setBoardView('lanes')}
+                />
+              </div>
+            ) : boardView === 'lanes' ? (
+              <div className="flex-1 min-h-0">
+                <TaskLanes
+                  {...board}
+                  specId={meta.id}
+                  root={root}
+                  agentOf={agentOf}
+                  onOpenGraph={() => setGraphOpen(true)}
+                  onOpenColumns={() => setBoardView('columns')}
+                  onOpenAgents={() => setBoardView('agents')}
+                />
+              </div>
             ) : (
               <div className="flex-1 min-h-0">
-                <TaskBoard {...board} onOpenGraph={() => setGraphOpen(true)} />
+                <TaskBoard {...board} onOpenGraph={() => setGraphOpen(true)} onOpenAgents={() => setBoardView('agents')} onOpenLanes={() => setBoardView('lanes')} />
               </div>
             );
           })()}

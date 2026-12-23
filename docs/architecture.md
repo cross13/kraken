@@ -12,7 +12,7 @@ typed IPC bridge.** Never reach across a layer any other way.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  Renderer (src/)  —  React 18 + Tailwind + Zustand                │
+│  Renderer (src/)  —  React 19 + Tailwind + Zustand                │
 │  UI, client state. Talks to the backend ONLY via window.octo.*  │
 └──────────────────────────────┬────────────────────────────────────┘
                                │  window.octo.<ns>.<method>()
@@ -68,10 +68,10 @@ method here, or the renderer can't reach it. See [`ipc-contract.md`](./ipc-contr
 
 ### Renderer — `src/`
 
-React 18 + Tailwind + Zustand. Stores (`src/stores/`): `workspace`, `chat`, `ui`, the
+React 19 + Tailwind + Zustand. Stores (`src/stores/`): `workspace`, `chat`, `ui`, the
 `orchestrator` registry of in-flight runs, plus `models`/`moduleConfig`/`syntax`/`theme`.
 **IDE shell**: `CommandBar` → `ActivityBar` → `SideBar` (Explorer · Search · Changes · Specs) → the
-editor area (`EditorTabs` over a surface — Home · Spec · Activity · Library · Learn — or a file /
+editor area (`EditorTabs` over a surface — Home · Spec · Activity · Library · Learn · Settings — or a file /
 diff tab) with the panel under it (Runs · Terminal · History — the only place those live), the Assistant (⌘J) on the right, a `StatusBar`, and a
 slide-over `OverlayPanel` for detail views that are not files. See [`renderer.md`](./renderer.md).
 

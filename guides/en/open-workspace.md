@@ -12,7 +12,7 @@ check: library
 
 You end up with a repository open, Octo's bundled library installed next to your own `.claude/` setup, and the three steering docs ready to fill in.
 
-1. On Home, press **Open folder** and pick the repository you want to work in. Later you can switch from the project pill in the command bar, or **Change directory…** in **Library › Settings**. Claude runs with this folder as its working directory, so it sees your code and your `CLAUDE.md`. Agents and skills already in `.claude/` (and `~/.claude/`) load on their own.
+1. On Home, press **Open folder** and pick the repository you want to work in. Later you can switch from the project pill in the command bar, or **Change directory…** in **Settings**. Claude runs with this folder as its working directory, so it sees your code and your `CLAUDE.md`. Agents and skills already in `.claude/` (and `~/.claude/`) load on their own.
 2. Until Octo's own library is installed, Home shows a one-line notice. Press **Install defaults** on it (the same button is the third row of Quick Start), or **Install or update Octo's defaults** in the strip at the top of **Library**. Either one installs the whole set:
    - 12 agents and 7 skills into `.claude/agents/` and `.claude/skills/`
    - 3 steering scaffolds (`product.md`, `tech.md`, `structure.md`) into `.octo/steering/`

@@ -1,6 +1,7 @@
 import { openQuickStart } from '../stores/quickStartDock';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import {
+  Mic,
   Search,
   FileCode2,
   FileText,
@@ -41,6 +42,8 @@ import {
   PANEL_TABS,
   PANEL_LABEL,
   LIBRARY_SECTIONS,
+  SETTINGS_SECTIONS,
+  SETTINGS_LABEL,
   LIBRARY_LABEL,
   SIDE_LABEL,
   SURFACE_LABEL,
@@ -145,6 +148,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       });
     }
     out.push({
+      id: 'cmd:voice',
+      label: t('Voice mode', 'Modo voz'),
+      hint: t('⌘⇧V · say what Octo should do', '⌘⇧V · decile a Octo qué hacer'),
+      icon: <Mic size={15} />,
+      group: commands,
+      run: () => ui().setVoice(true),
+    });
+    out.push({
       id: 'cmd:assistant',
       label: t('Show or hide the Assistant', 'Mostrar u ocultar el Assistant'),
       hint: '⌘J',
@@ -227,6 +238,15 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       group: goTo,
       run: () => ui().setSurface('learn'),
     });
+    for (const id of SETTINGS_SECTIONS) {
+      out.push({
+        id: `dest:settings:${id}`,
+        label: `${t(...SURFACE_LABEL.settings)} — ${t(...SETTINGS_LABEL[id])}`,
+        icon: <Settings size={15} />,
+        group: goTo,
+        run: () => ui().openSettings(id),
+      });
+    }
     for (const id of ACTIVITY_VIEWS) {
       const Icon = ACTIVITY_ICON[id];
       out.push({

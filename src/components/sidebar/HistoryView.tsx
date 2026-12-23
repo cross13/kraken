@@ -5,6 +5,7 @@ import { useUi } from '../../stores/ui';
 import { cn } from '../../lib/cn';
 import { useT, type Translate } from '../../lib/i18n';
 import type { RunRow } from '../../../electron/shared/types';
+import { EmptyState } from '../ui/empty-state-clean';
 
 type FilterStatus = 'all' | 'error' | 'done' | 'cancelled';
 
@@ -98,14 +99,15 @@ export function HistoryView() {
       <div className="flex-1 min-h-0 k-scroll">
         <div className="k-wide pb-8">
           {filtered.length === 0 ? (
-            <p className="text-[12.5px] text-faint leading-relaxed py-6">
-              {status === 'all'
-                ? t(
-                    'No runs recorded yet. Every chat, spec draft, task, and hook run lands here.',
-                    'Todavía no hay runs registrados. Cada chat, redacción de spec, tarea y hook queda acá.'
-                  )
-                : t('No runs with this status.', 'No hay runs con este estado.')}
-            </p>
+            <EmptyState
+              className="mt-6"
+              title={status === 'all' ? t('No runs recorded yet', 'Todavía no hay runs registrados') : t('No runs with this status', 'No hay runs con este estado')}
+              text={
+                status === 'all'
+                  ? t('Every chat, spec draft, task, and hook run lands here.', 'Cada chat, redacción de spec, tarea y hook queda acá.')
+                  : t('Pick another status above to see the rest.', 'Elegí otro estado arriba para ver el resto.')
+              }
+            />
           ) : (
             /* Table scrolls inside its own container so the surface never
                scrolls horizontally on a narrow window. */

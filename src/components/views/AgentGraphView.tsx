@@ -56,7 +56,7 @@ import { cn } from '../../lib/cn';
 import { useT, type Translate } from '../../lib/i18n';
 
 // Icon per run group — kept in the view (JSX) rather than the pure data layer.
-const GROUP_ICON: Record<RunGroup, (p: { size?: number }) => JSX.Element> = {
+const GROUP_ICON: Record<RunGroup, (p: { size?: number }) => React.JSX.Element> = {
   execution: (p) => <ListChecks {...p} />,
   spec: (p) => <FileText {...p} />,
   hook: (p) => <Zap {...p} />,
@@ -65,7 +65,7 @@ const GROUP_ICON: Record<RunGroup, (p: { size?: number }) => JSX.Element> = {
 };
 
 // Icon per RunKind, for the compact badge on a loose-run node.
-const KIND_ICON: Record<RunKind, (p: { size?: number }) => JSX.Element> = {
+const KIND_ICON: Record<RunKind, (p: { size?: number }) => React.JSX.Element> = {
   task: (p) => <ListChecks {...p} />,
   refine: (p) => <Wand2 {...p} />,
   polish: (p) => <Sparkles {...p} />,

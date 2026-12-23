@@ -13,6 +13,7 @@ import {
   PRIMARY_BTN,
 } from '../ModuleShell';
 import { HookEditor, hookTriggers } from './HookEditor';
+import { Switch } from '../ui/switch-clean';
 
 /**
  * Hooks — list on the left, the hook's form on the right, like the other
@@ -249,28 +250,18 @@ function HookRow({
           </span>
         </span>
       </button>
-      <button
-        onClick={() => void toggle()}
-        role="switch"
-        aria-checked={hook.enabled}
+      <Switch
+        className="shrink-0 mt-2.5 mr-2"
+        size="sm"
+        checked={hook.enabled}
+        onChange={() => void toggle()}
         aria-label={
           hook.enabled
             ? t(`Turn off ${hook.title || hook.id}`, `Apagar ${hook.title || hook.id}`)
             : t(`Turn on ${hook.title || hook.id}`, `Encender ${hook.title || hook.id}`)
         }
         title={hook.enabled ? t('On — click to turn off', 'Encendido — clic para apagar') : t('Off — click to turn on', 'Apagado — clic para encender')}
-        className={cn(
-          'w-8 h-[18px] rounded-full p-0.5 transition shrink-0 mt-2.5 mr-2',
-          hook.enabled ? 'bg-accent' : 'bg-ink-700'
-        )}
-      >
-        <span
-          className={cn(
-            'block w-3.5 h-3.5 rounded-full bg-white transition-transform',
-            hook.enabled && 'translate-x-3.5'
-          )}
-        />
-      </button>
+      />
     </div>
   );
 }

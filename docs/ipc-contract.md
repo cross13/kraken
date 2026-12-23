@@ -253,7 +253,7 @@ the renderer has shown the exact body + inline comments. Backed by `electron/git
 `usage(root)` → `DataUsage` (spec folders on disk, incl. any left in a pre-rename
 `.kraken/specs`, plus history-row counts for this workspace and for every workspace).
 `reset(root, opts: DataResetOptions)` → `DataResetReport` — the **Danger zone** wipe behind
-Library › Settings: deletes spec folders on disk and/or history rows (`historyScope:
+Settings: deletes spec folders on disk and/or history rows (`historyScope:
 'workspace' | 'all'`, `clearHistory` in `db.ts`, one transaction + `VACUUM`). It never touches
 settings, secrets, agents, skills, hooks or steering, refuses a path outside the specs
 directory, and **throws while any run is active** so nothing writes a spec back mid-delete.
@@ -296,6 +296,21 @@ data)` and `resize(termId, cols, rows)` are fire-and-forget `send`s; `kill(termI
 This is the only free-form input path to a Claude process; a `claude:stream` run only ever takes
 the answer to a question it asked (`claude.answer`).
 See [`subsystems.md`](./subsystems.md) → Terminals.
+
+### `voice`
+Voice mode's main-process half. `status()` (`voice:status`) → `VoiceStatus`: whether the
+whisper.cpp CLI was found, which model file resolves and whether it exists, the OS microphone
+permission, and the stored `VoiceSettings`. `setSettings(patch)` (`voice:set-settings`) validates
+and stores a partial `VoiceSettings`. `pickModel()` (`voice:pick-model`) opens a file dialog for a
+`.bin` model and stores the choice. `micAccess()` (`voice:mic-access`) asks the OS for the
+microphone (macOS `askForMediaAccess`). `transcribe(wav)` (`voice:transcribe`) takes one utterance
+as a `Uint8Array` (16 kHz mono 16-bit WAV, ≤ 12 MB) and returns a `VoiceTranscript`
+(`{ok, text, ms}` or `{ok:false, error}`) — one local process per call, nothing kept on disk.
+`synthesize(text)` (`voice:synthesize`) says one reply with the local engine, in the voice stored as `VoiceSettings.localVoice` (read in the main process, never passed by the renderer), and returns a
+`VoiceSpeech` (`{ok, wav, ms}` — a 24 kHz mono WAV — or `{ok:false, error}`); `warm()`
+(`voice:warm`) loads that voice's model ahead of the first reply and returns whether it could.
+There is no streaming channel: an utterance, and a reply, is one invoke.
+See [`subsystems.md`](./subsystems.md) → Voice mode.
 
 ### `shell`
 `openUrl(url)` (`invoke` on `shell:open-url`) — opens an http(s) URL in Google Chrome (falls back

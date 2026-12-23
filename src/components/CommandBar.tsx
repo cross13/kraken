@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Search, Cpu, Terminal, Cloud, Check, MessageSquare, CircleHelp, FolderOpen } from 'lucide-react';
+import { Search, Cpu, Terminal, Cloud, Check, MessageSquare, CircleHelp, FolderOpen, Mic } from 'lucide-react';
 import { useUi } from '../stores/ui';
 import { useWorkspace } from '../stores/workspace';
 import { useOrchestrator } from '../stores/orchestrator';
@@ -13,7 +13,7 @@ import { GUIDES, currentGoto, guidesFor } from '../lib/guides';
  * The title bar — part of the dark app frame. The folder's name, then a search
  * field that opens the ⌘K palette; on the right only what is said in words: the
  * live-runs pill (opens the panel on Runs), the model in use (opens Settings),
- * Guides for this screen, and the Assistant toggle. The branch lives in the
+ * Voice mode, Guides for this screen, and the Assistant toggle. The branch lives in the
  * status bar, and the theme and the Travel Display are ⌘K commands.
  */
 export function CommandBar() {
@@ -27,6 +27,8 @@ export function CommandBar() {
   const toggleAssistant = useUi((s) => s.toggleAssistant);
   const assistantOpen = useUi((s) => s.assistantOpen);
   const guideOpen = useUi((s) => s.overlay?.kind === 'guide');
+  const voiceOpen = useUi((s) => s.voiceOpen);
+  const toggleVoice = useUi((s) => s.toggleVoice);
 
   const running = useOrchestrator(
     (s) =>
@@ -148,6 +150,14 @@ export function CommandBar() {
               <Cloud size={11} className="text-warn" />
             )}
           </button>
+          <LabelButton
+            active={voiceOpen}
+            onClick={toggleVoice}
+            title={t('Say what Octo should do (⌘⇧V)', 'Decile a Octo qué hacer (⌘⇧V)')}
+            label={t('Voice', 'Voz')}
+          >
+            <Mic size={14} />
+          </LabelButton>
           <LabelButton
             active={guideOpen}
             onClick={toggleHelp}

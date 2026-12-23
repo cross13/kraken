@@ -11,7 +11,7 @@ goto: library:settings
 
 Definís qué modelo de Claude corre tu trabajo y, si querés, un segundo para los pasos que son sobre todo pensar.
 
-1. Abrí **Library › Ajustes** y buscá el grupo **Modelos**. La lista de **Modelo** se descubre, no está fija en el código. Apretá el ícono de refrescar al lado del título para volver a buscar; también se vuelve a buscar cuando cambiás de proyecto o guardás o borrás una API key.
+1. Abrí **Ajustes** y elegí la sección **Modelos**; los pasos de arriba dicen para qué sirve cada opción. La lista de **Modelo** se descubre, no está fija en el código. Apretá el ícono de refrescar al lado del título para volver a buscar; también se vuelve a buscar cuando cambiás de proyecto o guardás o borrás una API key.
 2. Leé el chip de cada fila, que dice cómo sabe Octo de ese modelo:
    - **tu cuenta** — Anthropic lo lista para tu clave guardada.
    - **tu Claude Code** — nombrado en tus ajustes de Claude Code (`~/.claude/settings.json`, el `.claude/settings.json` del proyecto o `settings.local.json`) o en `$ANTHROPIC_MODEL`. Así aparecen los alias que el catálogo no conoce.

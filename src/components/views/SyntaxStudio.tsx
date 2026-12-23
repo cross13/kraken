@@ -19,6 +19,7 @@ import { cn } from '../../lib/cn';
 import { ConfirmButton } from '../ConfirmButton';
 import { ModuleHeader, ModuleSection, Explainer, Callout } from '../ModuleShell';
 import { LibDialogShell, LibField } from './AgentsStudio';
+import { Switch } from '../ui/switch-clean';
 
 const SAMPLE = `// fits the best agent to each task
 function route(task: Task): Agent {
@@ -433,21 +434,17 @@ function PrefToggle({
   onChange: (v: boolean) => void;
 }) {
   return (
-    <button
-      onClick={() => onChange(!value)}
-      role="switch"
-      aria-checked={value}
-      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-elev/40 text-left"
-    >
-      <span className="text-dim shrink-0">{icon}</span>
-      <div className="min-w-0 flex-1">
-        <div className="text-[12.5px] text-ink-100">{label}</div>
-        <div className="text-[11px] text-faint">{hint}</div>
-      </div>
-      <span className={cn('w-9 h-5 rounded-full p-0.5 transition shrink-0', value ? 'bg-accent' : 'bg-ink-700')}>
-        <span className={cn('block w-4 h-4 rounded-full bg-white transition-transform', value && 'translate-x-4')} />
-      </span>
-    </button>
+    <div className="flex items-start gap-3 px-3 py-2.5 rounded-lg bg-elev/40">
+      <span className="text-dim shrink-0 mt-0.5">{icon}</span>
+      <Switch
+        className="flex-1 min-w-0"
+        placement="end"
+        label={label}
+        description={hint}
+        checked={value}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+    </div>
   );
 }
 

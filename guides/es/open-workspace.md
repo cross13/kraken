@@ -12,7 +12,7 @@ check: library
 
 Terminás con un repositorio abierto, la librería de Octo instalada al lado de tu propio `.claude/`, y los tres docs de steering listos para completar.
 
-1. En Home, tocá **Abrir carpeta** y elegí el repositorio donde vas a trabajar. Después podés cambiarlo desde el pill del proyecto en la barra de arriba, o con **Change directory…** en **Library › Settings**. Claude corre con esa carpeta como directorio de trabajo, así que ve tu código y tu `CLAUDE.md`. Los agentes y skills que ya tengas en `.claude/` (y en `~/.claude/`) se cargan solos.
+1. En Home, tocá **Abrir carpeta** y elegí el repositorio donde vas a trabajar. Después podés cambiarlo desde el pill del proyecto en la barra de arriba, o con **Change directory…** en **Ajustes**. Claude corre con esa carpeta como directorio de trabajo, así que ve tu código y tu `CLAUDE.md`. Los agentes y skills que ya tengas en `.claude/` (y en `~/.claude/`) se cargan solos.
 2. Hasta que la librería de Octo esté instalada, Home muestra un aviso de una línea. Tocá **Instalar defaults** ahí (el mismo botón es la tercera fila de Quick Start), o **Instalar o actualizar los defaults de Octo** en la franja de arriba de **Library**. Cualquiera de los dos instala todo el set:
    - 12 agentes y 7 skills en `.claude/agents/` y `.claude/skills/`
    - 3 scaffolds de steering (`product.md`, `tech.md`, `structure.md`) en `.octo/steering/`

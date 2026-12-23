@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, MessageCircleQuestion, Play, RotateCcw, Square, Workflow } from 'lucide-react';
+import { AlertTriangle, GanttChart, MessageCircleQuestion, Network, Play, RotateCcw, Square, Workflow } from 'lucide-react';
 import type { ParsedTask } from '../../lib/tasks';
 import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
@@ -126,6 +126,8 @@ export function TaskBoard({
   onStop,
   onRunWave,
   onOpenGraph,
+  onOpenAgents,
+  onOpenLanes,
 }: {
   groups: [number, ParsedTask[]][];
   views: Record<string, TaskView>;
@@ -142,6 +144,10 @@ export function TaskBoard({
   onRunWave: (num: number) => void;
   /** open the connected flow: which task waits for which */
   onOpenGraph: () => void;
+  /** back to the agent board: who works on what */
+  onOpenAgents: () => void;
+  /** the lanes: a lane per agent on a time line */
+  onOpenLanes: () => void;
 }) {
   const t = useT();
   const tasks = useMemo(() => groups.flatMap(([, ts]) => ts), [groups]);
@@ -179,12 +185,29 @@ export function TaskBoard({
       <div className="min-w-[540px]">
         <div className="flex items-center h-6 mb-1.5">
           <button
+            onClick={onOpenAgents}
+            title={t(
+              'The agent board: who works on which task and what each run wrote, joined by lines',
+              'El tablero de agentes: quién trabaja en qué tarea y qué escribió cada corrida, unidos por líneas'
+            )}
+            className={cn(quiet, 'ml-auto bg-[rgb(var(--actbar-ink-strong)/0.08)] px-2')}
+          >
+            <Network size={12} /> {t('Agents', 'Agentes')}
+          </button>
+          <button
+            onClick={onOpenLanes}
+            title={t('A lane per agent on a time line: when each task ran, for how long, and what is running now', 'Un carril por agent sobre una línea de tiempo: cuándo corrió cada tarea, cuánto tardó y qué corre ahora')}
+            className={cn(quiet, 'ml-1.5 bg-[rgb(var(--actbar-ink-strong)/0.08)] px-2')}
+          >
+            <GanttChart size={12} /> {t('Lanes', 'Carriles')}
+          </button>
+          <button
             onClick={onOpenGraph}
             title={t(
               'Open the connected flow: one column per wave and a line from each task to the ones that wait for it',
               'Abre el flow conectado: una columna por wave y una línea desde cada tarea hacia las que la esperan'
             )}
-            className={cn(quiet, 'ml-auto bg-[rgb(var(--actbar-ink-strong)/0.08)] px-2')}
+            className={cn(quiet, 'ml-1.5 bg-[rgb(var(--actbar-ink-strong)/0.08)] px-2')}
           >
             <Workflow size={12} /> {t('Dependencies', 'Dependencias')}
           </button>

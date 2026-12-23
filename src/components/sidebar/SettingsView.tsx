@@ -1,4 +1,5 @@
 import { WorkspaceRepos } from '../WorkspaceRepos';
+import { VoiceSettings } from '../voice/VoiceSettings';
 import { ConfirmButton } from '../ConfirmButton';
 import { useEffect, useState } from 'react';
 import {
@@ -34,7 +35,8 @@ import { useT } from '../../lib/i18n';
 import { useWorkspace } from '../../stores/workspace';
 import { useModels, LIGHT_DEFAULT, LIGHT_INHERIT } from '../../stores/models';
 import { useOrchestrator } from '../../stores/orchestrator';
-import { useUi } from '../../stores/ui';
+import { useUi, type SettingsSection } from '../../stores/ui';
+import { Switch } from '../ui/switch-clean';
 import type {
   GitHubAuthStatus,
   ModelInfo,
@@ -59,7 +61,15 @@ interface Permissions {
   runMcp: boolean;
 }
 
-export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page' } = {}) {
+export function SettingsView({
+  variant = 'panel',
+  section,
+}: {
+  variant?: 'panel' | 'page';
+  /** Only this section, with no heading of its own — the Settings page supplies it. */
+  section?: SettingsSection;
+} = {}) {
+  const show = (id: SettingsSection) => !section || section === id;
   const t = useT();
   const planningModel = useModels((s) => s.planningModel);
   const setPlanningModel = useModels((s) => s.setPlanningModel);
@@ -208,8 +218,10 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
 
   const inner = (
     <div className={page ? 'space-y-10' : 'space-y-7'}>
+      {show('connection') && (
       <Group
         page={page}
+        bare={!!section}
         title={t('Connection', 'Conexión')}
         hint={t('How Octo reaches Claude.', 'Cómo llega Octo a Claude.')}
       >
@@ -334,9 +346,12 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
           </section>
         )}
       </Group>
+      )}
 
+      {show('models') && (
       <Group
         page={page}
+        bare={!!section}
         title={t('Models', 'Modelos')}
         hint={t('Which Claude model does the work.', 'Qué modelo de Claude hace el trabajo.')}
       >
@@ -450,9 +465,12 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
           </div>
         </section>
       </Group>
+      )}
 
+      {show('repository') && (
       <Group
         page={page}
+        bare={!!section}
         title={t('Repository', 'Repositorio')}
         hint={t(
           'The project Octo works in, and its link to GitHub.',
@@ -591,9 +609,12 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
           </div>
         </section>
       </Group>
+      )}
 
+      {show('advanced') && (
       <Group
         page={page}
+        bare={!!section}
         title={t('Advanced', 'Avanzado')}
         hint={t(
           'How much Claude may do on its own. The defaults are fine to start with.',
@@ -717,9 +738,30 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
           </p>
         </section>
       </Group>
+      )}
 
-      {root && <DangerZone root={root} />}
+      {show('voice') && (
+      <Group
+        page={page}
+        bare={!!section}
+        title={t('Voice', 'Voz')}
+        hint={t(
+          'Voice mode (⌘⇧V): what it needs to hear you, and how it answers.',
+          'Modo voz (⌘⇧V): qué necesita para escucharte y cómo responde.'
+        )}
+      >
+        <VoiceSettings box={box} />
+      </Group>
+      )}
 
+      {show('danger') && root && <DangerZone root={root} />}
+      {section === 'danger' && !root && (
+        <p className="text-[12px] text-ink-400">
+          {t('Open a project folder first: this section deletes that project\'s specs and run history.', 'Abrí primero una carpeta de proyecto: esta sección borra los specs y el historial de runs de ese proyecto.')}
+        </p>
+      )}
+
+      {!section && (
       <section className="text-[10px] text-ink-500 leading-relaxed border-t border-ink-800 pt-3">
         <p className="mb-1">
           {t('Specs live in', 'Los specs viven en')} <code className="text-ink-300">.octo/specs/</code>.
@@ -734,8 +776,11 @@ export function SettingsView({ variant = 'panel' }: { variant?: 'panel' | 'page'
           )}
         </p>
       </section>
+      )}
     </div>
   );
+
+  if (section) return inner;
 
   if (page) {
     return (
@@ -787,17 +832,24 @@ function Group({
   title,
   hint,
   page,
+  bare,
   children,
 }: {
   title: string;
   hint: string;
   page: boolean;
+  /** no heading: the page around it already names the section */
+  bare?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <section aria-label={title}>
-      <h2 className="font-display text-[16px] font-bold text-ink-50 leading-tight">{title}</h2>
-      <p className="text-[11.5px] text-faint mb-3.5">{hint}</p>
+      {!bare && (
+        <>
+          <h2 className="font-display text-[16px] font-bold text-ink-50 leading-tight">{title}</h2>
+          <p className="text-[11.5px] text-faint mb-3.5">{hint}</p>
+        </>
+      )}
       <div
         className={
           page
@@ -1244,31 +1296,15 @@ function ToggleRow({
   return (
     <div className="flex items-start gap-2">
       <span className={cn('mt-0.5', tone === 'warn' ? 'text-warn' : 'text-accent')}>{icon}</span>
-      <div className="flex-1 min-w-0">
-        <div className="text-xs font-medium text-ink-50">{title}</div>
-        <div className="text-[10px] text-ink-400 leading-snug">{description}</div>
-      </div>
-      <button
-        onClick={() => onToggle(!enabled)}
-        role="switch"
-        aria-checked={enabled}
-        aria-label={title}
-        className={cn(
-          'shrink-0 w-8 h-4 rounded-full transition relative',
-          enabled
-            ? tone === 'warn'
-              ? 'bg-warn'
-              : 'bg-accent'
-            : 'bg-ink-700'
-        )}
-      >
-        <span
-          className={cn(
-            'absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all',
-            enabled ? 'left-4' : 'left-0.5'
-          )}
-        />
-      </button>
+      <Switch
+        className="flex-1 min-w-0"
+        placement="end"
+        size="sm"
+        label={title}
+        description={description}
+        checked={enabled}
+        onChange={(e) => onToggle(e.target.checked)}
+      />
     </div>
   );
 }

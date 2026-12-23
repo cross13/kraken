@@ -7,7 +7,12 @@ import {
   shell,
   safeStorage,
   screen,
+  session,
+  systemPreferences,
 } from 'electron';
+import { detectVoiceEngine, findVoiceModel, transcribeWav } from './voice.js';
+import { JarvisSpeech, detectJarvis } from './voiceSpeech.js';
+import { DEFAULT_LOCAL_VOICE, LOCAL_VOICES } from './shared/voices.js';
 import { fileURLToPath } from 'node:url';
 import { IMPLICIT_REPO_ID, isMultiRepo, repoById, repoForPath, resolveForRepo, specRepoPatch } from './shared/repos.js';
 import {
@@ -142,6 +147,10 @@ import type {
   ClaudeStreamEvent,
   RunAnswers,
   TerminalCreateOpts,
+  VoiceLanguage,
+  VoiceSettings,
+  VoiceStatus,
+  VoiceTranscript,
   TerminalProfile,
   SpecReviewStamp,
   PrReviewComment,
@@ -266,6 +275,8 @@ interface StoreSchema {
    * `Authorization` header, so JSON in it would be sent as a bearer token.
    */
   mcpOAuthEncrypted?: Record<string, string>;
+  /** Voice mode: the local model, the language and whether replies are spoken. */
+  voice?: Partial<VoiceSettings>;
 }
 
 const store = new Store<StoreSchema>({
@@ -400,6 +411,17 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
     },
+  });
+
+  // Voice mode is the only thing here that asks for a device. Electron grants
+  // every permission request when no handler is set; this narrows the one that
+  // matters to what the app uses — the microphone, alone, from the main window —
+  // and leaves the rest as it was.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission !== 'media') return callback(true);
+    const types = (details as { mediaTypes?: string[] }).mediaTypes ?? [];
+    const audioOnly = types.length > 0 && types.every((t) => t === 'audio');
+    callback(audioOnly && !!mainWindow && wc === mainWindow.webContents);
   });
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
@@ -1383,6 +1405,15 @@ function registerIpc() {
     terminals.resize(p.termId, p.cols, p.rows)
   );
   ipcMain.on('terminal:kill', (_e, termId: string) => terminals.kill(termId));
+
+  // Voice mode — speech to text through the user's local whisper.cpp CLI.
+  ipcMain.handle('voice:status', voiceStatus);
+  ipcMain.handle('voice:set-settings', (_e, patch: Partial<VoiceSettings>) => setVoiceSettings(patch));
+  ipcMain.handle('voice:pick-model', pickVoiceModel);
+  ipcMain.handle('voice:mic-access', askMicAccess);
+  ipcMain.handle('voice:transcribe', (_e, wav: Uint8Array) => transcribeVoice(wav));
+  ipcMain.handle('voice:synthesize', (_e, text: string) => jarvisSpeech.synthesize(text, voiceSettings().localVoice));
+  ipcMain.handle('voice:warm', () => jarvisSpeech.warm());
 
   // Open a URL (typically clicked in terminal output or chat) in Chrome.
   ipcMain.handle('shell:open-url', (_e, url: string) => openUrlInChrome(url));
@@ -3167,6 +3198,103 @@ function decryptSecret(stored: string | undefined): string | null {
     // would hand the caller garbage and surface as a confusing 401.
     return null;
   }
+}
+
+// ---------- Voice mode ----------
+
+const VOICE_DEFAULTS: VoiceSettings = {
+  modelPath: null,
+  language: 'auto',
+  speak: true,
+  speechEngine: 'jarvis',
+  voiceName: null,
+  localVoice: DEFAULT_LOCAL_VOICE,
+  conversation: false,
+  honorific: '',
+};
+
+/** The Jarvis voice's worker: started on first use, gone after five idle minutes. */
+const jarvisSpeech = new JarvisSpeech(
+  () => app.getPath('home'),
+  () => ({ ...process.env, PATH: expandedPath() })
+);
+app.on('before-quit', () => jarvisSpeech.stop());
+const VOICE_LANGUAGES: VoiceLanguage[] = ['auto', 'en', 'es'];
+
+function voiceSettings(): VoiceSettings {
+  return { ...VOICE_DEFAULTS, ...(store.get('voice') ?? {}) };
+}
+
+/** Only known keys, only their types: this arrives from the renderer. */
+function setVoiceSettings(patch: Partial<VoiceSettings>): VoiceSettings {
+  const next = voiceSettings();
+  if (patch.modelPath === null || typeof patch.modelPath === 'string') next.modelPath = patch.modelPath || null;
+  if (patch.language && VOICE_LANGUAGES.includes(patch.language)) next.language = patch.language;
+  if (typeof patch.speak === 'boolean') next.speak = patch.speak;
+  if (patch.speechEngine === 'jarvis' || patch.speechEngine === 'system') next.speechEngine = patch.speechEngine;
+  if (patch.voiceName === null || typeof patch.voiceName === 'string') next.voiceName = patch.voiceName || null;
+  if (typeof patch.localVoice === 'string' && LOCAL_VOICES.some((v) => v.id === patch.localVoice)) next.localVoice = patch.localVoice;
+  if (typeof patch.conversation === 'boolean') next.conversation = patch.conversation;
+  // It ends up in a prompt and in a spoken line: a word or two of letters, nothing else.
+  if (typeof patch.honorific === 'string') next.honorific = patch.honorific.replace(/[^\p{L}' .-]/gu, '').trim().slice(0, 24);
+  store.set('voice', next);
+  return next;
+}
+
+function micAccess(): VoiceStatus['mic'] {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return 'unknown';
+  try {
+    return systemPreferences.getMediaAccessStatus('microphone');
+  } catch {
+    return 'unknown';
+  }
+}
+
+function voiceStatus(): VoiceStatus {
+  const settings = voiceSettings();
+  return {
+    engine: detectVoiceEngine({ ...process.env, PATH: expandedPath() }),
+    model: findVoiceModel(app.getPath('home'), settings.modelPath),
+    mic: micAccess(),
+    jarvis: (({ found, root }) => ({ found, root }))(detectJarvis(app.getPath('home'))),
+    settings,
+  };
+}
+
+/** macOS asks once and remembers; elsewhere the browser-level request is the prompt. */
+async function askMicAccess(): Promise<VoiceStatus['mic']> {
+  if (process.platform === 'darwin') {
+    await systemPreferences.askForMediaAccess('microphone').catch(() => false);
+  }
+  return micAccess();
+}
+
+async function pickVoiceModel(): Promise<VoiceSettings | null> {
+  const opts: Electron.OpenDialogOptions = {
+    title: 'Choose a whisper.cpp model',
+    properties: ['openFile'],
+    filters: [{ name: 'whisper.cpp model', extensions: ['bin'] }],
+  };
+  const res = mainWindow ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts);
+  if (res.canceled || !res.filePaths[0]) return null;
+  return setVoiceSettings({ modelPath: res.filePaths[0] });
+}
+
+async function transcribeVoice(wav: Uint8Array): Promise<VoiceTranscript> {
+  const env = { ...process.env, PATH: expandedPath() };
+  const engine = detectVoiceEngine(env);
+  if (!engine.found || !engine.binary) return { ok: false, error: 'whisper.cpp is not installed.' };
+  const settings = voiceSettings();
+  const model = findVoiceModel(app.getPath('home'), settings.modelPath);
+  if (!model.path || !model.exists) return { ok: false, error: 'No transcription model is set.' };
+  return transcribeWav({
+    binary: engine.binary,
+    model: model.path,
+    wav,
+    language: settings.language,
+    env,
+    tmpDir: path.join(app.getPath('userData'), 'voice'),
+  });
 }
 
 // ---------- CLI detection ----------

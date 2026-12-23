@@ -4,8 +4,8 @@ import { AgentGraphView } from './AgentGraphView';
 import { SpecsStudio } from './SpecsStudio';
 import { ContextStudio } from './ContextStudio';
 import { PrReviewStudio } from '../review/PrReviewStudio';
-import { cn } from '../../lib/cn';
 import { useT } from '../../lib/i18n';
+import { SegmentedControl } from '../ui/segmented-control-clean';
 
 /** The surface's tabs — also what ⌘K lists, so the two cannot drift. */
 export const ACTIVITY_ICON: Record<ActivityView, LucideIcon> = {
@@ -37,27 +37,19 @@ export function ActivitySurface() {
 
   return (
     <div className="h-full flex flex-col bg-ink-950">
-      <div role="tablist" className="flex items-center gap-1 px-4 h-[44px] shrink-0">
-        {ACTIVITY_VIEWS.map((id) => {
-          const Icon = ACTIVITY_ICON[id];
-          return (
-            <button
-              key={id}
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => openActivity(id)}
-              className={cn(
-                'flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-lg transition',
-                tab === id
-                  ? 'bg-accent/12 text-accent font-semibold'
-                  : 'text-dim hover:text-ink-50 hover:bg-elev'
-              )}
-            >
-              <Icon size={13} />
-              {t(...ACTIVITY_LABEL[id])}
-            </button>
-          );
-        })}
+      <div className="flex items-center px-4 h-[48px] shrink-0">
+        <SegmentedControl
+          aria-label="Activity"
+          kind="tabs"
+          variant="tray"
+          size="sm"
+          value={tab}
+          onChange={(id) => openActivity(id)}
+          options={ACTIVITY_VIEWS.map((id) => {
+            const Icon = ACTIVITY_ICON[id];
+            return { value: id, label: t(...ACTIVITY_LABEL[id]), icon: <Icon size={13} /> };
+          })}
+        />
       </div>
 
       <div className="flex-1 min-h-0 relative">

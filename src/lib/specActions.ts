@@ -709,6 +709,33 @@ export async function makePlan(text: string, kind?: SpecKind): Promise<SpecMeta 
   return spec;
 }
 
+/**
+ * "Make the plan" for a spec that already exists — Voice mode's *make the
+ * plan* with a spec open. It only ever fills what is empty: both documents when
+ * nothing is written yet, the plan alone when the spec waits on Plan with none.
+ * A first document that is written but not approved is a gate, and a plan that
+ * is already written is a regeneration; neither is done from here, and the
+ * error says which.
+ */
+export async function makePlanForSpec(spec: SpecMeta): Promise<void> {
+  const root = useWorkspace.getState().root;
+  if (!root) return;
+  const { meta, files } = await window.octo.specs.read(root, spec.id);
+  const first = firstStageFile(meta.kind);
+  const brief = meta.brief ?? meta.name;
+  const written = (f: SpecDocFile) => Boolean((files as Record<string, string | undefined>)[f]?.trim());
+  if (meta.phase === 'requirements') {
+    if (written(first)) throw new Error(`${first}.md is written and not approved. Approve it first`);
+    await runQuickPlan(meta, root, brief, meta.kind, true);
+    return;
+  }
+  if (meta.phase !== 'plan') throw new Error('the plan is already approved');
+  if (written('plan')) throw new Error('the plan is already written. Regenerate it from the Plan step');
+  useUi.getState().openSpec(meta.id, 'plan');
+  await draftSpecDoc({ meta, files, file: 'plan', brief, noStops: true });
+  await useWorkspace.getState().refreshSpecs();
+}
+
 /** The same, grounded in a ticket: seeded and linked first, then drafted. */
 export async function makePlanFromTicket(ticket: TicketSummary): Promise<SpecMeta | null> {
   const spec = await planSpecFromTicket(ticket);

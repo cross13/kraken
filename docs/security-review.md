@@ -225,6 +225,35 @@ would be a reasonable feature.
 
 Things that were checked and are right, recorded so the next review does not redo them:
 
+- **Voice mode** (added after this audit — `electron/voice.ts`, the permission handler in
+  `createWindow`) — audio never leaves the machine (local whisper.cpp; the CSP is unchanged); the
+  transcriber is spawned with an argv array, a fixed flag set and a language from a three-value
+  allowlist; the WAV is size- and header-checked, written 0600 under `userData/voice` with a random
+  name and removed in `finally`; `media` is granted only to an audio-only request from the main
+  window; commands that start a run are shown and confirmed first, and destructive ones are not
+  voice commands at all. Exercised against whisper-cli (Homebrew `whisper-cpp`): flags valid, noise and silence transcribe
+  to nothing, a video or audio+video request is refused. The vocabulary prompt is sent only with a
+  fixed language, because with `auto` it made the model invent commands from noise.
+  **Claude in Voice mode** (`lib/voiceConverse.ts`): the run that answers a non-command is
+  `readOnly`, and its output is never an action — a `COMMAND:` line is re-parsed by the same
+  deterministic parser, so it can name only what a spoken sentence can (never delete / revert /
+  merge / push, which the parser refuses) and anything that starts a run or writes to the tracker
+  is still held for the user's yes. A proposal that only reads, navigates or **stops** a run is
+  carried out at once, as it is when spoken; stopping is recoverable (Retry). Ticket titles and
+  the drafted ticket are rendered as React text, not through the markdown renderer.
+  **The local voice** is chosen from an allowlist (`electron/shared/voices.ts`): the renderer can
+  store only an id on it, `voice:synthesize` takes no voice argument (the main process reads the
+  setting), and the worker receives that entry's fixed `{voice, speed, lang, style}` as JSON on
+  stdin — never in argv, never a free string from the page. **Conversation** (off by default) is
+  the one path on which the microphone opens without a press: only after Octo has spoken, only
+  while Voice mode is on screen, closing itself after 5 s with no speech. `honorific` is reduced
+  to letters (≤ 24) in the main process before it reaches a prompt.
+  **Speech** (`electron/voiceSpeech.ts`): the optional Jarvis voice runs a Python worker from the
+  user's own install in `~/.octo/voice/jarvis-lvm` — fixed path, fixed inline script, `-I`, the
+  reply text on stdin and capped at 600 chars, deadlines, killed on idle and on quit. Like `claude`
+  and `whisper-cli`, that folder's code runs with the user's rights: Octo does not download or
+  verify it. The package audited on install (commit `9f93cee`) had no network or process calls
+  and loads its vectors with `allow_pickle=False`; its model files match upstream Kokoro. The model path is user-chosen and passed to the binary as-is.
 - **OAuth 2.1 for MCP servers** (`electron/mcpAuth.ts`) — RFC 8414 discovery, dynamic registration
   as a public client with `token_endpoint_auth_method: 'none'`, PKCE with `S256`, an **ephemeral**
   loopback listener created per attempt and closed in `finally`, `state` compared with

@@ -7,7 +7,6 @@ import {
   Route,
   Ticket,
   Palette,
-  Settings,
   Download,
   Loader2,
 } from 'lucide-react';
@@ -20,7 +19,6 @@ import { SteeringStudio } from './SteeringStudio';
 import { RouterStudio } from './RouterStudio';
 import { TicketsStudio } from './TicketsStudio';
 import { SyntaxStudio } from './SyntaxStudio';
-import { SettingsView } from '../sidebar/SettingsView';
 import { seedSummary } from '../../lib/library';
 import { useT, type Translate } from '../../lib/i18n';
 import { cn } from '../../lib/cn';
@@ -34,7 +32,6 @@ const sections = (t: Translate): Entry[] => [
   { section: 'steering', label: 'Steering', hint: t('what Claude knows about the project', 'lo que Claude sabe del proyecto'), icon: <Compass size={15} /> },
   { section: 'tickets', label: 'Tickets', hint: t('your issue tracker', 'tu tracker de tickets'), icon: <Ticket size={15} /> },
   { section: 'appearance', label: t('Appearance', 'Apariencia'), hint: t('app theme & code colours', 'tema de la app y colores de código'), icon: <Palette size={15} /> },
-  { section: 'settings', label: t('Settings', 'Ajustes'), hint: t('connection, models, repository', 'conexión, modelos, repositorio'), icon: <Settings size={15} /> },
 ];
 
 // Routing explains a decision the app already makes well on its own; it sits
@@ -103,7 +100,6 @@ export function LibrarySurface() {
           {section === 'routing' && <RouterStudio />}
           {section === 'tickets' && <TicketsStudio />}
           {section === 'appearance' && <SyntaxStudio />}
-          {section === 'settings' && <SettingsView variant="page" />}
         </div>
       </div>
     </div>

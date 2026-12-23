@@ -11,7 +11,7 @@ goto: library:settings
 
 You set which Claude model runs your work, and optionally a second one for the steps that are mostly thinking.
 
-1. Open **Library › Settings** and find the **Models** group. The **Model** list is discovered, not hardcoded. Press the refresh icon beside the heading to look again; discovery also reruns when you switch project or save or delete an API key.
+1. Open **Settings** and pick the **Models** section; the steps at the top of it say what each choice is for. The **Model** list is discovered, not hardcoded. Press the refresh icon beside the heading to look again; discovery also reruns when you switch project or save or delete an API key.
 2. Read the chip on each row, which says how Octo knows about that model:
    - **your account** — Anthropic lists it for your stored key.
    - **your Claude Code** — named in your Claude Code settings (`~/.claude/settings.json`, the project's `.claude/settings.json` or `settings.local.json`) or in `$ANTHROPIC_MODEL`. This is how aliases the catalog does not know show up.

@@ -16,7 +16,7 @@ Al final tenés Octo andando y hablando con Claude. Todavía no hay instaladores
    `npm install -g @anthropic-ai/claude-code`, y después `claude`.
 2. Cloná el repo y corré `npm install`. El postinstall recompila para Electron los dos módulos nativos (`better-sqlite3` y `node-pty`).
 3. Arrancala con `npm run dev`, o armá un bundle con `npm run package:mac` (también están `package:win` y `package:linux`).
-4. Abrí **Library › Settings**. En **Backend**, elegí una de las dos tarjetas:
+4. Abrí **Ajustes** — una página propia, desde la barra de actividad — en la sección **Conexión**. Cada sección empieza con los pasos para configurarla. Elegí una de las dos tarjetas:
    - **Local Claude** (la default, marcada **Best**) corre tu `claude` instalado con la carpeta abierta como directorio de trabajo. El panel de abajo tiene que decir **Claude CLI detected**. Si dice **Claude CLI not found**, instalalo y tocá **Re-detect**.
    - **Anthropic API** se paga por uso. Pegá tu key `sk-ant-…` en **Anthropic API key** y tocá **Save**. Se cifra con el llavero del sistema y solo se manda a `api.anthropic.com`.
 5. Si llegaste desde el **Abrir Settings** de Quick Start, tocá **Volver a Quick Start** abajo en la ventana cuando termines; la fila *Conectá Claude* se vuelve a verificar contra lo que está configurado de verdad.
